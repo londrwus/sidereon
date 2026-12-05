@@ -1,4 +1,4 @@
-import { memo, useId, useMemo } from 'react'
+import { memo, useEffect, useId, useMemo, useState } from 'react'
 import { Area, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useReducedMotion } from 'motion/react'
 import { prob } from '@/lib/format'
@@ -31,6 +31,13 @@ export const OddsChart = memo(function OddsChart({ data, compare, label = 'Yes',
   const reduce = useReducedMotion()
   const color = TONES[tone]
   const spark = variant === 'spark'
+  // Draw-in once on mount (like ValueChart); later data changes (range, live refresh) update without a 900 ms replay.
+  const [areaIn, setAreaIn] = useState(!reduce)
+  const [lineIn, setLineIn] = useState(!reduce)
+  const compareLabel = compare?.label
+  useEffect(() => {
+    if (compareLabel && !reduce) setLineIn(true)
+  }, [compareLabel, reduce])
 
   const rows = useMemo(() => {
     const map = new Map<number, { t: number; p?: number; c?: number }>()
@@ -97,7 +104,7 @@ export const OddsChart = memo(function OddsChart({ data, compare, label = 'Yes',
                 if (!active || !payload?.length) return null
                 const r = payload[0].payload as { t: number; p?: number; c?: number }
                 return (
-                  <div className="rounded-lg border border-[#2E2D2A] bg-[#181716]/95 px-3 py-2 shadow-xl backdrop-blur">
+                  <div className="rounded-lg border border-[#2E2D2A] bg-[#181716]/95 px-3 py-2 shadow-xl">
                     <div className="mb-1 font-mono text-[10px] text-text-dim">
                       {new Date(r.t * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
                     </div>
@@ -127,8 +134,9 @@ export const OddsChart = memo(function OddsChart({ data, compare, label = 'Yes',
             connectNulls
             dot={false}
             activeDot={spark ? false : { r: 4, fill: color, stroke: '#121110', strokeWidth: 2 }}
-            isAnimationActive={!reduce}
+            isAnimationActive={areaIn && !reduce}
             animationDuration={900}
+            onAnimationEnd={() => setAreaIn(false)}
           />
           {compare && (
             <Line
@@ -140,7 +148,8 @@ export const OddsChart = memo(function OddsChart({ data, compare, label = 'Yes',
               connectNulls
               dot={false}
               activeDot={{ r: 3.5, fill: '#8C8880', stroke: '#121110', strokeWidth: 2 }}
-              isAnimationActive={!reduce}
+              isAnimationActive={lineIn && !reduce}
+              onAnimationEnd={() => setLineIn(false)}
             />
           )}
         </ComposedChart>

@@ -5,6 +5,8 @@ import { CountUp, Eyebrow, PillLink, Reveal, TextReveal } from '../components/pr
 import { Mark, VenueMark } from '../components/Mark'
 import { Tween } from '../components/scene'
 import { EASE } from '../components/utils'
+import { usePlaying } from '../components/inview'
+import './sections.css'
 import { EVENTS, HOLDINGS, IMPACT, VENUE_NAME, hedgeCost, usd } from '../data'
 
 type Cell = { r: number; c: number }
@@ -142,15 +144,23 @@ function Heatmap() {
                       setActive({ r, c })
                       setTipReady(true)
                     }}
-                    initial={{ backgroundColor: EMPTY }}
-                    animate={seen ? { backgroundColor: cellColor(v) } : undefined}
-                    transition={{ duration: 0.5, ease: 'easeOut', delay: seen && !tipReady ? 0.15 + delay : 0 }}
+                    style={{ backgroundColor: EMPTY }}
                     className={cn(
-                      'lp-focus grid h-11 w-full place-items-center rounded-md font-mono text-[9.5px] tabular-nums transition-shadow sm:h-[62px] sm:rounded-lg sm:text-[12px]',
+                      'lp-focus relative isolate grid h-11 w-full place-items-center overflow-hidden rounded-md font-mono text-[9.5px] tabular-nums sm:h-[62px] sm:rounded-lg sm:text-[12px]',
                       isActive && tipReady ? 'shadow-[inset_0_0_0_1.5px_#e3c79a]' : 'shadow-[inset_0_0_0_1px_transparent]',
                       v == null ? 'text-[#4a4640]' : v < 0 ? 'text-[#f3d6cb]' : 'text-[#d3e6cd]',
                     )}
                   >
+                    {v != null && (
+                      <motion.span
+                        aria-hidden
+                        className="absolute inset-0 -z-10"
+                        style={{ backgroundColor: cellColor(v) }}
+                        initial={{ opacity: 0 }}
+                        animate={seen ? { opacity: 1 } : undefined}
+                        transition={{ duration: 0.5, ease: 'easeOut', delay: 0.15 + delay }}
+                      />
+                    )}
                     {v == null ? '·' : seen ? <Tween value={v} from={0} duration={0.9} delay={0.15 + delay} format={(x) => compact(Math.round(x), v)} /> : ''}
                   </motion.button>
                   <AnimatePresence>{isActive && tipReady && <Tooltip cell={{ r, c }} />}</AnimatePresence>
@@ -166,24 +176,30 @@ function Heatmap() {
 
 /** Gold pocket compass: sways slowly on its bail (a full turn would spin the bail too). */
 function Compass({ className }: { className?: string }) {
+  const { ref, play } = usePlaying()
   return (
     <motion.div
+      ref={ref}
       initial={{ opacity: 0, y: 30 }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true }}
       transition={{ duration: 1.1, ease: EASE }}
-      className={className}
+      className={cn(className, !play && 'lp-paused')}
     >
-      <motion.img
-        src="/assets/objects/compass.webp"
-        alt=""
-        aria-hidden
-        draggable={false}
-        animate={{ rotate: [-7, 7] }}
-        transition={{ duration: 7, ease: 'easeInOut', repeat: Infinity, repeatType: 'mirror' }}
-        style={{ transformOrigin: '50% 4%' }}
-        className="pointer-events-none w-full drop-shadow-[0_30px_40px_rgba(0,0,0,0.55)] select-none"
-      />
+      {/* CSS sway on a promoted wrapper (compositor); the shadowed img inside is rasterized once, not re-blurred per frame */}
+      <div className="lp-sx-loop lp-sx-sway7">
+        <img
+          src="/assets/objects/compass.webp"
+          alt=""
+          aria-hidden
+          draggable={false}
+          width={533}
+          height={698}
+          loading="lazy"
+          decoding="async"
+          className="pointer-events-none block h-auto w-full drop-shadow-[0_30px_40px_rgba(0,0,0,0.55)] select-none"
+        />
+      </div>
     </motion.div>
   )
 }

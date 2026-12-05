@@ -4,36 +4,51 @@ import { AnimatePresence, motion, useMotionValueEvent, useScroll } from 'motion/
 import { ListIcon, XIcon } from '@phosphor-icons/react'
 import { LogoMark } from '@/components/brand/Logo'
 import { cn } from '@/lib/utils'
-import { PillLink } from '../components/primitives'
 import { EASE, scrollToId } from '../components/utils'
 
 /** Each link scrolls to the first of its candidate section ids that exists on the page. */
 const LINKS = [
-  { label: 'Scanner', ids: ['scanner'] },
-  { label: 'Portfolio', ids: ['portfolio'] },
-  { label: 'Hedge', ids: ['hedge', 'solana'] },
-  { label: 'AI & MCP', ids: ['ai', 'ai-mcp', 'mcp', 'developers'] },
-  { label: 'Developers', ids: ['api', 'teams', 'developers'] },
+  { label: 'Product', ids: ['product', 'scanner'] },
+  { label: 'How it works', ids: ['scanner', 'portfolio'] },
+  { label: 'Hedge', ids: ['solana', 'hedge'] },
+  { label: 'For teams', ids: ['teams'] },
+  { label: 'Docs', ids: ['developers', 'ai'] },
 ]
 
 const target = (ids: string[]) => ids.find((id) => document.getElementById(id)) ?? ids[0]
 
-/** Label of the last section (in page order) whose top has passed 45% of the viewport. */
+/**
+ * Label of the last section (in page order) whose top has passed 45% of the viewport.
+ * One IntersectionObserver on a 0-height line at 45%: it reports only when a section edge crosses the line, so nothing
+ * is measured per scroll frame.
+ */
 function useActive() {
   const [active, setActive] = useState<string | null>(null)
-  const { scrollY } = useScroll()
-  const update = () => {
-    const line = window.innerHeight * 0.45
-    let best: { label: string; top: number } | null = null
-    for (const l of LINKS) {
-      const el = document.getElementById(target(l.ids))
-      const top = el?.getBoundingClientRect().top ?? Infinity
-      if (top <= line && (!best || top > best.top)) best = { label: l.label, top }
-    }
-    setActive(best?.label ?? null)
-  }
-  useMotionValueEvent(scrollY, 'change', update)
-  useEffect(update, [])
+  useEffect(() => {
+    const els = LINKS.map((l) => ({ label: l.label, el: document.getElementById(target(l.ids)) })).filter(
+      (x): x is { label: string; el: HTMLElement } => x.el != null,
+    )
+    if (els.length === 0) return
+    const passed = new Map<Element, boolean>()
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const line = e.rootBounds ? e.rootBounds.top : window.innerHeight * 0.45
+          passed.set(e.target, e.isIntersecting || e.boundingClientRect.top <= line)
+        }
+        let best: { label: string; top: number } | null = null
+        for (const { label, el } of els) {
+          if (!passed.get(el)) continue
+          const top = el.getBoundingClientRect().top
+          if (!best || top > best.top) best = { label, top }
+        }
+        setActive(best?.label ?? null)
+      },
+      { rootMargin: '-45% 0px -55% 0px', threshold: 0 },
+    )
+    els.forEach(({ el }) => io.observe(el))
+    return () => io.disconnect()
+  }, [])
   return active
 }
 
@@ -42,6 +57,7 @@ export function Nav() {
   const [open, setOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
   const { scrollY } = useScroll()
+  /* React bails out unless the boolean flips, so this is one compare per scroll frame */
   useMotionValueEvent(scrollY, 'change', (y) => setScrolled(y > 40))
 
   useEffect(() => {
@@ -61,79 +77,72 @@ export function Nav() {
       initial={{ opacity: 0, y: -12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.7, ease: EASE }}
-      className="sticky top-0 z-50"
+      className="pointer-events-none sticky top-0 z-50 h-0"
     >
-      <div
-        aria-hidden
-        className={cn(
-          'absolute inset-0 border-b transition-[background-color,border-color,backdrop-filter] duration-500',
-          scrolled || open ? 'border-white/8 bg-[#0e0d0c]/92 backdrop-blur-xl' : 'border-transparent bg-transparent',
-        )}
-      />
-      <nav aria-label="Main" className="relative mx-auto flex h-16 max-w-[1440px] items-center gap-4 px-5 sm:h-[76px] sm:px-8 lg:px-12">
-        <Link
-          to="/"
-          aria-label="Sidereon home"
-          className="lp-focus group flex shrink-0 items-center gap-2.5 rounded-md text-gold-light"
-          onClick={() => window.scrollTo({ top: 0 })}
+      <nav aria-label="Main" className="relative mx-auto flex max-w-[1440px] justify-center px-3 pt-3 sm:pt-4">
+        <motion.div
+          animate={{ scale: scrolled ? 0.97 : 1 }}
+          transition={{ type: 'spring', stiffness: 260, damping: 26 }}
+          className="lp-nav-pill pointer-events-auto flex h-14 w-full max-w-[680px] items-center gap-2 rounded-full pr-1.5 pl-5"
         >
-          <LogoMark size={26} className="transition-transform duration-500 ease-out group-hover:rotate-90" />
-          <span className="lp-serif text-[24px] leading-none font-semibold tracking-[-0.3px] text-text-light">Sidereon</span>
-        </Link>
-
-        <ul className="mx-auto hidden items-center gap-9 lg:flex">
-          {LINKS.map((l) => (
-            <li key={l.label}>
-              <a
-                href={`#${l.ids[0]}`}
-                aria-current={active === l.label ? 'true' : undefined}
-                onClick={(e) => {
-                  e.preventDefault()
-                  go(l.ids)
-                }}
-                className={cn(
-                  'lp-focus relative block rounded-sm py-1 text-[14px] leading-4 font-medium transition-colors duration-200 hover:text-text-light',
-                  active === l.label ? 'text-text-light' : 'text-[#d6d1c9]',
-                )}
-              >
-                {l.label}
-                {active === l.label && (
-                  <motion.span layoutId="lp-nav-line" aria-hidden className="absolute inset-x-0 -bottom-1.5 h-px bg-gold-light/70" />
-                )}
-              </a>
-            </li>
-          ))}
-        </ul>
-
-        <div className="ml-auto flex items-center gap-3 lg:ml-0">
-          <Link to="/app" className="lp-focus hidden rounded-sm px-1 text-[14px] font-medium text-[#d6d1c9] transition-colors hover:text-text-light sm:block">
-            Log in
-          </Link>
-          <PillLink to="/app" variant="accent" size="md">
-            Open app
-          </PillLink>
-          <button
-            type="button"
-            aria-label={open ? 'Close menu' : 'Open menu'}
-            aria-expanded={open}
-            aria-controls="lp-mobile-menu"
-            onClick={() => setOpen((o) => !o)}
-            className="lp-focus grid size-10 shrink-0 place-items-center rounded-lg border border-white/12 bg-white/6 text-text-light transition-colors hover:bg-white/12 lg:hidden"
+          <Link
+            to="/"
+            aria-label="Sidereon home"
+            className="lp-focus group flex shrink-0 items-center gap-2.5 rounded-full text-text-light"
+            onClick={() => window.scrollTo({ top: 0 })}
           >
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.span
-                key={open ? 'x' : 'list'}
-                initial={{ rotate: -90, opacity: 0 }}
-                animate={{ rotate: 0, opacity: 1 }}
-                exit={{ rotate: 90, opacity: 0 }}
-                transition={{ duration: 0.18 }}
-                className="flex"
-              >
-                {open ? <XIcon className="size-5" /> : <ListIcon className="size-5" />}
-              </motion.span>
-            </AnimatePresence>
-          </button>
-        </div>
+            <LogoMark size={26} className="transition-transform duration-500 ease-out group-hover:rotate-90" />
+            <span className="lp-serif text-[20px] leading-none font-semibold tracking-[-0.3px]">Sidereon</span>
+          </Link>
+
+          <ul className="mx-auto hidden items-center gap-1 md:flex">
+            {LINKS.map((l) => (
+              <li key={l.label}>
+                <a
+                  href={`#${l.ids[0]}`}
+                  aria-current={active === l.label ? 'true' : undefined}
+                  onClick={(e) => {
+                    e.preventDefault()
+                    go(l.ids)
+                  }}
+                  className={cn(
+                    'lp-focus relative block rounded-full px-3 py-2 text-[13.5px] leading-4 transition-colors duration-200 hover:text-text-light',
+                    active === l.label ? 'text-text-light' : 'text-[#a9a49b]',
+                  )}
+                >
+                  {active === l.label && (
+                    <motion.span
+                      layoutId="lp-nav-pill"
+                      aria-hidden
+                      className="absolute inset-0 -z-0 rounded-full bg-white/8"
+                      transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                    />
+                  )}
+                  <span className="relative">{l.label}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+
+          <div className="ml-auto flex items-center gap-1.5 md:ml-0">
+            <Link
+              to="/app"
+              className="lp-focus lp-gold-btn inline-flex h-11 items-center rounded-full px-5 text-[14px] font-semibold text-[#1a1208]"
+            >
+              Open app
+            </Link>
+            <button
+              type="button"
+              aria-label={open ? 'Close menu' : 'Open menu'}
+              aria-expanded={open}
+              aria-controls="lp-mobile-menu"
+              onClick={() => setOpen((o) => !o)}
+              className="lp-focus grid size-11 shrink-0 place-items-center rounded-full text-text-light transition-colors hover:bg-white/10 md:hidden"
+            >
+              {open ? <XIcon className="size-5" /> : <ListIcon className="size-5" />}
+            </button>
+          </div>
+        </motion.div>
       </nav>
 
       <AnimatePresence>
@@ -143,17 +152,12 @@ export function Nav() {
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.3, ease: EASE }}
-            className="absolute inset-x-0 top-full border-b border-white/8 bg-[#0e0d0c]/95 px-3 pb-3 backdrop-blur-xl lg:hidden"
+            transition={{ duration: 0.25, ease: EASE }}
+            className="lp-nav-pill pointer-events-auto mx-3 mt-2 rounded-[24px] p-2 md:hidden"
           >
             <ul className="flex flex-col">
-              {LINKS.map((l, i) => (
-                <motion.li
-                  key={l.label}
-                  initial={{ opacity: 0, x: -8 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ duration: 0.35, ease: EASE, delay: 0.04 + i * 0.05 }}
-                >
+              {LINKS.map((l) => (
+                <li key={l.label}>
                   <a
                     href={`#${l.ids[0]}`}
                     onClick={(e) => {
@@ -161,19 +165,14 @@ export function Nav() {
                       go(l.ids)
                     }}
                     className={cn(
-                      'lp-focus block rounded-lg px-4 py-3 text-[15px] font-medium transition-colors',
+                      'lp-focus block rounded-2xl px-4 py-3 text-[15px] transition-colors',
                       active === l.label ? 'bg-white/8 text-text-light' : 'text-[#d6d1c9] hover:text-text-light',
                     )}
                   >
                     {l.label}
                   </a>
-                </motion.li>
+                </li>
               ))}
-              <li className="px-4 pt-2 pb-1 sm:hidden">
-                <Link to="/app" className="text-[15px] font-medium text-[#d6d1c9]">
-                  Log in
-                </Link>
-              </li>
             </ul>
           </motion.div>
         )}

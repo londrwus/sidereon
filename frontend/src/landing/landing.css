@@ -5,7 +5,8 @@
   .landing {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
+    /* no text-rendering: optimizeLegibility: it forces the slow shaping path on every text run; kerning and
+       ligatures are already on for the display serif (.lp-serif) */
   }
 
   .landing ::selection {
@@ -31,16 +32,20 @@
     box-shadow: 0 4px 14px rgba(122, 82, 48, 0.25), inset 0 1px 0 rgba(255, 244, 222, 0.35);
     transition: box-shadow 0.3s ease, transform 0.3s ease, filter 0.3s ease;
   }
+  /* The highlight band moves with transform only (compositor), so the always-visible nav button never repaints. */
   .lp-gold-btn::after {
     content: "";
     position: absolute;
     inset: -1px;
     z-index: -1;
-    background: linear-gradient(110deg, transparent 30%, rgba(255, 248, 230, 0.65) 48%, transparent 62%);
-    background-size: 260% 100%;
-    background-position: 130% 0;
-    animation: lp-sheen 5.5s ease-in-out infinite;
-    mix-blend-mode: soft-light;
+    background: linear-gradient(110deg, transparent 12%, rgba(255, 248, 230, 0.34) 50%, transparent 88%);
+    transform: translate3d(-100%, 0, 0);
+    /* a few sweeps after load, then still (the nav button is always on screen); hover replays one quick sweep */
+    animation: lp-sheen 5.5s ease-in-out 1.2s 3;
+    pointer-events: none;
+  }
+  .lp-gold-btn:hover::after {
+    animation: lp-sheen-hover 1.3s ease-in-out 1;
   }
   .lp-gold-btn:hover {
     filter: brightness(1.06) saturate(1.05);
@@ -57,11 +62,16 @@
     pointer-events: none;
     position: absolute;
     inset: 0;
-    background: linear-gradient(115deg, transparent 34%, rgba(255, 246, 226, 0.32) 46%, rgba(255, 252, 244, 0.5) 50%, rgba(255, 246, 226, 0.28) 54%, transparent 66%);
-    background-size: 280% 100%;
-    background-position: 140% 0;
-    mix-blend-mode: overlay;
+    overflow: hidden;
+  }
+  .lp-metal-sheen::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(115deg, transparent 25%, rgba(255, 246, 226, 0.18) 42%, rgba(255, 252, 244, 0.3) 50%, rgba(255, 246, 226, 0.16) 58%, transparent 75%);
+    transform: translate3d(-100%, 0, 0);
     animation: lp-sheen 9s ease-in-out infinite;
+    will-change: transform;
   }
 
   /* Soft edge fade so the product-shot backdrop melts into the paper card. */
@@ -89,8 +99,13 @@
 }
 
 @keyframes lp-sheen {
-  0% { background-position: 140% 0; }
-  55%, 100% { background-position: -40% 0; }
+  0% { transform: translate3d(-100%, 0, 0); }
+  55%, 100% { transform: translate3d(100%, 0, 0); }
+}
+
+@keyframes lp-sheen-hover {
+  0% { transform: translate3d(-100%, 0, 0); }
+  100% { transform: translate3d(100%, 0, 0); }
 }
 
 @keyframes lp-drift {
@@ -104,7 +119,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .lp-gold-btn::after,
-  .lp-metal-sheen,
+  .lp-metal-sheen::before,
   .lp-drift,
   .lp-caret {
     animation: none !important;
@@ -184,11 +199,10 @@
   .lp-btn-ghost {
     color: #1a1917;
     font-weight: 500;
-    background: rgba(255, 255, 255, 0.55);
+    /* a denser fill instead of backdrop-filter: blur(16px), which re-blurred the parallaxing hero every frame */
+    background: rgba(255, 255, 255, 0.74);
     border: 1px solid rgba(255, 255, 255, 0.85);
     box-shadow: 0 6px 20px -10px rgba(20, 18, 16, 0.25), inset 0 0 0 1px rgba(20, 18, 16, 0.06);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
   }
   .lp-btn-ghost:hover {
     background: rgba(255, 255, 255, 0.92);
@@ -204,10 +218,9 @@
   .lp-btn-ghost-dark {
     color: #f4f1ec;
     font-weight: 500;
-    background: rgba(255, 255, 255, 0.07);
+    /* denser fill instead of backdrop-filter: blur(16px) (no per-frame re-blur of what scrolls behind) */
+    background: rgba(255, 255, 255, 0.1);
     border: 1px solid rgba(255, 255, 255, 0.16);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
   }
   .lp-btn-ghost-dark:hover {
     background: rgba(255, 255, 255, 0.13);
@@ -264,8 +277,26 @@
     box-shadow: 0 34px 70px rgba(0, 0, 0, 0.3);
   }
 
+  /* Live dot with a green ring pulsing out of it; the ring is a scaled ::before (transform + opacity only). */
   .lp-live-dot {
+    position: relative;
+    display: inline-block;
+  }
+  .lp-live-dot::before,
+  .lp-live-dot::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 9999px;
+  }
+  .lp-live-dot::before {
+    background: rgb(94, 158, 88);
+    opacity: 0;
     animation: lp-pulse 1.8s ease-in-out infinite;
+  }
+  /* repaints the dot itself above the halo */
+  .lp-live-dot::after {
+    background: inherit;
   }
   .lp-twinkle {
     animation: lp-twinkle 3s ease-in-out infinite;
@@ -278,8 +309,8 @@
 }
 
 @keyframes lp-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(94, 158, 88, 0.5); }
-  60% { box-shadow: 0 0 0 5px rgba(94, 158, 88, 0); }
+  0%, 100% { transform: scale(1); opacity: 0.5; }
+  60% { transform: scale(2.67); opacity: 0; }
 }
 
 @keyframes lp-twinkle {
@@ -289,7 +320,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .lp-marquee-track,
-  .lp-live-dot,
+  .lp-live-dot::before,
   .lp-twinkle {
     animation: none !important;
   }
@@ -335,7 +366,12 @@
     background: currentColor;
     animation: lp-ping 1.8s ease-out infinite;
   }
-  .lp-paused .lp-ping::after {
+  .lp-paused .lp-ping::after,
+  .lp-paused .lp-live-dot::before,
+  .lp-paused .lp-twinkle,
+  .lp-paused .lp-caret,
+  .lp-paused .lp-drift,
+  .lp-paused .lp-metal-sheen::before {
     animation-play-state: paused;
   }
 }
@@ -350,4 +386,37 @@
     animation: none !important;
     opacity: 0;
   }
+}
+
+@layer components {
+  /* Original pill nav (user's preferred header) */
+  .lp-nav-pill {
+    background: linear-gradient(180deg, #1d1c1a, #111110);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 0 0 1px rgba(255, 255, 255, 0.04),
+      0 12px 32px -10px rgba(14, 13, 12, 0.55);
+  }
+}
+
+/* ---------- Offscreen sections skip rendering (BelowFold.tsx) ---------- */
+@layer components {
+  .lp-cv {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto var(--lp-cv-m, 1000px);
+  }
+  @media (min-width: 1024px) {
+    .lp-cv {
+      contain-intrinsic-block-size: auto var(--lp-cv-d, 900px);
+    }
+  }
+  /* set on <html> for the duration of an in-page jump so the target's offset uses real section heights */
+  .lp-cv-all .lp-cv {
+    content-visibility: visible;
+  }
+}
+
+/* Unlayered so it beats Tailwind's animate-spin utility (its animation shorthand resets the play state). */
+.lp-paused .animate-spin {
+  animation-play-state: paused;
 }

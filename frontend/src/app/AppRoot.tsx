@@ -1,31 +1,103 @@
-import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { MotionConfig } from 'motion/react'
 import { LogoMark } from '@/components/brand/Logo'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { checkHealth, useBackend } from '@/lib/api'
-import { SolanaProvider } from '@/lib/solana'
-import { AttestDialog } from './components/AttestDialog'
-import { ChatDrawer } from './components/Chat'
-import { CommandPalette } from './components/CommandPalette'
-import { HedgeTicket } from './components/HedgeTicket'
+import { prefetchBoot, useBackend, whenApiQuiet } from '@/lib/api'
+import { hasKnownHoldings } from '@/lib/mirror'
+import { scheduleWalletRuntime, WalletRuntimeHost } from '@/lib/wallet'
 import { Shell } from './components/Shell'
-import { NoWalletDialog } from './components/WalletButton'
 import { Shimmer } from './components/kit'
+import { overlays, prefetchRoute, screens, warmAfterFirstData } from './routes'
 import { usePortfolio } from './store/portfolio'
 import { useRisk } from './store/risk'
+import { useUi } from './store/ui'
 import './app.css'
 
-const Onboarding = lazy(() => import('./screens/Onboarding'))
-const Portfolio = lazy(() => import('./screens/Portfolio'))
-const Markets = lazy(() => import('./screens/Markets'))
-const MarketDetail = lazy(() => import('./screens/MarketDetail'))
-const Risk = lazy(() => import('./screens/Risk'))
-const Ask = lazy(() => import('./screens/Ask'))
-const Hedges = lazy(() => import('./screens/Hedges'))
-const Accounts = lazy(() => import('./screens/Accounts'))
-const Developers = lazy(() => import('./screens/Developers'))
+let booted = false
+/** Settles once the first screen's data has arrived (portfolio, risk batch, then the API going quiet). */
+let firstData: Promise<unknown> = Promise.resolve()
+/**
+ * First data for /app, started as early as possible and in parallel: /health + /portfolio together, and the
+ * risk batch plus the 1M value history alongside them when this browser already knows the portfolio has holdings.
+ */
+function boot() {
+  if (booted) return
+  booted = true
+  prefetchBoot()
+  const known = hasKnownHoldings()
+  const risk = known ? useRisk.getState().refresh() : null
+  if (known) void usePortfolio.getState().loadHistory('1M')
+  const portfolio = usePortfolio
+    .getState()
+    .load()
+    .then((p) => {
+      if (p?.holdings.length) {
+        if (!known) return useRisk.getState().refresh()
+      } else if (known) useRisk.getState().reset()
+    })
+  firstData = Promise.all([portfolio, risk])
+    .catch(() => undefined)
+    .then(() => whenApiQuiet(400, 12000))
+}
+
+// Module evaluation: the current screen's chunk and the first API calls start before React even mounts.
+if (typeof window !== 'undefined' && window.location.pathname.startsWith('/app')) {
+  boot()
+  prefetchRoute(window.location.pathname)
+}
+
+const Onboarding = lazy(screens.onboarding)
+const Portfolio = lazy(screens.portfolio)
+const Markets = lazy(screens.markets)
+const MarketDetail = lazy(screens.marketDetail)
+const Risk = lazy(screens.risk)
+const Ask = lazy(screens.ask)
+const Hedges = lazy(screens.hedges)
+const Accounts = lazy(screens.accounts)
+const Developers = lazy(screens.developers)
+
+// Overlays render nothing until first opened, so their code (cmdk, sheets, web3 tx builders) stays off first paint.
+const CommandPalette = lazy(() => overlays.palette().then((m) => ({ default: m.CommandPalette })))
+const ChatDrawer = lazy(() => overlays.chat().then((m) => ({ default: m.ChatDrawer })))
+const HedgeTicket = lazy(() => overlays.hedge().then((m) => ({ default: m.HedgeTicket })))
+const AttestDialog = lazy(() => overlays.attest().then((m) => ({ default: m.AttestDialog })))
+const NoWalletDialog = lazy(() => import('./components/NoWalletDialog').then((m) => ({ default: m.NoWalletDialog })))
+
+/** Mounts its children the first time `open` is true and keeps them mounted (so close animations still run). */
+function OnceOpened({ open, children }: { open: boolean; children: ReactNode }) {
+  const [seen, setSeen] = useState(open)
+  if (open && !seen) setSeen(true)
+  return seen ? <Suspense fallback={null}>{children}</Suspense> : null
+}
+
+function LazyOverlays() {
+  const palette = useUi((s) => s.paletteOpen)
+  const chat = useUi((s) => s.chatOpen)
+  const hedge = useUi((s) => s.hedge !== null)
+  const attest = useUi((s) => s.attestOpen)
+  const noWallet = useUi((s) => s.noWalletOpen)
+  return (
+    <>
+      <OnceOpened open={palette}>
+        <CommandPalette />
+      </OnceOpened>
+      <OnceOpened open={chat}>
+        <ChatDrawer />
+      </OnceOpened>
+      <OnceOpened open={hedge}>
+        <HedgeTicket />
+      </OnceOpened>
+      <OnceOpened open={attest}>
+        <AttestDialog />
+      </OnceOpened>
+      <OnceOpened open={noWallet}>
+        <NoWalletDialog />
+      </OnceOpened>
+    </>
+  )
+}
 
 class Boundary extends Component<{ children: ReactNode; resetKey: string }, { error: Error | null }> {
   state = { error: null as Error | null }
@@ -140,11 +212,11 @@ export default function AppRoot() {
   }, [])
 
   useEffect(() => {
-    void (async () => {
-      await checkHealth()
-      const p = await usePortfolio.getState().load()
-      if (p?.holdings.length) void useRisk.getState().refresh()
-    })()
+    boot()
+    // Background work waits for the first data so it never competes with it on slow links: the remaining screen
+    // chunks (prefetch priority, one file at a time) and, ~3 s later, the wallet runtime (unless intent loads it).
+    warmAfterFirstData(firstData)
+    scheduleWalletRuntime(firstData, 3000)
     // When the backend comes back (e.g. after a reload), swap demo fallbacks for live data.
     return useBackend.subscribe((s, prev) => {
       if (prev.mode === 'offline' && s.mode === 'live') {
@@ -158,8 +230,21 @@ export default function AppRoot() {
     })
   }, [])
 
+  // Cmd/Ctrl-K lives here (not in the lazily mounted palette) so the shortcut works before the palette chunk loads.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        const ui = useUi.getState()
+        ui.setPalette(!ui.paletteOpen)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   return (
-    <SolanaProvider>
+    <>
       <MotionConfig reducedMotion="user">
       <TooltipProvider delayDuration={250}>
         <div className="dark min-h-dvh bg-[#0E0D0C] font-sans text-foreground antialiased">
@@ -180,16 +265,13 @@ export default function AppRoot() {
             </Route>
           </Routes>
           <Overlays>
-            <CommandPalette />
-            <ChatDrawer />
-            <HedgeTicket />
-            <AttestDialog />
-            <NoWalletDialog />
+            <LazyOverlays />
           </Overlays>
           <Toaster theme="dark" position="bottom-center" richColors={false} closeButton />
         </div>
       </TooltipProvider>
       </MotionConfig>
-    </SolanaProvider>
+      <WalletRuntimeHost />
+    </>
   )
 }

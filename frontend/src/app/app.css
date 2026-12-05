@@ -48,82 +48,6 @@
   }
 }
 
-/* Solana wallet-adapter modal, restyled to Sidereon */
-.wallet-adapter-modal {
-  font-family: var(--font-sans);
-}
-.wallet-adapter-modal-overlay {
-  background: rgba(8, 8, 8, 0.72);
-  backdrop-filter: blur(6px);
-}
-.wallet-adapter-modal-wrapper {
-  background: #151515;
-  border: 1px solid #2a2a2a;
-  border-radius: 20px;
-  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.9);
-  max-width: 420px;
-}
-.wallet-adapter-modal-title {
-  font-family: var(--font-display);
-  font-weight: 400;
-  font-size: 28px;
-  line-height: 1.15;
-  color: #f4f2ee;
-  padding: 56px 40px 32px;
-}
-.wallet-adapter-modal-button-close {
-  background: #232323;
-  top: 16px;
-  right: 16px;
-}
-.wallet-adapter-modal-button-close svg {
-  fill: #8c8880;
-}
-.wallet-adapter-modal-list {
-  margin: 0 0 16px;
-}
-.wallet-adapter-modal-list .wallet-adapter-button {
-  font-family: var(--font-sans);
-  font-weight: 500;
-  font-size: 15px;
-  border-radius: 14px;
-  margin: 0 12px;
-  width: calc(100% - 24px);
-  padding: 0 16px;
-  height: 56px;
-}
-.wallet-adapter-modal-list .wallet-adapter-button:not([disabled]):hover {
-  background: #1f1e1c;
-}
-.wallet-adapter-modal-list .wallet-adapter-button span {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: #8fbf8a;
-  opacity: 1;
-}
-.wallet-adapter-modal-list-more {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: #8c8880;
-}
-.wallet-adapter-modal-list-more svg {
-  fill: #8c8880;
-}
-.wallet-adapter-modal-middle-button {
-  background: linear-gradient(90deg, #8a5e34 0%, #c69a5b 45%, #e8d2a8 70%, #b3854d 100%);
-  color: #1a1208;
-  border-radius: 999px;
-  font-family: var(--font-sans);
-  font-weight: 600;
-}
-.wallet-adapter-modal-middle {
-  padding: 0 40px 32px;
-}
-
 /* Sonner toasts */
 .dark [data-sonner-toast] {
   font-family: var(--font-sans);
@@ -132,6 +56,21 @@
 
 @media (prefers-reduced-motion: reduce) {
   .stream-caret > div > :last-child::after {
+    animation: none;
+  }
+}
+
+/* Live dot: two soft pulses after each price refresh (keyed re-mount), then still. Opacity only. */
+.live-blip {
+  animation: live-blip 1s cubic-bezier(0.4, 0, 0.6, 1) 2;
+}
+@keyframes live-blip {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-blip {
     animation: none;
   }
 }

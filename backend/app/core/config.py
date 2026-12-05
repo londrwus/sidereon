@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     voyage_embed_model: str = "voyage-3.5-lite"
 
     helius_api_key: str | None = None
+    sidereon_secret_key: str | None = None  # Fernet key or passphrase for credentials at rest (else a local key file)
     solana_rpc_url: str = "https://api.mainnet-beta.solana.com"
     solana_cluster: str = "devnet"
 

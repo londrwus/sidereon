@@ -22,6 +22,7 @@ import httpx
 import numpy as np
 
 from app.core.cache import get_cache
+from app.core.http import get_client
 from app.domain.models import Holding, PortfolioPoint
 from app.providers.prices.base import BROWSER_UA, split_key
 from app.providers.prices.catalog import KNOWN, KNOWN_MINTS
@@ -87,7 +88,7 @@ def combine(values: list[tuple[float, Series]], start: int, end: int, step: int)
 class PortfolioHistoryImpl:
     def __init__(self, container) -> None:
         self.c = container
-        self._http = httpx.AsyncClient(timeout=container.settings.http_timeout_seconds, follow_redirects=True)
+        self._timeout = container.settings.http_timeout_seconds
         self._locks: dict[str, asyncio.Lock] = {}
         self._refreshing: set[str] = set()
         self._cg_lock = asyncio.Lock()
@@ -95,6 +96,10 @@ class PortfolioHistoryImpl:
         self._cg_down_until = 0.0
         self._bg: set[asyncio.Task] = set()
         self._warm: asyncio.Task | None = None
+
+    @property
+    def _http(self) -> httpx.AsyncClient:
+        return get_client("history", timeout=self._timeout)
 
     # ------------------------------------------------------------ public
     async def history(self, session: str, range_: str = "1M") -> list[PortfolioPoint]:

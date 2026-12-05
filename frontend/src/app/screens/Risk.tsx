@@ -349,7 +349,7 @@ function Scenario({ events, sim }: { events: EventRisk[]; sim: Simulation | null
       )}
       <div className={cn('rounded-[10px] border p-4 transition-colors', forced.length ? (delta < 0 ? 'border-[#D9775C44] bg-[#1F1514]' : 'border-[#8FBF8A33] bg-[#141A14]') : 'border-[#2A2724] bg-[#121110]')}>
         <Label className="flex items-center gap-2">
-          In this world, over {horizonWord(horizon)} {status === 'loading' && <Spinner className="size-3" />}
+          In this world, over {horizon >= 365 ? "the next year" : horizonWord(horizon)} {status === 'loading' && <Spinner className="size-3" />}
         </Label>
         {forced.length ? (
           <>

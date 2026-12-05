@@ -12,7 +12,7 @@ import {
   clusterApiUrl,
   LAMPORTS_PER_SOL,
 } from '@solana/web3.js'
-import '@solana/wallet-adapter-react-ui/styles.css'
+import './wallet-modal.css'
 
 const g = globalThis as unknown as { Buffer?: typeof Buffer }
 if (!g.Buffer) g.Buffer = Buffer
@@ -26,23 +26,7 @@ let mainnet: Connection | null = null
 export const devnetConnection = () => (devnet ??= new Connection(DEVNET_RPC, 'confirmed'))
 export const mainnetConnection = () => (mainnet ??= new Connection(MAINNET_RPC, 'confirmed'))
 
-export function explorerTx(sig: string, cluster: 'devnet' | 'mainnet-beta' = 'devnet') {
-  return `https://explorer.solana.com/tx/${sig}${cluster === 'devnet' ? '?cluster=devnet' : ''}`
-}
-
-export function explorerAddress(addr: string, cluster: 'devnet' | 'mainnet-beta' = 'mainnet-beta') {
-  return `https://explorer.solana.com/address/${addr}${cluster === 'devnet' ? '?cluster=devnet' : ''}`
-}
-
-export function isSolanaAddress(s: string) {
-  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s)) return false
-  try {
-    new PublicKey(s)
-    return true
-  } catch {
-    return false
-  }
-}
+export { explorerAddress, explorerTx, isSolanaAddress } from './solana-lite'
 
 export function decodeTransaction(b64: string): VersionedTransaction | Transaction {
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))

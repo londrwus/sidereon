@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 import httpx
 
 from app.core.db import AccountRow, Database, HoldingRow, get_db, new_id
+from app.core.http import get_client
 from app.domain.models import (
     Account,
     ConnectRequest,
@@ -23,11 +24,14 @@ from app.providers.portfolio.base import (
     SourceAccount,
     SourceError,
 )
+from app.providers.portfolio.connectors import ConnectorContext
 from app.providers.portfolio.csv_import import parse_csv
 from app.providers.portfolio.demo import demo_accounts
 from app.providers.portfolio.manual import drafts_from_manual
-from app.providers.portfolio.polymarket_positions import PolymarketPositionsSource, validate_evm_address
-from app.providers.portfolio.solana_wallet import SolanaWalletSource, validate_address
+from app.providers.portfolio.polymarket_positions import PolymarketPositionsSource
+from app.providers.portfolio.registry import build_connectors, request_values
+from app.providers.portfolio.registry import catalog as connector_catalog
+from app.providers.portfolio.solana_wallet import SolanaWalletSource
 from app.providers.portfolio.trading212 import Trading212Source
 from app.providers.prices.catalog import PriceBook, SymbolResolver
 from app.providers.prices.coingecko import CoinGeckoPrices
@@ -86,6 +90,16 @@ class PortfolioServiceImpl:
             "trading212": Trading212Source(http, self.yahoo),
             "polymarket": PolymarketPositionsSource(http),
         }
+        # every connector of the gallery (brokers, wallets, exchanges): `prepare` validates connect forms,
+        # `fetch` syncs; tests may swap entries of `sources` while `connectors` keeps the specs
+        self.connectors = build_connectors(
+            ConnectorContext(
+                settings=self.settings, http=http, yahoo=self.yahoo, coingecko=self.coingecko,
+                jupiter=self.jupiter, prices=self.prices,
+            )
+        )
+        for key, conn in self.connectors.items():
+            self.sources.setdefault(key, conn)
 
     # ---------------------------------------------------------------- market index (prediction positions)
     def _market_index(self):
@@ -139,7 +153,7 @@ class PortfolioServiceImpl:
     @property
     def http(self) -> httpx.AsyncClient:
         if self._http is None or self._http.is_closed:
-            self._http = httpx.AsyncClient(timeout=self.settings.http_timeout_seconds, follow_redirects=True)
+            self._http = get_client("portfolio", timeout=self.settings.http_timeout_seconds)
         return self._http
 
     @property
@@ -228,6 +242,7 @@ class PortfolioServiceImpl:
             last_synced=_dt(a.last_synced),
             holdings_count=len(holdings),
             value_usd=round(sum(h.value_usd for h in holdings), 2),
+            note=a.note,
         )
 
     async def _account_out(self, session: str, account_id: str) -> Account:
@@ -304,34 +319,28 @@ class PortfolioServiceImpl:
             await self._store(acc, [PositionDraft(**p.__dict__) for p in demo.positions])
         return await self.get_portfolio(session)
 
+    def providers_catalog(self) -> list[dict]:
+        """Connectors gallery: kind, label, logo, form fields and instructions per provider (no secrets)."""
+        return connector_catalog(self.connectors)
+
     async def connect(self, session: str, req: ConnectRequest) -> Account:
         provider = req.provider
-        creds = None
-        address = None
-        if provider == "solana":
-            address = validate_address(req.address)
-            label = req.label or f"Solana {_short(address)}"
-        elif provider == "polymarket":
-            address = validate_evm_address(req.address)
-            label = req.label or f"Polymarket {_short(address)}"
-        elif provider == "trading212":
-            if not req.api_key:
-                raise SourceError("Trading 212 needs an API key (and secret) with the 'portfolio' scope")
-            creds = {"api_key": req.api_key.strip(), "api_secret": (req.api_secret or "").strip() or None}
-            label = req.label or "Trading 212"
-        elif provider in ("csv", "manual"):
+        connector = self.connectors.get(provider)
+        if provider in ("csv", "manual"):
             raise SourceError(f"Use /accounts/{'import-csv' if provider == 'csv' else 'manual'} for {provider}")
-        elif provider == "demo":
+        if provider == "demo":
             raise SourceError("Use POST /portfolio/demo to load the demo portfolio")
-        else:
+        if connector is None:
             raise SourceError(f"Live connection for '{provider}' is not supported yet; export a CSV and import it")
+        values = request_values(connector.spec, req.credentials, req.address, req.api_key, req.api_secret)
+        prepared = connector.prepare(values, req.label)
         acc = AccountRow(
             id=new_id("acc"),
             session=session,
             provider=provider,
-            label=label,
-            address=address,
-            secret_ref=self.db.secrets.seal(creds) if creds else None,
+            label=prepared.label,
+            address=prepared.address,
+            secret_ref=self.db.secrets.seal(prepared.credentials) if prepared.credentials else None,
             status="syncing",
         )
         self.db.accounts.add(acc)
@@ -347,6 +356,7 @@ class PortfolioServiceImpl:
         try:
             drafts = await source.fetch(SourceAccount(address=acc.address, credentials=creds))
             await self._store(acc, drafts)
+            self.db.accounts.set_note(acc.id, getattr(drafts, "note", None))
         except SourceError as exc:
             self.db.accounts.update_status(acc.id, "error", str(exc), synced=False)
             return
@@ -355,7 +365,7 @@ class PortfolioServiceImpl:
             self.db.accounts.update_status(acc.id, "error", f"Sync failed: {type(exc).__name__}", synced=False)
             return
         if creds and creds != self.db.accounts.credentials(acc):
-            self.db.execute("UPDATE accounts SET secret_ref=? WHERE id=?", (self.db.secrets.seal(creds), acc.id))
+            self.db.accounts.set_credentials(acc.id, creds)  # e.g. a detected live/demo environment
         self.db.accounts.update_status(acc.id, "ok", None, synced=True)
 
     async def import_csv(self, session: str, content: bytes, label: str | None) -> Account:

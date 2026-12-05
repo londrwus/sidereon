@@ -33,6 +33,8 @@ import { PERSONAS, useUi } from '../store/ui'
 import { usePortfolio } from '../store/portfolio'
 import { useRisk } from '../store/risk'
 import { WalletButton } from './WalletButton'
+import { useNarrow } from './kit'
+import { prefetchRoute } from '../routes'
 import { TickerTape, useLiveCount } from './v2/TickerTape'
 import { deltaLabel, deltaTone, marketPath, MarketThumb } from './v2/MarketThumb'
 
@@ -193,6 +195,8 @@ function TopBar() {
                 key={n.to}
                 to={n.to}
                 end={'end' in n ? n.end : false}
+                onPointerEnter={() => prefetchRoute(n.to)}
+                onFocus={() => prefetchRoute(n.to)}
                 className={({ isActive }) =>
                   cn(
                     'relative flex items-center px-3 text-[14px] transition-colors lg:px-4',
@@ -243,6 +247,8 @@ function MobileNav() {
             key={n.to}
             to={n.to}
             end={'end' in n ? n.end : false}
+            onPointerDown={() => prefetchRoute(n.to)}
+            onFocus={() => prefetchRoute(n.to)}
             className={({ isActive }) => cn('flex flex-col items-center gap-1 pt-2.5 pb-2 text-[10.5px] transition-colors', isActive ? 'text-text-light' : 'text-text-dim')}
           >
             {({ isActive }) => (
@@ -260,7 +266,9 @@ function MobileNav() {
 
 export function Shell() {
   const { pathname } = useLocation()
-  const tape = !/^\/app\/(ask|developers|accounts)/.test(pathname)
+  // Mounted only at md+ (not just CSS-hidden): on phones it would still poll, fetch thumbnails and animate.
+  const desktop = !useNarrow(767)
+  const tape = desktop && !/^\/app\/(ask|developers|accounts)/.test(pathname)
   return (
     <div className="min-h-dvh bg-[#0E0D0C] pb-20 md:pb-0">
       <TopBar />

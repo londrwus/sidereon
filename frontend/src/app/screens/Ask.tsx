@@ -34,7 +34,7 @@ function cleanClaim(s: string) {
     .replace(/^Not:\s*/i, 'not ')
     .replace(/[.?]$/, '')
     .trim()
-  return c.charAt(0).toLowerCase() + c.slice(1)
+  return /^[A-Z][a-z]/.test(c) ? c.charAt(0).toLowerCase() + c.slice(1) : c
 }
 
 function Scale({ crowd, you, onChange }: { crowd: number; you: number; onChange: (v: number) => void }) {
@@ -43,7 +43,7 @@ function Scale({ crowd, you, onChange }: { crowd: number; you: number; onChange:
   const gap = Math.round((you - crowd) * 100)
   const spring = { type: 'spring', stiffness: 380, damping: 34 } as const
   return (
-    <div className="pt-10 pb-6">
+    <div className="-mx-3 overflow-x-clip px-3 pt-10 pb-6">
       <div className="relative h-5">
         <div className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-[#2A2724]" />
         <motion.div
@@ -181,8 +181,7 @@ function Result({ r, conviction, setConviction, busy }: { r: BeliefResult; convi
             className={cn('btn btn-lg', canBuy ? 'btn-primary' : 'btn-secondary-dark')}
             onClick={() => navigate(`/app/markets/${encodeURIComponent(top.market.id)}?side=${r.direction}${canBuy ? `&amount=${Math.round(stake)}` : ''}`)}
           >
-            Buy {side}
-            {canBuy && <span className="tabular"> · {usd(stake)}</span>}
+            <span className="tabular">{canBuy ? `Buy ${side} · ${usd(stake)}` : `Buy ${side}`}</span>
           </button>
         )}
         {worst && (
@@ -295,7 +294,7 @@ function Belief() {
   return (
     <>
       <Card className="relative overflow-hidden">
-        <div className="absolute inset-0 bg-cover bg-center opacity-55" style={{ backgroundImage: 'url(/assets/paintings/foresight.webp)' }} aria-hidden />
+        <div className="absolute inset-0 bg-cover bg-center opacity-55" style={{ backgroundImage: 'url(/assets/paintings/foresight-1280.webp)' }} aria-hidden />
         <div className="absolute inset-0 bg-gradient-to-b from-[#0E0D0C]/40 via-[#0E0D0C]/75 to-[#0E0D0C]/95" aria-hidden />
         <div className="relative flex flex-col gap-5 p-5 sm:p-7">
           <div className="space-y-2">
@@ -365,8 +364,8 @@ function Analyst() {
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {has && (
-            <button onClick={clear} className="btn btn-sm btn-ghost h-7 px-2 text-[12px] text-[#8C8880]" aria-label="New chat">
-              <EraserIcon /> New
+            <button onClick={clear} className="btn btn-sm btn-ghost size-7 px-0 text-[#8C8880]" aria-label="New chat" title="New chat">
+              <EraserIcon />
             </button>
           )}
           <span className="rounded-[6px] border border-[#3A3226] px-2 py-1 font-mono text-[9.5px] tracking-[0.1em] text-gold-light">CLAUDE · MCP</span>

@@ -13,7 +13,7 @@ type Query = { category?: string; sort?: ExploreSort; limit?: number }
 const cache = new Map<string, { at: number; value?: ExploreResult; pending?: Promise<ExploreResult> }>()
 const TTL = 60_000
 
-function fetchExplore(q: Query, force = false): Promise<ExploreResult> {
+export function fetchExplore(q: Query, force = false): Promise<ExploreResult> {
   const key = JSON.stringify(q)
   const hit = cache.get(key)
   if (hit?.pending) return hit.pending
@@ -32,11 +32,19 @@ function fetchExplore(q: Query, force = false): Promise<ExploreResult> {
   return pending
 }
 
+/** Synchronous read of the explore cache (any age), for first renders. */
+export function peekExplore(q: Query): ExploreResult | undefined {
+  return cache.get(JSON.stringify(q))?.value
+}
+
 /** Shared, cached /markets/explore read (Home, ticker tape, live count); refreshes every minute while mounted. */
 export function useExplore(q: Query) {
   const key = JSON.stringify(q)
   const mode = useBackend((s) => s.mode)
-  const [data, setData] = useState<ExploreResult | null>(() => cache.get(key)?.value ?? null)
+  // Keyed state: when the query changes, the new key's cached result shows in the same render (not the old key's
+  // data until the next microtask).
+  const [state, setState] = useState<{ key: string; data: ExploreResult | null }>(() => ({ key, data: cache.get(key)?.value ?? null }))
+  const data = state.key === key ? state.data : (cache.get(key)?.value ?? null)
   const [error, setError] = useState(false)
   useEffect(() => {
     let alive = true
@@ -44,13 +52,13 @@ export function useExplore(q: Query) {
       fetchExplore(JSON.parse(key) as Query, force)
         .then((r) => {
           if (alive) {
-            setData(r)
+            setState({ key, data: r })
             setError(false)
           }
         })
         .catch(() => alive && setError(true))
     void run()
-    const t = setInterval(() => void run(true), TTL)
+    const t = setInterval(() => !document.hidden && void run(true), TTL)
     return () => {
       alive = false
       clearInterval(t)
@@ -90,8 +98,8 @@ export const TickerTape = memo(function TickerTape({ className }: { className?: 
             tabIndex={dup ? -1 : undefined}
             className="flex items-center gap-2 text-[12px] whitespace-nowrap text-[#A9A49B] transition-colors hover:text-text-light"
           >
-            <MarketThumb market={m} size={18} className="rounded" />
-            <span>{shortTitle(m.event_title && m.outcome_label ? `${m.event_title} · ${m.outcome_label}` : m.question)}</span>
+            <MarketThumb market={m} size={18} className="rounded" priority={dup ? 'low' : 'auto'} />
+            <span>{shortTitle(m.event_title && m.outcome_label && !m.event_title.includes('__') ? `${m.event_title} · ${m.outcome_label}` : m.question)}</span>
             <span className="font-mono text-text-light tabular">{prob(m.prob_yes)}</span>
             <span className={cn('font-mono text-[11px] tabular', deltaTone(m.change_24h))}>{deltaLabel(m.change_24h, 'short').replace(' ', '')}</span>
           </Link>

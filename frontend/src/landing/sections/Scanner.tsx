@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useInView, useReducedMotion, useScroll, useTransform } from 'motion/react'
 import { MagnifyingGlassIcon } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
 import { CountUp, Eyebrow, PillLink, Reveal, TextReveal } from '../components/primitives'
 import { Tween } from '../components/scene'
 import { ShaderBg } from '../components/ShaderBg'
+import { usePlaying } from '../components/inview'
 import { EASE } from '../components/utils'
 import { MARKETS, type Category, type Market } from '../data'
+import './sections.css'
 
 const TABS = ['Movers', 'Gaps', 'New', 'Ending soon'] as const
 type Tab = (typeof TABS)[number]
@@ -14,7 +16,7 @@ const FILTERS: Category[] = ['Macro', 'Crypto', 'Tech', 'Politics']
 
 /** Same template on the header and every row; columns drop out below lg / md. */
 const COLS =
-  'grid-cols-[minmax(0,1fr)_48px_48px] gap-3 sm:grid-cols-[minmax(0,1fr)_64px_64px_64px] md:grid-cols-[minmax(0,1fr)_80px_72px_72px_60px_76px] lg:grid-cols-[minmax(0,1fr)_92px_76px_76px_64px_112px_80px_132px_76px] xl:grid-cols-[minmax(0,1fr)_104px_84px_76px_70px_112px_92px_150px_84px]'
+  'grid-cols-[minmax(0,1fr)_48px_48px] gap-3 sm:grid-cols-[minmax(0,1fr)_64px_64px_64px] md:grid-cols-[minmax(0,1fr)_80px_72px_72px_60px_76px] lg:grid-cols-[minmax(0,1fr)_84px_72px_72px_60px_80px_76px] xl:grid-cols-[minmax(0,1fr)_92px_80px_76px_64px_112px_84px_132px_80px]'
 
 const gapOf = (m: Market) => (m.kalshi == null ? null : Math.abs(m.poly - m.kalshi))
 
@@ -74,51 +76,81 @@ function Delta({ d, className }: { d: number; className?: string }) {
 function GapPill({ gap }: { gap: number | null }) {
   if (gap == null) return <span className="font-mono text-[10px] tracking-[0.1em] text-[#5e5a54]">SOLO</span>
   const hot = gap >= 4
+  // pulses once (scale + an expanding ring, transform/opacity only) when it shows a gap of 4+ pts
   return (
     <motion.span
       key={gap}
-      initial={hot ? { scale: 1, boxShadow: '0 0 0 0 rgba(227,199,154,0.55)' } : false}
-      whileInView={hot ? { scale: [1, 1.12, 1], boxShadow: ['0 0 0 0 rgba(227,199,154,0.55)', '0 0 0 6px rgba(227,199,154,0)', '0 0 0 0 rgba(227,199,154,0)'] } : undefined}
+      initial={hot ? { scale: 1 } : false}
+      whileInView={hot ? { scale: [1, 1.12, 1] } : undefined}
       viewport={{ once: true }}
-      transition={{ duration: 0.7, ease: 'easeOut' }}
-      className={cn('inline-block rounded-[5px] px-2 py-1 font-mono text-[10px] tracking-[0.1em]', hot ? 'bg-[#3a2c1c] text-gold-light' : 'bg-[#26231f] text-text-dim')}
+      transition={{ duration: 0.6, ease: 'easeOut' }}
+      className={cn('relative inline-block rounded-[5px] px-2 py-1 font-mono text-[10px] tracking-[0.1em]', hot ? 'bg-[#3a2c1c] text-gold-light' : 'bg-[#26231f] text-text-dim')}
     >
+      {hot && (
+        <motion.span
+          aria-hidden
+          className="absolute inset-0 rounded-[5px] border border-gold-light"
+          initial={{ opacity: 0.7, scale: 1 }}
+          whileInView={{ opacity: 0, scale: 1.35 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.8, ease: 'easeOut' }}
+        />
+      )}
       {gap} PTS
     </motion.span>
   )
 }
 
+/**
+ * 7D sparkline. When a bar is added the strip is re-keyed: it slides in from one bar to the right, the new bar grows
+ * and the dropped first bar fades out in place. All CSS transforms (no layout measuring), compositor-only.
+ */
 function Spark({ bars, hot }: { bars: Bar[]; hot: boolean }) {
+  /* derive the dropped bar from the previous props (React's "store info from previous renders" pattern) */
+  const [prev, setPrev] = useState<{ bars: Bar[]; ghost: Bar | null }>({ bars, ghost: null })
+  if (prev.bars !== bars) setPrev({ bars, ghost: prev.bars[0].k !== bars[0].k ? prev.bars[0] : null })
+  const ghost = prev.ghost
+  const color = (i: number) => (i < bars.length - 3 ? '#3e3a35' : hot ? '#e3c79a' : '#8c7a62')
   return (
-    <span className="flex h-[26px] items-end gap-[3px]" aria-hidden>
-      <AnimatePresence initial={false} mode="popLayout">
+    <span className="relative flex h-[26px] items-end" aria-hidden>
+      {ghost && (
+        <span
+          key={ghost.k}
+          className="lp-sx-out absolute bottom-0 left-0 w-[7px] origin-bottom rounded-[1px]"
+          style={{ height: ghost.h, background: color(0) }}
+        />
+      )}
+      <span key={bars[0].k} className={cn('flex items-end gap-[3px]', ghost && 'lp-sx-shift')}>
         {bars.map(({ k, h }, i) => (
-          <motion.span
+          <span
             key={k}
-            layout
-            initial={{ scaleY: 0, opacity: 0 }}
-            animate={{ scaleY: 1, opacity: 1 }}
-            exit={{ opacity: 0, width: 0 }}
-            transition={{ duration: 0.4, ease: EASE }}
-            className="w-[7px] origin-bottom rounded-[1px]"
-            style={{ height: h, background: i < bars.length - 3 ? '#3e3a35' : hot ? '#e3c79a' : '#8c7a62' }}
+            className={cn('w-[7px] origin-bottom rounded-[1px]', ghost && i === bars.length - 1 && 'lp-sx-grow')}
+            style={{ height: h, background: color(i) }}
           />
         ))}
-      </AnimatePresence>
+      </span>
     </span>
   )
 }
 
-function Row({ m, i, selected, flash, onSelect }: { m: Live; i: number; selected: boolean; flash: number; onSelect: () => void }) {
+type RowProps = { m: Live; i: number; selected: boolean; flash: number; order: string; onSelect: (id: string) => void }
+
+/**
+ * Memoized: a live tick re-renders only the row whose market moved. Layout projection runs only when the row order
+ * changes (`order` = the visible ids), not on every tick or hover.
+ */
+const Row = memo(function Row({ m, i, selected, flash, order, onSelect }: RowProps) {
+  const select = () => onSelect(m.id)
   return (
     <motion.li
       layout
+      layoutDependency={order}
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, transition: { duration: 0.15 } }}
       transition={{ duration: 0.5, ease: EASE, delay: i * 0.06 }}
-      onPointerEnter={onSelect}
-      onFocus={onSelect}
+      onPointerEnter={select}
+      onFocus={select}
       className={cn(
         'relative grid min-h-[68px] items-center border-b px-4 py-2.5 sm:py-0 transition-colors duration-300 last:border-b-0 sm:px-5',
         COLS,
@@ -140,7 +172,10 @@ function Row({ m, i, selected, flash, onSelect }: { m: Live; i: number; selected
           src={`/assets/categories/${m.thumb}.webp`}
           alt=""
           aria-hidden
+          width={60}
+          height={40}
           loading="lazy"
+          decoding="async"
           className="h-10 w-[60px] shrink-0 rounded-lg border border-white/10 object-cover"
         />
         <div className="min-w-0">
@@ -158,11 +193,11 @@ function Row({ m, i, selected, flash, onSelect }: { m: Live; i: number; selected
         <GapPill gap={gapOf(m)} />
       </span>
       <Delta d={m.d24} className="hidden md:block" />
-      <span className="hidden lg:block">
+      <span className="hidden xl:block">
         <Spark bars={m.bars} hot={selected} />
       </span>
       <span className="hidden font-mono text-[12px] text-[#bdb7ae] tabular-nums lg:block">${m.vol.toFixed(1)}M</span>
-      <span className="hidden gap-1.5 lg:flex">
+      <span className="hidden gap-1.5 xl:flex">
         {m.linked.map((t) => (
           <span key={t} className="rounded-[5px] border border-white/8 bg-[#24211e] px-[7px] py-1 font-mono text-[10px] text-[#d6d1c9]">
             {t}
@@ -176,7 +211,7 @@ function Row({ m, i, selected, flash, onSelect }: { m: Live; i: number; selected
       </span>
     </motion.li>
   )
-}
+})
 
 function ScannerWindow() {
   const ref = useRef<HTMLDivElement>(null)
@@ -201,6 +236,7 @@ function ScannerWindow() {
   }, [markets, tab, filter, q])
 
   const selected = rows.find((r) => r.id === sel)?.id ?? rows[0]?.id
+  const order = rows.map((r) => r.id).join('|')
 
   return (
     <div ref={ref} className="overflow-hidden rounded-[14px] border border-[#0b0a09] bg-[#161412] shadow-[0_30px_60px_-20px_rgba(18,17,16,0.45)]">
@@ -265,9 +301,9 @@ function ScannerWindow() {
         <span>KALSHI</span>
         <span className="hidden sm:block">GAP</span>
         <span className="hidden md:block">24H</span>
-        <span className="hidden lg:block">7D</span>
+        <span className="hidden xl:block">7D</span>
         <span className="hidden lg:block">VOLUME</span>
-        <span className="hidden lg:block">LINKED</span>
+        <span className="hidden xl:block">LINKED</span>
         <span className="hidden md:block" />
       </div>
 
@@ -275,7 +311,7 @@ function ScannerWindow() {
         {seen && (
           <AnimatePresence initial mode="popLayout">
             {rows.map((m, i) => (
-              <Row key={m.id} m={m} i={i} selected={m.id === selected} flash={tick?.id === m.id ? tick.n : 0} onSelect={() => setSel(m.id)} />
+              <Row key={m.id} m={m} i={i} selected={m.id === selected} flash={tick?.id === m.id ? tick.n : 0} order={order} onSelect={setSel} />
             ))}
           </AnimatePresence>
         )}
@@ -286,23 +322,30 @@ function ScannerWindow() {
 }
 
 function ScopeCard() {
-  const ref = useRef<HTMLDivElement>(null)
+  // one observer for both the parallax target and pausing the live-dot loop offscreen
+  const { ref, play } = usePlaying()
   const { scrollYProgress } = useScroll({ target: ref, offset: ['start end', 'end start'] })
   const y = useTransform(scrollYProgress, [0, 1], [12, -12])
   return (
-    <div ref={ref} className="relative isolate h-[260px] overflow-hidden rounded-2xl bg-[#0b0a09] sm:h-[300px]">
+    <div ref={ref} className={cn('relative isolate h-[260px] overflow-hidden rounded-2xl bg-[#0b0a09] sm:h-[300px]', !play && 'lp-paused')}>
       <ShaderBg variant="stage" seed={2} className="opacity-70" />
       <div aria-hidden className="absolute inset-0 bg-[radial-gradient(60%_70%_at_50%_35%,rgba(138,94,52,0.35),transparent)]" />
-      <motion.img
-        src="/assets/objects/telescope.webp"
-        alt="Antique brass telescope"
-        style={{ y }}
-        className="absolute inset-x-0 top-0 mx-auto h-[92%] w-auto object-contain drop-shadow-[0_20px_30px_rgba(0,0,0,0.6)]"
-      />
+      {/* parallax moves a promoted wrapper; the shadowed img inside is rasterized once */}
+      <motion.div style={{ y }} className="absolute inset-x-0 top-0 flex h-[92%] justify-center will-change-transform">
+        <img
+          src="/assets/objects/telescope.webp"
+          alt="Antique brass telescope"
+          width={743}
+          height={705}
+          loading="lazy"
+          decoding="async"
+          className="h-full w-auto object-contain drop-shadow-[0_20px_30px_rgba(0,0,0,0.6)]"
+        />
+      </motion.div>
       <div aria-hidden className="absolute inset-0 bg-[linear-gradient(180deg,transparent_50%,rgba(11,10,9,0.9))]" />
       <div className="absolute inset-x-[22px] bottom-[22px] flex flex-col gap-1.5">
         <p className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.12em] text-gold-light">
-          <span className="lp-live-dot size-1.5 rounded-full bg-up" aria-hidden />
+          <span className="lp-ping size-1.5 rounded-full bg-up text-up" aria-hidden />
           WATCHING <CountUp to={1462} from={1200} />
           MARKETS
         </p>

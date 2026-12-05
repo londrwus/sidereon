@@ -1,6 +1,11 @@
-//! `sidereon_engine`: Rust Monte Carlo engine for Sidereon, exposed to Python via PyO3.
+//! `sidereon_engine`: Rust Monte Carlo engine for Sidereon, exposed to Python via PyO3 (feature `python`) and to
+//! JavaScript via wasm-bindgen (feature `wasm`).
 
 pub mod sim;
+pub mod whatif;
+
+#[cfg(feature = "wasm")]
+mod wasm;
 
 #[cfg(feature = "python")]
 mod python {

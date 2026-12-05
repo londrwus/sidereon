@@ -1,6 +1,6 @@
 // Small v2 building blocks shared by the Risk, Ask and Hedges screens (Pen App v2: o0fIEm / Hfqdq / RvbSV).
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
-import { animate, motion, useReducedMotion, type Variants } from 'motion/react'
+import { useEffect, useRef, type ComponentProps, type ReactNode } from 'react'
+import { animate, motion, useMotionValue, useReducedMotion, useTransform, type Variants } from 'motion/react'
 import { useNavigate } from 'react-router-dom'
 import { CircleNotchIcon } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
@@ -39,22 +39,25 @@ export function CardTitle({ title, sub, right, className }: { title: ReactNode; 
   )
 }
 
-/** Animated number: tweens from the previous value whenever `value` changes. */
+/**
+ * Animated number: tweens from the previous value whenever `value` changes. Driven by a motion value that
+ * writes the span's text directly, so a tween costs zero React renders per frame.
+ */
 export function Tween({ value, format, className, duration = 0.8 }: { value: number; format: (v: number) => string; className?: string; duration?: number }) {
   const reduce = useReducedMotion()
-  const [v, setV] = useState(reduce ? value : value * 0.9)
-  const prev = useRef<number | null>(null)
+  const mv = useMotionValue(reduce ? value : value * 0.9)
+  const fmt = useRef(format)
+  fmt.current = format
+  const text = useTransform(mv, (v) => fmt.current(v))
   useEffect(() => {
-    const from = prev.current ?? value * 0.9
-    prev.current = value
-    if (reduce || from === value) {
-      setV(value)
+    if (reduce || mv.get() === value) {
+      mv.jump(value)
       return
     }
-    const c = animate(from, value, { duration, ease: EASE, onUpdate: setV })
+    const c = animate(mv, value, { duration, ease: EASE })
     return () => c.stop()
-  }, [value, duration, reduce])
-  return <span className={cn('tabular', className)}>{format(v)}</span>
+  }, [value, duration, reduce, mv])
+  return <motion.span className={cn('tabular', className)}>{text}</motion.span>
 }
 
 export function Kpi({ label, value, sub, tone = 'light', loading, className }: { label: ReactNode; value: ReactNode; sub?: ReactNode; tone?: 'light' | 'gold' | 'down' | 'up' | 'dim'; loading?: boolean; className?: string }) {

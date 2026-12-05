@@ -4,10 +4,12 @@ embeddings / rerank when those providers are available."""
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import math
 import re
 import time
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -17,6 +19,7 @@ from rank_bm25 import BM25Okapi
 
 from app.core.cache import cached, get_cache
 from app.core.db import Database, init_db
+from app.core.http import get_client
 from app.domain.models import Market, PricePoint, SolanaMarketInfo
 from app.providers.markets.base import CATEGORY_KEYS, CATEGORY_LABELS, MarketProvider, normalize_category
 from app.providers.markets.kalshi import KalshiProvider
@@ -31,8 +34,18 @@ KALSHI_SHARE = 0.25
 INITIAL_LOAD_TIMEOUT_S = 45.0
 QUOTE_TTL_S = 15.0
 EMBED_BATCH = 128
-EMBED_QUERY_TIMEOUT_S = 1.0
+EMBED_QUERY_TIMEOUT_S = 1.0  # callers without a budget (belief matching) wait this long for a new query vector
+EMBED_QUERY_BG_TIMEOUT_S = 8.0  # the embedding call itself keeps running this long in the background
+SEARCH_EMBED_BUDGET_S = 0.3  # a new search answers on BM25 alone after this; the vector serves the next request
 RERANK_TIMEOUT_S = 1.5
+QUERY_VEC_LRU = 2048
+QUERY_VEC_TTL_S = 7 * 24 * 3600
+QUERY_VEC_PERSIST = 256  # most recent query vectors kept across restarts (meta table)
+QUERY_VEC_KEY = "search:qvecs"
+COMMON_QUERIES = ("bitcoin", "ethereum", "solana", "crypto", "fed rates", "fed rate cut", "inflation", "recession",
+                  "interest rates", "election", "trump", "president", "nvidia", "tesla", "apple", "ai", "oil",
+                  "gold", "stocks", "s&p 500", "china", "ukraine", "tariffs", "economy", "politics", "geopolitics",
+                  "tech", "sports")
 SEARCH_TTL_S = 120.0
 SEARCH_RESOLVED = 0.003  # priced beyond [0.3%, 99.7%]: resolved in all but name, never a search answer
 SEARCH_DECIDED_WEIGHT = 0.4  # [0.3%, 1%] / [99%, 99.7%]: still listed (a belief can be a long shot), ranked lower
@@ -201,7 +214,7 @@ class MarketIndexImpl:
     def __init__(self, container) -> None:
         self.container = container
         self.settings = container.settings
-        self._http = httpx.AsyncClient(timeout=self.settings.http_timeout_seconds, follow_redirects=True)
+        self._http = get_client("markets", timeout=self.settings.http_timeout_seconds)
         self.polymarket = PolymarketProvider(self._http)
         self.kalshi = KalshiProvider(self._http)
         self.providers: dict[str, MarketProvider] = {"polymarket": self.polymarket, "kalshi": self.kalshi}
@@ -214,6 +227,10 @@ class MarketIndexImpl:
         self._end_ts = np.zeros(0)
         self._emb: np.ndarray | None = None
         self._emb_cache: dict[str, np.ndarray] = {}
+        self._qvecs: OrderedDict[str, np.ndarray] = OrderedDict()  # query -> unit vector (LRU)
+        self._qvec_tasks: dict[str, asyncio.Task] = {}
+        self._qvecs_loaded = False
+        self._qvecs_saved_at = 0.0
         self._quotes: dict[str, tuple[float, Market]] = {}
         self._searches: dict[tuple[str, int], tuple[float, list[str]]] = {}
         self._explore_pool: tuple[int, float, list[Market]] | None = None
@@ -382,6 +399,16 @@ class MarketIndexImpl:
             log.exception("could not load market snapshot")
             return []
 
+    async def warm_start(self) -> int:
+        """Serve the last snapshot (DB) while the first ingest of this process runs (~10 s), so requests right after
+        a restart do not wait for it; the refresh replaces it as soon as it lands."""
+        if not self._markets:
+            snap = await self._load_snapshot()
+            if snap and not self._markets:
+                self._install(self._dedup(snap))
+                log.info("market index: serving the %s-market snapshot until the first refresh", len(self._markets))
+        return len(self._markets)
+
     async def _ensure_loaded(self) -> None:
         if self._markets:
             return
@@ -440,25 +467,101 @@ class MarketIndexImpl:
                 self._emb_cache[m.id] = a / n if n else a
         self._emb = self._emb_matrix(self._markets)
         log.info("market embeddings ready: %s", len(self._emb_cache))
+        self._spawn(self._warm_queries())
 
-    async def _query_vec(self, q: str) -> np.ndarray | None:
-        emb = self._embedder()
-        if not emb or self._emb is None:
+    # query vectors: in-process LRU in front of the cache, filled in the background, persisted across restarts
+    def _qvec_get(self, key: str) -> np.ndarray | None:
+        v = self._qvecs.get(key)
+        if v is not None:
+            self._qvecs.move_to_end(key)
+        return v
+
+    def _qvec_put(self, key: str, vec: list[float] | np.ndarray) -> np.ndarray | None:
+        a = np.asarray(vec, dtype=np.float32)
+        n = float(np.linalg.norm(a))
+        if not n:
             return None
+        unit = a / n
+        self._qvecs[key] = unit
+        self._qvecs.move_to_end(key)
+        while len(self._qvecs) > QUERY_VEC_LRU:
+            self._qvecs.popitem(last=False)
+        return unit
 
+    async def _fetch_qvec(self, emb, key: str, q: str) -> np.ndarray | None:
         async def fetch():
             try:
-                vecs = await asyncio.wait_for(emb.embed([q]), EMBED_QUERY_TIMEOUT_S)
+                vecs = await asyncio.wait_for(emb.embed([q]), EMBED_QUERY_BG_TIMEOUT_S)
             except Exception:  # noqa: BLE001
                 return None
             return vecs[0] if vecs else None
 
-        v = await cached(f"qemb:{q.lower()}", 3600, fetch)
-        if not v:
+        v = await cached(f"qemb:{key}", QUERY_VEC_TTL_S, fetch)
+        unit = self._qvec_put(key, v) if v else None
+        if unit is not None and time.monotonic() - self._qvecs_saved_at > 30.0:
+            self._qvecs_saved_at = time.monotonic()
+            self._spawn(self._save_qvecs())
+        return unit
+
+    async def _query_vec(self, q: str, budget: float | None = None) -> np.ndarray | None:
+        """Unit query vector. Waits at most `budget` s (default EMBED_QUERY_TIMEOUT_S) for a new one; the embedding
+        call keeps running in the background and fills the LRU for the next request."""
+        emb = self._embedder()
+        if not emb or self._emb is None:
             return None
-        a = np.asarray(v, dtype=np.float32)
-        n = float(np.linalg.norm(a))
-        return a / n if n else None
+        key = q.lower()
+        hit = self._qvec_get(key)
+        if hit is not None:
+            return hit
+        task = self._qvec_tasks.get(key)
+        if task is None:
+            task = asyncio.create_task(self._fetch_qvec(emb, key, q))
+            self._qvec_tasks[key] = task
+            task.add_done_callback(lambda t, k=key: self._qvec_tasks.pop(k, None))
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), EMBED_QUERY_TIMEOUT_S if budget is None else budget)
+        except Exception:  # noqa: BLE001 - TimeoutError: still running in the background
+            return None
+
+    async def _warm_queries(self) -> None:
+        """Previous sessions' query vectors (meta table) and the common queries, embedded in one batch."""
+        emb = self._embedder()
+        if not emb or self._emb is None:
+            return
+        dim = self._emb.shape[1]
+        if not self._qvecs_loaded:
+            self._qvecs_loaded = True
+            try:
+                raw = await asyncio.to_thread(self._db().get_meta, QUERY_VEC_KEY)
+                data = orjson.loads(raw) if raw else {}
+                if data.get("dim") == dim:
+                    for key, b64 in data.get("items", []):
+                        if key not in self._qvecs:
+                            self._qvec_put(key, np.frombuffer(base64.b64decode(b64), dtype=np.float32))
+            except Exception:
+                log.warning("could not load saved query vectors", exc_info=True)
+        todo = [q for q in COMMON_QUERIES if q not in self._qvecs]
+        if todo:
+            try:
+                vecs = await asyncio.wait_for(emb.embed(todo), EMBED_QUERY_BG_TIMEOUT_S)
+            except Exception:  # noqa: BLE001
+                vecs = None
+            for q, v in zip(todo, vecs or []):
+                if v and len(v) == dim:
+                    self._qvec_put(q, v)
+        log.info("query vectors warm: %s", len(self._qvecs))
+
+    async def _save_qvecs(self) -> None:
+        if self._emb is None or not self._qvecs:
+            return
+        await asyncio.sleep(1.0)  # batch a burst of new queries into one write
+        items = list(self._qvecs.items())[-QUERY_VEC_PERSIST:]
+        data = {"dim": int(self._emb.shape[1]),
+                "items": [[k, base64.b64encode(v.astype(np.float32).tobytes()).decode()] for k, v in items]}
+        try:
+            await asyncio.to_thread(self._db().set_meta, QUERY_VEC_KEY, orjson.dumps(data))
+        except Exception:
+            log.warning("could not save query vectors", exc_info=True)
 
     def vectors(self, ids: list[str]) -> dict[str, np.ndarray]:
         """Unit document embeddings already computed at ingest (no network)."""
@@ -486,7 +589,8 @@ class MarketIndexImpl:
         top = float(scores.max()) if scores.size else 0.0
         lex = scores / top if top > 0 else scores
         final = lex
-        qv = await self._query_vec(q)
+        qv = await self._query_vec(q, budget=SEARCH_EMBED_BUDGET_S)
+        partial = qv is None and self._emb is not None and self._embedder() is not None
         if qv is not None and self._emb is not None and self._emb.shape[1] == qv.shape[0]:
             cos = np.clip(self._emb @ qv, 0.0, 1.0)
             final = 0.55 * lex + 0.45 * cos
@@ -495,13 +599,18 @@ class MarketIndexImpl:
             final = np.where(open_now, final, 0.0)
         order = np.argsort(-final)
         cands = [int(i) for i in order[: max(limit * 3, 30)] if final[i] > 0]
-        rr = self._reranker()
+        # a new query whose vector is late: answer on BM25 now, finish (vector + rerank) in the background
+        rr = None if partial else self._reranker()
+        if partial and markets is self._markets:
+            self._spawn(self._finish_search(q, limit))
         if rr and len(cands) > 1:
             docs = [markets[i].question for i in cands[:30]]
+            rerank = asyncio.ensure_future(rr.rerank(q, docs, top_k=min(limit, len(docs))))
             try:
-                ranked = await asyncio.wait_for(rr.rerank(q, docs, top_k=min(limit, len(docs))), RERANK_TIMEOUT_S)
-            except Exception:  # noqa: BLE001
-                ranked = None
+                ranked = await asyncio.wait_for(asyncio.shield(rerank), RERANK_TIMEOUT_S)
+            except Exception:  # noqa: BLE001 - slow: answer without it; the finished call fills the rerank cache
+                rerank.add_done_callback(lambda t: t.cancelled() or t.exception())
+                ranked, partial = None, True
             if ranked:
                 # rerank decides relevance, the liquidity prior breaks near-ties: a live Fed market beats a dead twin
                 pmax = float(self._pop[cands[:30]].max()) or 1.0
@@ -510,9 +619,20 @@ class MarketIndexImpl:
                 head = [c for _, c in scored]
                 cands = head + [c for c in cands if c not in head]
         out = self._prefer_polymarket([markets[i] for i in cands])[:limit]
-        if markets is self._markets:
+        if markets is self._markets and not partial:  # BM25-only answers are recomputed once the vector lands
             self._searches[key] = (time.monotonic(), [m.id for m in out])
         return out
+
+    async def _finish_search(self, q: str, limit: int) -> None:
+        """Once the late query vector lands, run the full search so the next identical request is a cache hit."""
+        task = self._qvec_tasks.get(q.lower())
+        if task is not None:
+            try:
+                await task
+            except Exception:  # noqa: BLE001
+                return
+        if self._qvec_get(q.lower()) is not None:
+            await self.search(q, limit)
 
     @staticmethod
     def _prefer_polymarket(ranked: list[Market]) -> list[Market]:

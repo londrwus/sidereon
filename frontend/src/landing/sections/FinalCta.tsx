@@ -1,36 +1,43 @@
 import { useRef } from 'react'
-import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react'
+import { motion, useInView, useReducedMotion, useScroll, useTransform } from 'motion/react'
 import { LogoMark } from '@/components/brand/Logo'
 import { cn } from '@/lib/utils'
 import { PillLink, TextReveal } from '../components/primitives'
 import { EASE } from '../components/utils'
+import './sections.css'
 
 const VIEW = { once: true, margin: '0px 0px -15% 0px' } as const
 
-/** Gold object that floats ±10px and rocks ±4° around its resting angle (8s loop). */
+/**
+ * Gold object that floats ±10px and rocks ±4° around its resting angle (8s loop).
+ * motion only runs the one-shot entrance on the outer box; the loop is a CSS animation on a promoted wrapper (compositor,
+ * paused offscreen by the section's .lp-paused), and the drop shadow sits on the static img inside it so it is
+ * rasterized once instead of being re-blurred every frame. The resting angle is a static rotate on the img, so the
+ * composed transform is translate(y) rotate(rest + rock), as before.
+ */
 function FloatingObject({ src, w, h, rotate, delay, className }: { src: string; w: number; h: number; rotate: number; delay: number; className: string }) {
-  const reduce = useReducedMotion()
   return (
-    <motion.img
-      src={src}
-      alt=""
+    <motion.div
       aria-hidden
-      width={w}
-      height={h}
-      loading="lazy"
-      decoding="async"
-      initial={{ opacity: 0, scale: 0.9, rotate }}
+      initial={{ opacity: 0, scale: 0.9 }}
       whileInView={{ opacity: 1, scale: 1 }}
       viewport={VIEW}
-      animate={reduce ? undefined : { y: [-10, 10], rotate: [rotate - 4, rotate + 4] }}
-      transition={{
-        opacity: { duration: 0.9, ease: EASE, delay },
-        scale: { duration: 0.9, ease: EASE, delay },
-        y: { duration: 4, ease: 'easeInOut', repeat: Infinity, repeatType: 'mirror', delay },
-        rotate: { duration: 4, ease: 'easeInOut', repeat: Infinity, repeatType: 'mirror', delay },
-      }}
-      className={cn('pointer-events-none absolute object-contain drop-shadow-[0_24px_40px_rgba(0,0,0,0.55)]', className)}
-    />
+      transition={{ duration: 0.9, ease: EASE, delay }}
+      className={cn('pointer-events-none absolute', className)}
+    >
+      <div className="lp-sx-loop lp-sx-float" style={{ animationDelay: `${delay}s` }}>
+        <img
+          src={src}
+          alt=""
+          width={w}
+          height={h}
+          loading="lazy"
+          decoding="async"
+          style={{ transform: `rotate(${rotate}deg)` }}
+          className="block h-auto w-full object-contain drop-shadow-[0_24px_40px_rgba(0,0,0,0.55)]"
+        />
+      </div>
+    </motion.div>
   )
 }
 
@@ -40,15 +47,22 @@ export function FinalCta() {
   const { scrollYProgress } = useScroll({ target: ref, offset: ['start end', 'end start'] })
   /* 0.85x parallax: the painting lags the scroll by 15% of the section's travel. */
   const y = useTransform(scrollYProgress, [0, 1], reduce ? ['0%', '0%'] : ['-7.5%', '7.5%'])
+  const near = useInView(ref, { margin: '80px 0px 80px 0px' })
 
   return (
     <section
       ref={ref}
       aria-label="Get started"
-      className="relative isolate flex min-h-[600px] flex-col items-center justify-center gap-6 overflow-hidden rounded-t-[20px] bg-[#1a140e] px-5 py-28 text-center lg:min-h-[760px]"
+      className={cn(
+        'relative isolate flex min-h-[600px] flex-col items-center justify-center gap-6 overflow-hidden rounded-t-[20px] bg-[#1a140e] px-5 py-28 text-center lg:min-h-[760px]',
+        !near && 'lp-paused',
+      )}
     >
       <motion.img
         src="/assets/paintings/foresight.webp"
+        srcSet="/assets/paintings/foresight-800.webp 800w, /assets/paintings/foresight-1280.webp 1280w, /assets/paintings/foresight.webp 1920w"
+        // drawn at scale 1.18 for the parallax
+        sizes="118vw"
         alt=""
         aria-hidden
         width={1920}
@@ -56,7 +70,7 @@ export function FinalCta() {
         loading="lazy"
         decoding="async"
         style={{ y, scale: 1.18 }}
-        className="absolute inset-0 -z-20 size-full object-cover"
+        className="absolute inset-0 -z-20 size-full object-cover will-change-transform"
       />
       <div
         aria-hidden
@@ -94,7 +108,7 @@ export function FinalCta() {
         text={'Stay ready for\nwhat comes next.'}
         delay={0.1}
         stagger={0.07}
-        className="lp-serif text-[clamp(46px,6.1vw,88px)] leading-[0.98] tracking-[-0.02em] text-[#f7f3ec] drop-shadow-[0_2px_24px_rgba(0,0,0,0.3)]"
+        className="lp-serif text-[clamp(46px,6.1vw,88px)] leading-[0.98] tracking-[-0.02em] text-[#f7f3ec] [text-shadow:0_2px_24px_rgba(0,0,0,0.3)]"
       />
 
       <motion.p

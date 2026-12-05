@@ -20,6 +20,12 @@ def _http_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=400, detail=str(exc))
 
 
+@router.get("/providers")
+async def providers(c: ContainerDep) -> list[dict]:
+    """Connectors gallery: [{key, kind, label, logo, fields[{name,label,type,secret,help,...}], instructions, free}]."""
+    return c.portfolio.providers_catalog()
+
+
 @router.post("/connect", response_model=Account)
 async def connect(req: ConnectRequest, session: SessionDep, c: ContainerDep) -> Account:
     try:

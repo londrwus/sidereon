@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 import { Reveal, TextReveal, useSceneLoop } from '../components/primitives'
 import { Tween, useTypewriter } from '../components/scene'
 import { EASE } from '../components/utils'
+import './sections.css'
 
 type Chip = { label: string; tone: 'light' | 'ghost' | 'gold' }
 
@@ -69,6 +70,12 @@ const arc = (r: number) => `M ${CX - r} ${CY} A ${r} ${r} 0 0 1 ${CX + r} ${CY}`
 
 const SPRING_ARC = { type: 'spring' as const, duration: 0.5, bounce: 0.12 }
 
+/** The typed belief. Owns the typewriter state so typing re-renders only this text node, not the whole section. */
+function Typed({ text, run, idle }: { text: string; run: boolean; idle: 'full' | 'empty' }) {
+  const { typed } = useTypewriter(text, run, { speed: TYPE_MS, idle })
+  return <>{typed}</>
+}
+
 export function Belief() {
   const reduce = useReducedMotion()
   const { ref, step: loopStep, inView } = useSceneLoop(DURATIONS)
@@ -85,7 +92,6 @@ export function Belief() {
   const shown = shownIdx >= 0 ? BELIEFS[shownIdx] : null
   const live = sub === 2
 
-  const { typed } = useTypewriter(b.text, sub === 0 && inView, { speed: TYPE_MS, idle: sub === 0 ? 'empty' : 'full' })
   const pressed = sub === 1
   const gap = shown ? Math.abs(shown.you - shown.crowd) : 0
   const quote = shown ?? BELIEFS[0]
@@ -118,9 +124,10 @@ export function Belief() {
               <AnimatePresence mode="popLayout" initial={false}>
                 <motion.p
                   key={quote.text}
-                  initial={{ opacity: 0, y: 10, filter: 'blur(4px)' }}
-                  animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                  exit={{ opacity: 0, y: -8, filter: 'blur(4px)' }}
+                  // opacity + transform only: this quote sits over the painting (a blur here re-filtered it every frame)
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
                   transition={{ duration: 0.45, ease: EASE }}
                   className="lp-serif text-[clamp(24px,2.1vw,30px)] leading-[1.1] text-[#f7f3ec]"
                 >
@@ -149,9 +156,13 @@ export function Belief() {
           <Reveal y={40} delay={0.1}>
             <div
               ref={ref}
-              className="relative isolate flex flex-col gap-[22px] overflow-hidden rounded-[18px] bg-[#141210] p-4 shadow-[0_30px_60px_rgba(26,18,10,0.25)] sm:p-7"
+              className={cn(
+                'relative isolate flex flex-col gap-[22px] overflow-hidden rounded-[18px] bg-[#141210] p-4 shadow-[0_30px_60px_rgba(26,18,10,0.25)] sm:p-7',
+                !inView && 'lp-paused',
+              )}
             >
-              <motion.img
+              {/* slow 0 -> 8° -> 0 sway (14s), CSS on the compositor; paused while the card is offscreen */}
+              <img
                 src="/assets/objects/astrolabe.webp"
                 alt=""
                 aria-hidden
@@ -159,9 +170,7 @@ export function Belief() {
                 height={587}
                 loading="lazy"
                 decoding="async"
-                animate={reduce ? undefined : { rotate: [0, 8, 0] }}
-                transition={{ duration: 14, ease: 'easeInOut', repeat: Infinity }}
-                className="pointer-events-none absolute inset-0 -z-20 m-auto h-full w-auto max-w-none opacity-35"
+                className="lp-sx-loop lp-sx-sway8 pointer-events-none absolute inset-0 -z-20 m-auto h-full w-auto max-w-none opacity-35"
               />
               <div
                 aria-hidden
@@ -169,10 +178,11 @@ export function Belief() {
               />
 
               {/* Input */}
-              <div className="flex h-[60px] items-center gap-3 rounded-[10px] border border-white/14 bg-white/6 pr-2 pl-[18px] backdrop-blur-[16px]">
+              {/* near-opaque tint instead of a backdrop blur: the astrolabe behind it moves, so a blur would be redone every frame */}
+              <div className="flex h-[60px] items-center gap-3 rounded-[10px] border border-white/14 bg-[#221e1b]/[0.94] pr-2 pl-[18px]">
                 <SparkleIcon aria-hidden className="size-[18px] shrink-0 text-gold-light" />
                 <p className="min-w-0 flex-1 truncate text-[15px] text-text-light sm:text-[17px]" aria-live="polite">
-                  {typed}
+                  <Typed text={b.text} run={sub === 0 && inView} idle={sub === 0 ? 'empty' : 'full'} />
                   <span aria-hidden className="lp-caret ml-[10px] h-5 w-[2px] bg-gold-light align-[-0.22em]" />
                 </p>
                 <motion.span

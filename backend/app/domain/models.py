@@ -6,7 +6,10 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 AssetClass = Literal["equity", "etf", "crypto", "stablecoin", "cash", "prediction", "other"]
-Provider = Literal["solana", "trading212", "ibkr", "csv", "coingecko", "evm", "manual", "demo", "polymarket"]
+Provider = Literal[
+    "solana", "trading212", "ibkr", "csv", "coingecko", "evm", "manual", "demo", "polymarket",
+    "alpaca", "tradier", "etoro", "bitcoin", "binance", "coinbase", "kraken", "okx", "bybit",
+]
 Venue = Literal["polymarket", "kalshi", "dflow", "jupiter", "phoenix"]
 Severity = Literal["low", "moderate", "high"]
 
@@ -25,6 +28,7 @@ class Account(BaseModel):
     last_synced: datetime = Field(default_factory=utcnow)
     holdings_count: int = 0
     value_usd: float = 0.0
+    note: str | None = None  # last sync's summary of what was hidden ("4 dust, 120 spam tokens hidden")
 
 
 class Holding(BaseModel):
@@ -274,9 +278,12 @@ class Brief(BaseModel):
 class ConnectRequest(BaseModel):
     provider: Provider
     label: str | None = None
+    # generic shape: the connector's form fields (GET /accounts/providers); never echoed back by the API
+    credentials: dict[str, str] | None = Field(default=None, repr=False)
+    # legacy shape (still accepted): wallets send `address`, Trading 212 sends `api_key` (+ `api_secret`)
     address: str | None = None
-    api_key: str | None = None
-    api_secret: str | None = None
+    api_key: str | None = Field(default=None, repr=False)
+    api_secret: str | None = Field(default=None, repr=False)
 
 
 class ManualHolding(BaseModel):

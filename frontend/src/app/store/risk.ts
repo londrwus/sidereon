@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { api } from '@/lib/api'
+import { api, useBackend } from '@/lib/api'
+import { usePortfolio } from './portfolio'
 import type { AllocationSuggestion, Brief, EventRisk, Simulation } from '@/lib/types'
 
 type Status = 'idle' | 'loading' | 'ready' | 'error'
@@ -63,6 +64,23 @@ export const SIM_PATHS = 20000
 export const HORIZONS = [30, 90, 365] as const
 
 let simSeq = 0
+/** horizons with a prefetch in flight or queued, so repeated prefetchHorizons() calls don't duplicate sims */
+const prefetching = new Set<number>()
+/** what the cached per-horizon sims were computed for; refresh() keeps them while this is unchanged */
+let simsKey: string | null = null
+
+function holdingsKey(): string | null {
+  const p = usePortfolio.getState().portfolio
+  if (!p) return null
+  return p.holdings.map((h) => `${h.id}:${h.quantity}`).sort().join('|')
+}
+
+type IdleWindow = Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }
+function whenIdle(fn: () => void) {
+  const w = window as IdleWindow
+  if (w.requestIdleCallback) w.requestIdleCallback(fn, { timeout: 2500 })
+  else setTimeout(fn, 400)
+}
 let scenarioSeq = 0
 let scenarioCtrl: AbortController | null = null
 let scenarioTimer: ReturnType<typeof setTimeout> | null = null
@@ -87,7 +105,9 @@ export const useRisk = create<RiskState>()(
       scenarioStatus: 'idle',
 
       refresh: async () => {
-        set({ sims: {} })
+        const key = holdingsKey()
+        if (key === null || key !== simsKey) set({ sims: {} })
+        simsKey = key
         await Promise.all([get().loadEvents(), get().simulate(), get().loadAllocation(), get().loadBrief()])
         if (Object.keys(get().scenario).length) void get().runScenario()
       },
@@ -117,12 +137,21 @@ export const useRisk = create<RiskState>()(
       },
 
       prefetchHorizons: () => {
+        // Other horizons are a nicety: fetch them when the main thread is idle, not alongside first paint.
         for (const h of HORIZONS) {
-          if (get().sims[h] || h === get().horizon) continue
-          api
-            .simulate({ horizon_days: h, paths: SIM_PATHS })
-            .then((sim) => set((s) => ({ sims: { ...s.sims, [h]: sim } })))
-            .catch(() => undefined)
+          if (get().sims[h] || h === get().horizon || prefetching.has(h)) continue
+          prefetching.add(h)
+          whenIdle(() => {
+            if (get().sims[h]) {
+              prefetching.delete(h)
+              return
+            }
+            api
+              .simulate({ horizon_days: h, paths: SIM_PATHS })
+              .then((sim) => set((s) => ({ sims: { ...s.sims, [h]: sim } })))
+              .catch(() => undefined)
+              .finally(() => prefetching.delete(h))
+          })
         }
       },
 
@@ -176,7 +205,8 @@ export const useRisk = create<RiskState>()(
 
       addReceipt: (r) => set((s) => ({ receipts: [r, ...s.receipts.filter((x) => x.signature !== r.signature)].slice(0, 20) })),
 
-      reset: () =>
+      reset: () => {
+        simsKey = null
         set({
           events: [],
           simulation: null,
@@ -190,11 +220,42 @@ export const useRisk = create<RiskState>()(
           allocStatus: 'idle',
           briefStatus: 'idle',
           scenarioStatus: 'idle',
-        }),
+        })
+      },
     }),
     { name: 'sidereon.risk', partialize: (s) => ({ hedges: s.hedges, horizon: s.horizon, receipts: s.receipts }) },
   ),
 )
+
+// Wider event list (top 30) for Markets and market pages: one shared request per minute per holdings set and
+// backend mode, instead of one per screen visit.
+const WIDE_TTL = 60_000
+type WideEntry = { key: string; at: number; value?: EventRisk[]; pending?: Promise<EventRisk[]> }
+let wide: WideEntry | null = null
+const wideKey = () => `${useBackend.getState().mode === 'offline' ? 'offline' : 'live'}|${holdingsKey() ?? ''}`
+
+export function peekWideRiskEvents(): EventRisk[] | undefined {
+  return wide && wide.key === wideKey() ? wide.value : undefined
+}
+
+export function wideRiskEvents(): Promise<EventRisk[]> {
+  const key = wideKey()
+  const prev = wide && wide.key === key ? wide : null
+  if (prev?.pending) return prev.pending
+  if (prev?.value && Date.now() - prev.at < WIDE_TTL) return Promise.resolve(prev.value)
+  const pending = api.riskEvents(30).then(
+    (value) => {
+      if (wide?.pending === pending) wide = { key, at: Date.now(), value }
+      return value
+    },
+    (e: unknown) => {
+      if (wide?.pending === pending) wide = prev?.value ? { key, at: prev.at, value: prev.value } : null
+      throw e
+    },
+  )
+  wide = { key, at: prev?.at ?? 0, value: prev?.value, pending }
+  return pending
+}
 
 /** Worst-outcome loss for an event (positive number, 0 if neither outcome hurts). */
 export function downside(e: EventRisk): number {

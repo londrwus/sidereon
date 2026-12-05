@@ -13,6 +13,7 @@ import httpx
 
 from app.core.cache import get_cache
 from app.core.config import Settings
+from app.core.http import get_client
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +41,6 @@ class VoyageReranker:
         bases = [settings.voyage_base_url.rstrip("/"), VOYAGE_DIRECT]
         self._bases = list(dict.fromkeys(bases))
         self._timeout = settings.http_timeout_seconds
-        self._http: httpx.AsyncClient | None = None
         self._down_until = 0.0
 
     @property
@@ -48,9 +48,7 @@ class VoyageReranker:
         return bool(self._key)
 
     def _client(self) -> httpx.AsyncClient:
-        if self._http is None:
-            self._http = httpx.AsyncClient(timeout=self._timeout)
-        return self._http
+        return get_client("voyage", timeout=self._timeout)
 
     async def _call(
         self, base: str, query: str, documents: list[str], top_k: int

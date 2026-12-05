@@ -1,0 +1,9 @@
+{
+  "name": "sidereon-engine-wasm",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "sidereon_engine.js",
+  "types": "sidereon_engine.d.ts",
+  "sideEffects": false,
+  "files": ["sidereon_engine.js", "sidereon_engine.d.ts", "sidereon_engine_bg.wasm", "sidereon_engine_bg.wasm.d.ts"]
+}

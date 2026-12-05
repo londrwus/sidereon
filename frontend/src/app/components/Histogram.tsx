@@ -50,6 +50,38 @@ const TONE = {
   up: { fill: '#5F8A5B', hover: '#76A472' },
 } as const
 
+/** One bar, memoised so a hover change re-renders only the two bars whose highlight flips. No permanent
+ * will-change: motion promotes the bar only while it animates, instead of keeping ~40 layers alive. */
+const Bar = memo(function Bar({
+  i,
+  h,
+  tone,
+  hot,
+  first,
+  reduce,
+  onHover,
+}: {
+  i: number
+  h: number
+  tone: keyof typeof TONE
+  hot: boolean
+  first: boolean
+  reduce: boolean
+  onHover: (i: number) => void
+}) {
+  return (
+    <div className="relative flex h-full min-w-0 flex-1 items-end" onMouseEnter={() => onHover(i)}>
+      <motion.div
+        className="h-full w-full rounded-t-[2px]"
+        style={{ background: hot ? TONE[tone].hover : TONE[tone].fill, transformOrigin: 'bottom' }}
+        initial={reduce ? false : { scaleY: 0 }}
+        animate={{ scaleY: h }}
+        transition={reduce ? { duration: 0 } : first ? { duration: 0.6, ease: [0.16, 1, 0.3, 1], delay: i * 0.012 } : { type: 'spring', stiffness: 170, damping: 24 }}
+      />
+    </div>
+  )
+})
+
 function HistogramImpl({ sim, grid, height = 220, baselineP5, showMarkers = false, compact, legend, className }: Props) {
   const reduce = useReducedMotion()
   const [hover, setHover] = useState<number | null>(null)
@@ -91,15 +123,7 @@ function HistogramImpl({ sim, grid, height = 220, baselineP5, showMarkers = fals
       <div className="relative" style={{ height }} onMouseLeave={() => setHover(null)}>
         <div className="absolute inset-x-0 flex items-end gap-[2px] sm:gap-[3px]" style={{ top, bottom: axisH }} role="img" aria-label={`Distribution of ${sim.paths.toLocaleString()} simulated portfolio values in ${sim.horizon_days} days`}>
           {data.map((d) => (
-            <div key={d.i} className="relative flex h-full min-w-0 flex-1 items-end" onMouseEnter={() => setHover(d.i)}>
-              <motion.div
-                className="h-full w-full rounded-t-[2px] will-change-transform"
-                style={{ background: hover === d.i ? TONE[d.tone].hover : TONE[d.tone].fill, transformOrigin: 'bottom' }}
-                initial={reduce ? false : { scaleY: 0 }}
-                animate={{ scaleY: Math.max(d.share > 0 ? 0.012 : 0, d.h) }}
-                transition={reduce ? { duration: 0 } : first ? { duration: 0.6, ease: [0.16, 1, 0.3, 1], delay: d.i * 0.012 } : { type: 'spring', stiffness: 170, damping: 24 }}
-              />
-            </div>
+            <Bar key={d.i} i={d.i} h={Math.max(d.share > 0 ? 0.012 : 0, d.h)} tone={d.tone} hot={hover === d.i} first={first} reduce={!!reduce} onHover={setHover} />
           ))}
         </div>
         {baselineP5 != null && (

@@ -3,11 +3,11 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { animate, AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { ArrowRightIcon, ArrowUpRightIcon, CaretRightIcon, CheckCircleIcon, CircleNotchIcon, InfoIcon, ShieldCheckIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
-import { useWallet } from '@solana/wallet-adapter-react'
 import { Slider } from '@/components/ui/slider'
 import { api } from '@/lib/api'
 import { compactUsd, num, pct, prob, shortAddress, usd, VENUE_LABEL } from '@/lib/format'
-import { decodeTransaction, explorerTx, mainnetConnection } from '@/lib/solana'
+import { explorerTx } from '@/lib/solana-lite'
+import { useWallet } from '@/lib/wallet'
 import type { Connection, Transaction, VersionedTransaction } from '@solana/web3.js'
 import type { EventRisk, HedgeQuote, Market, PricePoint, Simulation } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -16,7 +16,7 @@ import { AssetLogo } from '../components/v2/AssetLogo'
 import { cents, cleanQuestion, deltaLabel, deltaTone, endsLabel, flashClass, marketPath, MarketArt, MarketThumb, noPrice, useFlash, VenueMark, yesPrice } from '../components/v2/MarketThumb'
 import { OddsChart } from '../components/v2/OddsChart'
 import { usePortfolio } from '../store/portfolio'
-import { SIM_PATHS, useRisk } from '../store/risk'
+import { peekWideRiskEvents, SIM_PATHS, useRisk, wideRiskEvents } from '../store/risk'
 import { useUi } from '../store/ui'
 
 type ExposureWithLogo = EventRisk['exposures'][number] & { logo_url?: string | null }
@@ -416,6 +416,8 @@ function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventR
     try {
       const tx = await api.hedgeTransaction({ instrument: 'outcome', market_id: m.id, side: execSide, shares: execShares, wallet: publicKey.toBase58() })
       if (tx.transaction_b64) {
+        // web3.js loads only when a trade is actually signed, never with the screen.
+        const { decodeTransaction, mainnetConnection } = await import('@/lib/solana')
         const sig = await signAndSend(decodeTransaction(tx.transaction_b64), mainnetConnection())
         setResult({ signature: sig, note: tx.note })
         if (tab === 'protect' && quote)
@@ -724,9 +726,10 @@ export default function MarketDetail() {
 
   useEffect(() => {
     let alive = true
-    setRisk(undefined)
-    api
-      .riskEvents(30)
+    // shared top-30 cache (Markets warms it): a cached list paints this market's risk at once
+    const cached = peekWideRiskEvents() ?? useRisk.getState().events
+    setRisk(cached.find((e) => e.market.id === id))
+    wideRiskEvents()
       .then((r) => alive && setRisk(r.find((e) => e.market.id === id) ?? null))
       .catch(() => alive && setRisk(null))
     return () => {
@@ -881,9 +884,10 @@ export default function MarketDetail() {
                   const inner = (
                     <>
                       <motion.div
-                        className={cn('absolute inset-y-0 left-0 rounded-lg', o.outcome_label === 'No' && !outcomeRows ? 'bg-down/10' : 'bg-gold/12')}
-                        initial={reduce ? false : { width: 0 }}
-                        animate={{ width: `${Math.max(1, o.prob_yes * 100)}%` }}
+                        // scaleX (compositor) instead of width (layout every frame), like MarketCard's bars
+                        className={cn('absolute inset-0 origin-left rounded-lg', o.outcome_label === 'No' && !outcomeRows ? 'bg-down/10' : 'bg-gold/12')}
+                        initial={reduce ? false : { scaleX: 0 }}
+                        animate={{ scaleX: Math.max(0.01, o.prob_yes) }}
                         transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
                       />
                       <span className={cn('relative truncate text-[14px]', self && outcomeRows ? 'font-medium text-text-light' : 'text-[#D8D4CC]')}>{o.outcome_label ?? cleanQuestion(o.question)}</span>
@@ -935,7 +939,7 @@ export default function MarketDetail() {
         </aside>
       </div>
 
-      <div className="fixed inset-x-0 bottom-[calc(57px+env(safe-area-inset-bottom))] z-30 border-t border-[#2A2724] bg-[#121110]/95 px-4 py-2.5 backdrop-blur md:bottom-0 lg:hidden">
+      <div className="fixed inset-x-0 bottom-[calc(57px+env(safe-area-inset-bottom))] z-30 border-t border-[#2A2724] bg-[#121110]/97 px-4 py-2.5 md:bottom-0 lg:hidden">
         <div className="mx-auto flex max-w-xl items-center gap-2">
           <span className={cn('mr-1 font-display text-[26px] leading-none text-gold-light tabular', flashClass(flash))}>{prob(m.prob_yes)}</span>
           <button onClick={() => jumpToTicket('yes')} className="h-10 flex-1 rounded-lg bg-up/12 text-[14px] font-medium text-up">

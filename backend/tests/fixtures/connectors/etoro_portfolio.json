@@ -1,0 +1,15 @@
+{"clientPortfolio": {
+  "credit": 1500.25,
+  "bonusCredit": 0,
+  "positions": [
+    {"positionID": 1, "CID": 9, "instrumentID": 1001, "openRate": 180.0, "isBuy": true, "leverage": 1, "amount": 900, "units": 5.0, "unitsBaseValueDollars": 950.0, "settlementTypeID": 1},
+    {"positionID": 2, "CID": 9, "instrumentID": 1001, "openRate": 185.0, "isBuy": true, "leverage": 1, "amount": 370, "units": 2.0, "unitsBaseValueDollars": 380.0, "settlementTypeID": 1},
+    {"positionID": 3, "CID": 9, "instrumentID": 100000, "openRate": 90000.0, "isBuy": true, "leverage": 1, "amount": 900, "units": 0.01, "unitsBaseValueDollars": 1000.0, "settlementTypeID": 3},
+    {"positionID": 4, "CID": 9, "instrumentID": 1002, "openRate": 300.0, "isBuy": false, "leverage": 1, "amount": 300, "units": 1.0, "settlementTypeID": 0},
+    {"positionID": 5, "CID": 9, "instrumentID": 1003, "openRate": 50.0, "isBuy": true, "leverage": 5, "amount": 100, "units": 10.0, "settlementTypeID": 0}
+  ],
+  "mirrors": [{"mirrorID": 77, "parentUsername": "someone", "availableAmount": 200.0, "positions": [
+    {"positionID": 6, "CID": 9, "instrumentID": 2001, "openRate": 10.0, "isBuy": true, "leverage": 1, "amount": 110, "units": 10.0, "settlementTypeID": 1}
+  ]}],
+  "orders": []
+}}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Market, Venue } from '@/lib/types'
 import { categoryImage } from '@/lib/types'
+import { sizedImage } from '@/lib/img'
 import { cn } from '@/lib/utils'
 
 type ThumbMarket = Pick<Market, 'image' | 'category'> & Partial<Pick<Market, 'question' | 'id'>>
@@ -45,10 +46,24 @@ export function cleanQuestion(q: string) {
 }
 
 /** Market image with the category painting as fallback (also when the image fails to load). */
-export function MarketThumb({ market, size = 40, rounded = true, className }: { market: ThumbMarket; size?: number; rounded?: boolean; className?: string }) {
+export function MarketThumb({
+  market,
+  size = 40,
+  rounded = true,
+  className,
+  priority = 'auto',
+}: {
+  market: ThumbMarket
+  size?: number
+  rounded?: boolean
+  className?: string
+  /** 'low' for decorative copies (e.g. the ticker's duplicated row) so they never compete with content images */
+  priority?: 'low' | 'auto' | 'high'
+}) {
   const fallback = categoryArt(market.category)
-  const [src, setSrc] = useState(market.image || fallback)
-  useEffect(() => setSrc(market.image || fallback), [market.image, fallback])
+  const primary = market.image ? sizedImage(market.image, size) : fallback
+  const [src, setSrc] = useState(primary)
+  useEffect(() => setSrc(primary), [primary])
   return (
     <span
       className={cn('relative inline-block shrink-0 overflow-hidden bg-[#1C1B19] ring-1 ring-white/8', className)}
@@ -57,8 +72,11 @@ export function MarketThumb({ market, size = 40, rounded = true, className }: { 
       <img
         src={src}
         alt=""
+        width={size}
+        height={size}
         loading="lazy"
         decoding="async"
+        fetchPriority={priority}
         onError={() => src !== fallback && setSrc(fallback)}
         className="size-full object-cover"
         style={artStyle(market, src === fallback, 0.6)}
@@ -68,10 +86,11 @@ export function MarketThumb({ market, size = 40, rounded = true, className }: { 
 }
 
 /** Header art for a market: its image, else the category painting; falls back on load errors. */
-export function MarketArt({ market, className, imgClassName }: { market: ThumbMarket; className?: string; imgClassName?: string }) {
+export function MarketArt({ market, className, imgClassName, width = 480 }: { market: ThumbMarket; className?: string; imgClassName?: string; width?: number }) {
   const fallback = categoryArt(market.category)
-  const [src, setSrc] = useState(market.image || fallback)
-  useEffect(() => setSrc(market.image || fallback), [market.image, fallback])
+  const primary = market.image ? sizedImage(market.image, width) : fallback
+  const [src, setSrc] = useState(primary)
+  useEffect(() => setSrc(primary), [primary])
   return (
     <div className={cn('relative overflow-hidden bg-[#1C1B19]', className)}>
       <img
@@ -99,7 +118,7 @@ export function VenueMark({ venue, size = 20, className }: { venue: Venue; size?
   const src = VENUE_MARK[venue]
   return (
     <span className={cn('inline-grid shrink-0 place-items-center overflow-hidden bg-white', className)} style={{ width: size, height: size, borderRadius: Math.max(4, size / 4) }}>
-      {src ? <img src={src} alt={venue} className="size-full object-cover" /> : <span className="font-mono text-[9px] text-black">{venue[0].toUpperCase()}</span>}
+      {src ? <img src={src} alt={venue} width={size} height={size} decoding="async" className="size-full object-cover" /> : <span className="font-mono text-[9px] text-black">{venue[0].toUpperCase()}</span>}
     </span>
   )
 }

@@ -1,7 +1,7 @@
 // Typed client for the Sidereon backend (docs/ARCHITECTURE.md). Every call falls back to the in-browser mock
-// (lib/mock.ts) when the backend is unreachable or the endpoint is not implemented yet, so the UI always demos.
+// (lib/mock.ts, loaded on demand) when the backend is unreachable or the endpoint is not implemented yet, so the UI always demos.
 import { create } from 'zustand'
-import * as mock from './mock'
+import { mirrorLivePortfolio } from './mirror'
 import type {
   Account,
   AllocationSuggestion,
@@ -96,7 +96,41 @@ interface ReqOpts {
   signal?: AbortSignal
 }
 
-async function http<T>(method: string, path: string, opts: ReqOpts = {}): Promise<T> {
+let inflight = 0
+const quietListeners = new Set<() => void>()
+
+/**
+ * Resolves once no API request has been in flight for `quietMs` (or after `maxMs` at the latest). Background
+ * warm-up work (chunk prefetch, wallet runtime) waits on this so it never competes with the first data.
+ */
+export function whenApiQuiet(quietMs = 400, maxMs = 15000): Promise<void> {
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const done = () => {
+      clearTimeout(timer)
+      clearTimeout(cap)
+      quietListeners.delete(check)
+      resolve()
+    }
+    const check = () => {
+      clearTimeout(timer)
+      if (inflight === 0) timer = setTimeout(() => inflight === 0 && done(), quietMs)
+    }
+    const cap = setTimeout(done, maxMs)
+    quietListeners.add(check)
+    check()
+  })
+}
+
+function http<T>(method: string, path: string, opts: ReqOpts = {}): Promise<T> {
+  inflight++
+  return httpInner<T>(method, path, opts).finally(() => {
+    inflight--
+    if (inflight === 0) for (const l of [...quietListeners]) l()
+  })
+}
+
+async function httpInner<T>(method: string, path: string, opts: ReqOpts = {}): Promise<T> {
   const url = new URL(BASE + path, window.location.origin)
   for (const [k, v] of Object.entries(opts.query ?? {})) if (v != null) url.searchParams.set(k, String(v))
   const ctrl = new AbortController()
@@ -137,9 +171,15 @@ async function http<T>(method: string, path: string, opts: ReqOpts = {}): Promis
   return (await res.json()) as T
 }
 
-let recheck: ReturnType<typeof setTimeout> | null = null
+type Mock = typeof import('./mock')
+let mockModule: Promise<Mock> | null = null
+/** The offline demo (fixtures + Monte Carlo) is only downloaded once the backend is actually unreachable. */
+export const loadMock = () => (mockModule ??= import('./mock'))
 
-export async function checkHealth(): Promise<Health | null> {
+let recheck: ReturnType<typeof setTimeout> | null = null
+let healthInflight: Promise<Health | null> | null = null
+
+async function probeHealth(): Promise<Health | null> {
   const { set } = useBackend.getState()
   try {
     const h = await http<Health>('GET', '/health', { timeout: 2500 })
@@ -147,18 +187,46 @@ export async function checkHealth(): Promise<Health | null> {
     return h
   } catch {
     set({ mode: 'offline', health: null })
+    void loadMock()
     if (recheck) clearTimeout(recheck)
     recheck = setTimeout(() => void checkHealth(), 6000)
     return null
   }
 }
 
-async function run<T>(name: string, live: () => Promise<T>, offline: () => Promise<T>): Promise<T> {
+/** Concurrent callers share one in-flight /health request. */
+export function checkHealth(): Promise<Health | null> {
+  return (healthInflight ??= probeHealth().finally(() => {
+    healthInflight = null
+  }))
+}
+
+let bootPortfolio: { promise: Promise<Portfolio>; at: number } | null = null
+
+/**
+ * Start the first /app requests as early as possible: /health and /portfolio go out in parallel, and the
+ * store's first load() picks up the in-flight portfolio instead of waiting for the health round trip.
+ */
+export function prefetchBoot() {
+  if (bootPortfolio || useBackend.getState().mode !== 'checking') return
+  void checkHealth()
+  const promise = http<Portfolio>('GET', '/portfolio')
+  promise.catch(() => undefined)
+  bootPortfolio = { promise, at: Date.now() }
+}
+
+function takeBootPortfolio(): Promise<Portfolio> | null {
+  const b = bootPortfolio
+  bootPortfolio = null
+  return b && Date.now() - b.at < 15000 ? b.promise : null
+}
+
+async function run<T>(name: string, live: () => Promise<T>, offline: (m: Mock) => Promise<T>): Promise<T> {
   const st = useBackend.getState()
   if (st.mode === 'checking') await checkHealth()
   if (useBackend.getState().mode === 'offline') {
     markFallback(name)
-    return offline()
+    return offline(await loadMock())
   }
   try {
     const out = await live()
@@ -168,7 +236,7 @@ async function run<T>(name: string, live: () => Promise<T>, offline: () => Promi
     if (e instanceof ApiError && e.unavailable) {
       if (e.status === 0) void checkHealth()
       markFallback(name)
-      return offline()
+      return offline(await loadMock())
     }
     throw e
   }
@@ -183,11 +251,11 @@ export const api = {
     run(
       'portfolio',
       async () => {
-        const p = await http<Portfolio>('GET', '/portfolio')
-        mock.mirrorLivePortfolio(p)
+        const p = await (takeBootPortfolio() ?? http<Portfolio>('GET', '/portfolio'))
+        mirrorLivePortfolio(p)
         return p
       },
-      mock.getPortfolio,
+      (m) => m.getPortfolio(),
     ),
 
   loadDemo: () =>
@@ -195,14 +263,14 @@ export const api = {
       'portfolio',
       async () => {
         const p = await http<Portfolio>('POST', '/portfolio/demo', { timeout: 30000 })
-        mock.mirrorLivePortfolio(p)
+        mirrorLivePortfolio(p)
         return p
       },
-      mock.loadDemo,
+      (m) => m.loadDemo(),
     ),
 
   connect: (req: ConnectRequest) =>
-    run('accounts', () => http<Account>('POST', '/accounts/connect', { body: req, timeout: 30000 }), () => mock.connect(req)),
+    run('accounts', () => http<Account>('POST', '/accounts/connect', { body: req, timeout: 30000 }), (m) => m.connect(req)),
 
   importCsv: (file: File, label?: string) =>
     run(
@@ -213,23 +281,23 @@ export const api = {
         if (label) form.append('label', label)
         return http<Account>('POST', '/accounts/import-csv', { form, timeout: 30000 })
       },
-      () => mock.importCsv(file, label),
+      (m) => m.importCsv(file, label),
     ),
 
   manual: (req: ManualAccountRequest) =>
-    run('accounts', () => http<Account>('POST', '/accounts/manual', { body: req, timeout: 30000 }), () => mock.manual(req)),
+    run('accounts', () => http<Account>('POST', '/accounts/manual', { body: req, timeout: 30000 }), (m) => m.manual(req)),
 
   deleteAccount: (id: string) =>
-    run('accounts', () => http<{ ok: true }>('DELETE', `/accounts/${encodeURIComponent(id)}`), () => mock.deleteAccount(id)),
+    run('accounts', () => http<{ ok: true }>('DELETE', `/accounts/${encodeURIComponent(id)}`), (m) => m.deleteAccount(id)),
 
   syncAccount: (id: string) =>
-    run('accounts', () => http<Account>('POST', `/accounts/${encodeURIComponent(id)}/sync`, { timeout: 30000 }), () => mock.syncAccount(id)),
+    run('accounts', () => http<Account>('POST', `/accounts/${encodeURIComponent(id)}/sync`, { timeout: 30000 }), (m) => m.syncAccount(id)),
 
   searchMarkets: (q: string, limit = 20) =>
-    run('markets', () => http<Market[]>('GET', '/markets/search', { query: { q, limit } }), () => mock.searchMarkets(q, limit)),
+    run('markets', () => http<Market[]>('GET', '/markets/search', { query: { q, limit } }), (m) => m.searchMarkets(q, limit)),
 
   trending: (limit = 20, category?: string) =>
-    run('markets', () => http<Market[]>('GET', '/markets/trending', { query: { limit, category } }), () => mock.trending(limit)),
+    run('markets', () => http<Market[]>('GET', '/markets/trending', { query: { limit, category } }), (m) => m.trending(limit)),
 
   explore: (q: { category?: string; sort?: ExploreSort; limit?: number; offset?: number } = {}) =>
     run(
@@ -245,44 +313,44 @@ export const api = {
         const markets = (await res.json()) as Market[]
         return { markets, total: Number(res.headers.get('X-Total-Count') ?? markets.length) } satisfies ExploreResult
       },
-      () => mock.explore(q),
+      (m) => m.explore(q),
     ),
-  categories: () => run('markets', () => http<MarketCategory[]>('GET', '/markets/categories'), mock.categories),
+  categories: () => run('markets', () => http<MarketCategory[]>('GET', '/markets/categories'), (m) => m.categories()),
   portfolioHistory: (range: HistoryRange) =>
-    run('portfolio', () => http<ValuePoint[]>('GET', '/portfolio/history', { query: { range } }), () => mock.portfolioHistory(range)),
-  market: (id: string) => run('markets', () => http<Market>('GET', `/markets/${encodeURIComponent(id)}`), () => mock.market(id)),
+    run('portfolio', () => http<ValuePoint[]>('GET', '/portfolio/history', { query: { range } }), (m) => m.portfolioHistory(range)),
+  market: (id: string) => run('markets', () => http<Market>('GET', `/markets/${encodeURIComponent(id)}`), (m) => m.market(id)),
 
   history: (id: string, interval = '1m', current?: number) =>
     run(
       'markets',
       () => http<PricePoint[]>('GET', `/markets/${encodeURIComponent(id)}/history`, { query: { interval } }),
-      () => mock.history(id, current),
+      (m) => m.history(id, current),
     ),
 
   riskEvents: (limit = 12) =>
-    run('risk', () => http<EventRisk[]>('GET', '/risk/events', { query: { limit }, timeout: 30000 }), () => mock.riskEvents(limit)),
+    run('risk', () => http<EventRisk[]>('GET', '/risk/events', { query: { limit }, timeout: 30000 }), (m) => m.riskEvents(limit)),
 
   holdingEvents: (symbol: string) =>
-    run('risk', () => http<EventRisk[]>('GET', `/holdings/${encodeURIComponent(symbol)}/events`), () => mock.holdingEvents(symbol)),
+    run('risk', () => http<EventRisk[]>('GET', `/holdings/${encodeURIComponent(symbol)}/events`), (m) => m.holdingEvents(symbol)),
 
   simulate: (req: SimulationRequest, signal?: AbortSignal) =>
-    run('simulate', () => http<Simulation>('POST', '/risk/simulate', { body: req, timeout: 20000, signal }), () => mock.simulate(req)),
+    run('simulate', () => http<Simulation>('POST', '/risk/simulate', { body: req, timeout: 20000, signal }), (m) => m.simulate(req)),
 
   allocation: () =>
-    run('allocation', () => http<AllocationSuggestion[]>('GET', '/risk/allocation', { timeout: 30000 }), mock.allocation),
+    run('allocation', () => http<AllocationSuggestion[]>('GET', '/risk/allocation', { timeout: 30000 }), (m) => m.allocation()),
 
   hedgeQuote: (req: HedgeQuoteRequest) =>
-    run('hedge', () => http<HedgeQuote>('POST', '/hedge/quote', { body: req, timeout: 20000 }), () => mock.hedgeQuote(req)),
+    run('hedge', () => http<HedgeQuote>('POST', '/hedge/quote', { body: req, timeout: 20000 }), (m) => m.hedgeQuote(req)),
 
   hedgeTransaction: (req: HedgeTxRequest) =>
-    run('hedge', () => http<HedgeTx>('POST', '/hedge/transaction', { body: req, timeout: 30000 }), () => mock.hedgeTransaction(req)),
+    run('hedge', () => http<HedgeTx>('POST', '/hedge/transaction', { body: req, timeout: 30000 }), (m) => m.hedgeTransaction(req)),
 
   belief: (req: BeliefRequest) =>
-    run('ask', () => http<BeliefResult>('POST', '/ask/belief', { body: req, timeout: 30000 }), () => mock.belief(req)),
+    run('ask', () => http<BeliefResult>('POST', '/ask/belief', { body: req, timeout: 30000 }), (m) => m.belief(req)),
 
-  attest: (wallet?: string) => run('attest', () => http<Attestation>('POST', '/attest', { body: { wallet } }), () => mock.attest(wallet)),
+  attest: (wallet?: string) => run('attest', () => http<Attestation>('POST', '/attest', { body: { wallet } }), (m) => m.attest(wallet)),
 
-  brief: () => run('brief', () => http<Brief>('GET', '/brief', { timeout: 30000 }), mock.brief),
+  brief: () => run('brief', () => http<Brief>('GET', '/brief', { timeout: 30000 }), (m) => m.brief()),
 }
 
 // ------------------------------------------------------------------------------------------------- chat (SSE)
@@ -291,7 +359,7 @@ export async function* chatStream(messages: ChatMessage[], signal?: AbortSignal)
   if (useBackend.getState().mode === 'checking') await checkHealth()
   if (useBackend.getState().mode === 'offline') {
     markFallback('chat')
-    yield* mock.chat(messages)
+    yield* (await loadMock()).chat(messages)
     return
   }
   let res: Response
@@ -306,13 +374,13 @@ export async function* chatStream(messages: ChatMessage[], signal?: AbortSignal)
     if (signal?.aborted) return
     void e
     markFallback('chat')
-    yield* mock.chat(messages)
+    yield* (await loadMock()).chat(messages)
     return
   }
   if (!res.ok || !res.body) {
     if (res.status >= 500 || res.status === 404 || res.status === 405) {
       markFallback('chat')
-      yield* mock.chat(messages)
+      yield* (await loadMock()).chat(messages)
       return
     }
     yield { type: 'error', message: `Chat failed (${res.status}).` }

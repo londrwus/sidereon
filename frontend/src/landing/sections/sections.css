@@ -1,0 +1,183 @@
+/*
+ * Compositor-only loops and first-paint entrances for the landing sections.
+ * Everything animates transform / opacity (plus a short de-blur on the hero words), so it runs off the main thread.
+ * Loops carry .lp-sx-loop and stop under an .lp-paused ancestor (toggled by usePlaying / useInView while offscreen).
+ */
+
+@layer components {
+  /* ---- hero entrance: starts on first paint, no JS ---- */
+  .lp-sx-hero-img {
+    animation: lp-sx-hero-img 1.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .lp-sx-track {
+    animation: lp-sx-track 1s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .lp-sx-word {
+    animation: lp-sx-word 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: calc(0.15s + var(--i, 0) * 0.055s);
+  }
+  .lp-sx-rise {
+    animation: lp-sx-rise 0.75s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .lp-sx-fade {
+    animation: lp-sx-fade 0.9s ease both;
+  }
+
+  /* ---- infinite loops ---- */
+  .lp-sx-bob6 {
+    animation: lp-sx-bob6 3s ease-in-out infinite alternate both;
+  }
+  .lp-sx-bob4 {
+    animation: lp-sx-bob4 6s ease-in-out infinite;
+  }
+  .lp-sx-wiggle {
+    animation: lp-sx-wiggle 5.8s ease-in-out 2.2s infinite both;
+  }
+  .lp-sx-rock10 {
+    animation: lp-sx-rock10 4.5s ease-in-out infinite alternate both;
+  }
+  .lp-sx-sway7 {
+    transform-origin: 50% 4%;
+    animation: lp-sx-sway7 7s ease-in-out infinite alternate both;
+  }
+  .lp-sx-sway8 {
+    animation: lp-sx-sway8 14s ease-in-out infinite;
+  }
+  .lp-sx-drift {
+    animation: lp-sx-drift 16s ease-in-out infinite;
+  }
+  .lp-sx-float {
+    animation: lp-sx-float 4s ease-in-out infinite alternate both;
+  }
+  .lp-sx-loop {
+    will-change: transform;
+  }
+  .lp-paused .lp-sx-loop,
+  .lp-paused.lp-sx-loop {
+    animation-play-state: paused;
+  }
+
+  /* ---- scanner sparkline: strip shifts one bar left, new bar grows, old bar fades ---- */
+  .lp-sx-shift {
+    animation: lp-sx-shift 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .lp-sx-grow {
+    animation: lp-sx-grow 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .lp-sx-out {
+    animation: lp-sx-out 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}
+
+@keyframes lp-sx-hero-img {
+  from { opacity: 0; transform: scale(1.08); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes lp-sx-track {
+  from { opacity: 0; letter-spacing: 0.36em; }
+  to { opacity: 1; letter-spacing: 0.18em; }
+}
+
+@keyframes lp-sx-word {
+  from { opacity: 0; transform: translate3d(0, 0.6em, 0); filter: blur(3px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+
+@keyframes lp-sx-rise {
+  from { opacity: 0; transform: translate3d(0, 12px, 0); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes lp-sx-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes lp-sx-bob6 {
+  from { transform: translate3d(0, -6px, 0); }
+  to { transform: translate3d(0, 6px, 0); }
+}
+
+@keyframes lp-sx-bob4 {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -4px, 0); }
+}
+
+/* 0.8s wiggle, then 5s rest (13.8% of 5.8s) */
+@keyframes lp-sx-wiggle {
+  0% { transform: rotate(0deg); }
+  3.45% { transform: rotate(-14deg); }
+  6.9% { transform: rotate(12deg); }
+  10.35% { transform: rotate(-8deg); }
+  13.8%, 100% { transform: rotate(0deg); }
+}
+
+@keyframes lp-sx-rock10 {
+  from { transform: rotate(-10deg); }
+  to { transform: rotate(10deg); }
+}
+
+@keyframes lp-sx-sway7 {
+  from { transform: rotate(-7deg); }
+  to { transform: rotate(7deg); }
+}
+
+@keyframes lp-sx-sway8 {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(8deg); }
+}
+
+@keyframes lp-sx-drift {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(-60px, 40px, 0); }
+}
+
+@keyframes lp-sx-float {
+  from { transform: translate3d(0, -10px, 0) rotate(-4deg); }
+  to { transform: translate3d(0, 10px, 0) rotate(4deg); }
+}
+
+@keyframes lp-sx-shift {
+  from { transform: translate3d(10px, 0, 0); }
+  to { transform: none; }
+}
+
+@keyframes lp-sx-grow {
+  from { opacity: 0; transform: scaleY(0); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes lp-sx-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: scaleY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* entrances keep their fade, lose the movement (same as MotionConfig reducedMotion="user") */
+  .lp-sx-hero-img,
+  .lp-sx-track,
+  .lp-sx-word,
+  .lp-sx-rise {
+    animation-name: lp-sx-fade;
+  }
+  .lp-sx-track {
+    letter-spacing: 0.18em;
+  }
+  .lp-sx-bob6,
+  .lp-sx-bob4,
+  .lp-sx-wiggle,
+  .lp-sx-rock10,
+  .lp-sx-sway7,
+  .lp-sx-sway8,
+  .lp-sx-drift,
+  .lp-sx-float,
+  .lp-sx-shift,
+  .lp-sx-grow,
+  .lp-sx-out {
+    animation: none !important;
+  }
+  .lp-sx-loop {
+    will-change: auto;
+  }
+}

@@ -15,9 +15,8 @@ import logging
 import math
 from typing import Any
 
-import httpx
-
 from app.core.cache import cached
+from app.core.http import get_client
 from app.domain.models import (
     HedgeQuote,
     HedgeQuoteRequest,
@@ -61,18 +60,16 @@ class VenueClient:
         self.timeout = timeout
 
     async def _get(self, url: str) -> Any:
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            r = await client.get(url)
-            r.raise_for_status()
-            return r.json()
+        r = await get_client("venues", follow_redirects=False).get(url, timeout=self.timeout)
+        r.raise_for_status()
+        return r.json()
 
     async def _post(self, url: str, body: dict) -> tuple[int, Any]:
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            r = await client.post(url, json=body)
-            try:
-                return r.status_code, r.json()
-            except ValueError:
-                return r.status_code, {"error": r.text[:300]}
+        r = await get_client("venues", follow_redirects=False).post(url, json=body, timeout=self.timeout)
+        try:
+            return r.status_code, r.json()
+        except ValueError:
+            return r.status_code, {"error": r.text[:300]}
 
     async def jupiter_market(self, jup_id: str) -> dict | None:
         async def fetch():
@@ -433,10 +430,9 @@ class HedgeServiceImpl:
         rpc = settings.solana_rpc_url
         if getattr(settings, "helius_api_key", None):
             rpc = f"https://mainnet.helius-rpc.com/?api-key={settings.helius_api_key}"
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            r = await client.post(rpc, json={"jsonrpc": "2.0", "id": 1, "method": "getLatestBlockhash",
-                                             "params": [{"commitment": "confirmed"}]})
-            blockhash = r.json()["result"]["value"]["blockhash"]
+        r = await get_client("solana-rpc", follow_redirects=False).post(rpc, timeout=8.0, json={
+            "jsonrpc": "2.0", "id": 1, "method": "getLatestBlockhash", "params": [{"commitment": "confirmed"}]})
+        blockhash = r.json()["result"]["value"]["blockhash"]
         payer = Pubkey.from_string(wallet)
         msg = Message.new_with_blockhash(instructions, payer, Hash.from_string(blockhash))
         tx = Transaction.new_unsigned(msg)

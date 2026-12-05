@@ -1,10 +1,12 @@
-import { useRef, type CSSProperties, type ReactNode } from 'react'
+import { useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react'
 import { BellSimpleIcon, CheckCircleIcon } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
 import { Tween } from '../components/scene'
 import { Mark, VenueMark } from '../components/Mark'
 import { EASE } from '../components/utils'
+import { usePlaying } from '../components/inview'
+import './sections.css'
 import { BOOK_TOTAL, EVENTS, HOLDINGS, IMPACT, VENUE_NAME, usd } from '../data'
 
 /** Simulated P&L distribution over 20,000 futures: red = losses past VaR, green = gains. */
@@ -25,10 +27,22 @@ const EVENT_ROWS = EVENTS.map((e, c) => {
   return { e, h: HOLDINGS[r], impact: IMPACT[r][c] ?? 0 }
 })
 
+/** True at Tailwind's xl breakpoint. Only the layout that is actually shown gets rendered (no hidden duplicates). */
+const XL = '(min-width: 1280px)'
+const subscribeXl = (cb: () => void) => {
+  const m = window.matchMedia(XL)
+  m.addEventListener('change', cb)
+  return () => m.removeEventListener('change', cb)
+}
+const useXl = () => useSyncExternalStore(subscribeXl, () => window.matchMedia(XL).matches, () => false)
+
 const lift = 'transition-[transform,border-color] duration-300 ease-out hover:-translate-y-[3px]'
 
-/** Floating card: staggered entrance, then an endless ±6px drift (6s loop). */
-function Float({ delay, children, className, style, drift = 6 }: { delay: number; children: ReactNode; className?: string; style?: CSSProperties; drift?: number }) {
+/**
+ * Floating card: staggered entrance, then an endless ±6px drift (6s loop). The drift is a CSS animation (compositor),
+ * paused by the collage's .lp-paused while offscreen.
+ */
+function Float({ delay, children, className, style }: { delay: number; children: ReactNode; className?: string; style?: CSSProperties }) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 24, scale: 0.96 }}
@@ -37,19 +51,16 @@ function Float({ delay, children, className, style, drift = 6 }: { delay: number
       className={cn('z-20', className)}
       style={style}
     >
-      <motion.div
-        animate={{ y: [-drift, drift] }}
-        transition={{ duration: 3, ease: 'easeInOut', repeat: Infinity, repeatType: 'mirror', delay: delay + 0.8 }}
-      >
+      <div className="lp-sx-loop lp-sx-bob6" style={{ animationDelay: `${delay + 0.8}s` }}>
         {children}
-      </motion.div>
+      </div>
     </motion.div>
   )
 }
 
 function PhantomPill() {
   return (
-    <div className={cn('flex items-center gap-2.5 rounded-[10px] border border-white/12 bg-[#1e1b18]/95 px-3.5 py-2.5 shadow-[0_14px_30px_rgba(0,0,0,0.4)] backdrop-blur-md hover:border-white/25', lift)}>
+    <div className={cn('flex items-center gap-2.5 rounded-[10px] border border-white/12 bg-[#1e1b18] px-3.5 py-2.5 shadow-[0_14px_30px_rgba(0,0,0,0.4)] hover:border-white/25', lift)}>
       <Mark name="phantom" size={22} label="Phantom" />
       <div className="flex flex-col gap-px pr-1">
         <span className="text-[12.5px] leading-[15px] font-semibold text-text-light">Phantom connected</span>
@@ -63,13 +74,9 @@ function PhantomPill() {
 function AlertCard() {
   return (
     <div className={cn('flex w-[262px] items-center gap-2.5 rounded-xl border border-white bg-[#f7f5f1] p-4 shadow-[0_18px_40px_rgba(0,0,0,0.4)] hover:border-gold', lift)}>
-      <motion.span
-        className="grid size-[30px] shrink-0 place-items-center rounded-lg bg-[#141210] text-gold-light"
-        animate={{ rotate: [0, -14, 12, -8, 0] }}
-        transition={{ duration: 0.8, repeat: Infinity, repeatDelay: 5, delay: 2.2 }}
-      >
+      <span className="lp-sx-loop lp-sx-wiggle grid size-[30px] shrink-0 place-items-center rounded-lg bg-[#141210] text-gold-light">
         <BellSimpleIcon weight="fill" className="size-4" aria-hidden />
-      </motion.span>
+      </span>
       <div className="flex flex-col gap-0.5">
         <span className="text-[13.5px] leading-4 font-semibold text-text-dark">Fed cut odds +12 pts</span>
         <span className="font-mono text-[9.5px] leading-3 tracking-[0.06em] text-bronze">QQQ +$1,240 · JUST NOW</span>
@@ -80,7 +87,7 @@ function AlertCard() {
 
 function GapCard() {
   return (
-    <div className={cn('flex w-[244px] flex-col gap-2 rounded-xl border border-white/12 bg-[#1e1b18]/95 p-4 shadow-[0_18px_40px_rgba(0,0,0,0.4)] backdrop-blur-md hover:border-white/25', lift)}>
+    <div className={cn('flex w-[244px] flex-col gap-2 rounded-xl border border-white/12 bg-[#1e1b18] p-4 shadow-[0_18px_40px_rgba(0,0,0,0.4)] hover:border-white/25', lift)}>
       <span className="font-mono text-[9.5px] tracking-[0.12em] text-gold-light">CROSS-VENUE GAP</span>
       <span className="text-[14px] leading-[17px] font-medium text-text-light">Fed cuts in January?</span>
       {(
@@ -100,23 +107,35 @@ function GapCard() {
   )
 }
 
+/**
+ * Gold coins rocking ±10° (4.5s). The rock is a CSS animation on a promoted wrapper and the drop shadow sits on the
+ * static img inside it, so the shadow is rasterized once and the compositor only rotates the layer.
+ * Below the fold at desktop sizes: lazy and low priority so it never competes with the hero painting.
+ */
 function Coins({ className, style }: { className?: string; style?: CSSProperties }) {
   return (
-    <motion.img
-      src="/assets/objects/coins.webp"
-      alt=""
+    <motion.div
       aria-hidden
-      draggable={false}
       initial={{ opacity: 0, scale: 0.9 }}
-      animate={{ opacity: 1, scale: 1, rotate: [-10, 10] }}
-      transition={{
-        opacity: { duration: 1, delay: 1 },
-        scale: { duration: 1, delay: 1, ease: EASE },
-        rotate: { duration: 4.5, ease: 'easeInOut', repeat: Infinity, repeatType: 'mirror' },
-      }}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ duration: 1, delay: 1, scale: { duration: 1, delay: 1, ease: EASE } }}
       style={style}
-      className={cn('pointer-events-none object-contain drop-shadow-[0_24px_30px_rgba(0,0,0,0.55)] select-none', className)}
-    />
+      className={cn('pointer-events-none select-none', className)}
+    >
+      <div className="lp-sx-loop lp-sx-rock10">
+        <img
+          src="/assets/objects/coins.webp"
+          alt=""
+          draggable={false}
+          width={1000}
+          height={546}
+          loading="lazy"
+          fetchPriority="low"
+          decoding="async"
+          className="block h-auto w-full object-contain drop-shadow-[0_24px_30px_rgba(0,0,0,0.55)]"
+        />
+      </div>
+    </motion.div>
   )
 }
 
@@ -188,7 +207,7 @@ function MainPane() {
             >
               <td>
                 <div className="flex items-center gap-2.5">
-                  <Mark name={h.mark} size={24} label={h.name} />
+                  <Mark name={h.mark} size={24} label={h.name} eager />
                   <div className="min-w-0">
                     <p className="text-[13px] leading-4 font-semibold text-text-light">{h.ticker}</p>
                     <p className="truncate text-[10.5px] text-text-dim">
@@ -219,7 +238,7 @@ function EventsPane() {
       <div className="flex items-center justify-between pb-2.5 font-mono text-[10px] tracking-[0.1em]">
         <span className="text-text-dim">EVENTS THAT MOVE YOU</span>
         <span className="flex items-center gap-1.5 text-up">
-          <span className="lp-live-dot size-1.5 rounded-full bg-up" aria-hidden />
+          <span className="lp-ping size-1.5 rounded-full bg-up" aria-hidden />
           LIVE
         </span>
       </div>
@@ -256,44 +275,53 @@ export function HeroVisual() {
   const { scrollYProgress } = useScroll({ target: stage, offset: ['start end', 'start 25%'] })
   const rotateX = useTransform(scrollYProgress, [0, 1], [6, 0])
   const y = useTransform(scrollYProgress, [0, 1], [60, 0])
+  const { ref, play } = usePlaying()
+  const xl = useXl()
 
   return (
-    <div id="product" className="relative px-4 sm:px-8">
+    <div ref={ref} id="product" className={cn('relative px-4 sm:px-8', !play && 'lp-paused')}>
       {/* below xl the floating cards sit in a row that overlaps the window's top edge */}
-      <div className="relative z-20 -mb-6 flex flex-wrap items-center justify-center gap-3 xl:hidden">
-        <Float delay={0.9}>
-          <PhantomPill />
-        </Float>
-        <Float delay={1.1}>
-          <AlertCard />
-        </Float>
-        <Float delay={1.3} className="hidden md:block">
-          <GapCard />
-        </Float>
-      </div>
+      {!xl && (
+        <div className="relative z-20 -mb-6 flex flex-wrap items-center justify-center gap-3 xl:hidden">
+          <Float delay={0.9}>
+            <PhantomPill />
+          </Float>
+          <Float delay={1.1}>
+            <AlertCard />
+          </Float>
+          <Float delay={1.3} className="hidden lg:block">
+            <GapCard />
+          </Float>
+        </div>
+      )}
 
       <div
         ref={stage}
         className="relative mx-auto max-w-[1100px] [--side:clamp(0px,calc((100vw-1100px)/2),170px)] [perspective:1800px]"
       >
-        <Float delay={0.9} className="absolute top-[26px] hidden xl:block" style={{ left: 'calc(56px - var(--side))' }}>
-          <PhantomPill />
-        </Float>
-        <Float delay={1.1} className="absolute top-[300px] hidden xl:block" style={{ left: 'calc(30px - var(--side))' }}>
-          <AlertCard />
-        </Float>
-        <Float delay={1.3} className="absolute top-[80px] hidden xl:block" style={{ right: 'calc(16px - var(--side))' }}>
-          <GapCard />
-        </Float>
-        <Coins className="absolute top-[370px] z-20 hidden w-[290px] xl:block" style={{ right: 'calc(-40px - var(--side))' }} />
+        {xl && (
+          <>
+            <Float delay={0.9} className="absolute top-[26px] hidden xl:block" style={{ left: 'calc(56px - var(--side))' }}>
+              <PhantomPill />
+            </Float>
+            <Float delay={1.1} className="absolute top-[300px] hidden xl:block" style={{ left: 'calc(30px - var(--side))' }}>
+              <AlertCard />
+            </Float>
+            <Float delay={1.3} className="absolute top-[80px] hidden xl:block" style={{ right: 'calc(16px - var(--side))' }}>
+              <GapCard />
+            </Float>
+            <Coins className="absolute top-[370px] z-20 hidden w-[290px] xl:block" style={{ right: 'calc(-40px - var(--side))' }} />
+          </>
+        )}
 
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 1, ease: EASE, delay: 0.5 }}
           style={{ rotateX, y, transformOrigin: '50% 0%' }}
-          className="relative z-10 overflow-hidden rounded-t-[14px] border border-b-0 border-white/12 bg-[#161412] shadow-[0_40px_90px_rgba(0,0,0,0.65)] [mask-image:linear-gradient(to_bottom,#000_82%,transparent)]"
+          className="relative z-10 overflow-hidden rounded-t-[14px] will-change-transform border border-b-0 border-white/12 bg-[#161412] shadow-[0_40px_90px_rgba(0,0,0,0.65)]"
         >
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[18%] bg-gradient-to-b from-transparent to-[#121110]" />
           <TitleBar />
           <div className="flex flex-col gap-7 p-4 pb-10 sm:p-7 sm:pb-16 lg:flex-row">
             <MainPane />
@@ -301,7 +329,7 @@ export function HeroVisual() {
           </div>
         </motion.div>
       </div>
-      <Coins className="pointer-events-none absolute -right-6 -bottom-2 z-20 w-[140px] sm:w-[200px] xl:hidden" />
+      {!xl && <Coins className="absolute -right-6 -bottom-2 z-20 w-[140px] sm:w-[200px] xl:hidden" />}
     </div>
   )
 }

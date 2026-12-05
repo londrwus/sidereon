@@ -1,0 +1,25 @@
+<FlexQueryResponse queryName="Sidereon positions" type="AF">
+<FlexStatements count="1">
+<FlexStatement accountId="U0000001" fromDate="20261204" toDate="20261204" period="LastBusinessDay" whenGenerated="20261205;081500">
+<AccountInformation accountId="U0000001" currency="USD" name="Synthetic Test" />
+<OpenPositions>
+<OpenPosition accountId="U0000001" currency="USD" fxRateToBase="1" assetCategory="STK" subCategory="COMMON" symbol="AAPL" description="APPLE INC" conid="265598" isin="US0378331005" listingExchange="NASDAQ" multiplier="1" position="10" markPrice="190.5" positionValue="1905" levelOfDetail="SUMMARY" />
+<OpenPosition accountId="U0000001" currency="USD" fxRateToBase="1" assetCategory="STK" subCategory="COMMON" symbol="AAPL" description="APPLE INC" conid="265598" isin="US0378331005" listingExchange="NASDAQ" multiplier="1" position="4" markPrice="190.5" positionValue="762" levelOfDetail="LOT" />
+<OpenPosition accountId="U0000001" currency="USD" fxRateToBase="1" assetCategory="STK" subCategory="COMMON" symbol="AAPL" description="APPLE INC" conid="265598" isin="US0378331005" listingExchange="NASDAQ" multiplier="1" position="6" markPrice="190.5" positionValue="1143" levelOfDetail="LOT" />
+<OpenPosition accountId="U0000001" currency="USD" fxRateToBase="1" assetCategory="STK" subCategory="COMMON" symbol="BRK B" description="BERKSHIRE HATHAWAY INC-CL B" conid="72063691" listingExchange="NYSE" multiplier="1" position="1" markPrice="480" positionValue="480" levelOfDetail="LOT" />
+<OpenPosition accountId="U0000001" currency="USD" fxRateToBase="1" assetCategory="STK" subCategory="COMMON" symbol="BRK B" description="BERKSHIRE HATHAWAY INC-CL B" conid="72063691" listingExchange="NYSE" multiplier="1" position="1" markPrice="480" positionValue="480" levelOfDetail="LOT" />
+<OpenPosition accountId="U0000001" currency="GBP" fxRateToBase="1.25" assetCategory="STK" subCategory="ETF" symbol="VUSA" description="VANGUARD S&amp;P 500 UCITS ETF" conid="128831206" isin="IE00B3XXRP09" listingExchange="LSEETF" multiplier="1" position="20" markPrice="80" positionValue="1600" levelOfDetail="SUMMARY" />
+<OpenPosition accountId="U0000001" currency="USD" fxRateToBase="1" assetCategory="OPT" subCategory="C" symbol="AAPL  270115C00200000" underlyingSymbol="AAPL" description="AAPL 15JAN27 200 C" conid="700000001" multiplier="100" position="2" markPrice="12.5" positionValue="2500" levelOfDetail="SUMMARY" />
+<OpenPosition accountId="U0000001" currency="USD" fxRateToBase="1" assetCategory="OPT" subCategory="P" symbol="AAPL  270115P00150000" underlyingSymbol="AAPL" description="AAPL 15JAN27 150 P" conid="700000002" multiplier="100" position="1" markPrice="3" positionValue="300" levelOfDetail="SUMMARY" />
+<OpenPosition accountId="U0000001" currency="USD" fxRateToBase="1" assetCategory="OPT" subCategory="C" symbol="TSLA  270115C00500000" underlyingSymbol="TSLA" description="TSLA 15JAN27 500 C" conid="700000003" multiplier="100" position="-1" markPrice="20" positionValue="-2000" levelOfDetail="SUMMARY" />
+<OpenPosition accountId="U0000001" currency="EUR" fxRateToBase="1.1" assetCategory="CASH" symbol="EUR.USD" description="EUR.USD" conid="12087792" position="100" markPrice="1.1" positionValue="110" levelOfDetail="SUMMARY" />
+</OpenPositions>
+<CashReport>
+<CashReportCurrency accountId="U0000001" currency="BASE_SUMMARY" levelOfDetail="BaseCurrency" endingCash="5600" />
+<CashReportCurrency accountId="U0000001" currency="USD" levelOfDetail="Currency" fxRateToBase="1" endingCash="4500" endingSettledCash="4500" />
+<CashReportCurrency accountId="U0000001" currency="EUR" levelOfDetail="Currency" fxRateToBase="1.1" endingCash="1000" endingSettledCash="1000" />
+<CashReportCurrency accountId="U0000001" currency="JPY" levelOfDetail="Currency" fxRateToBase="0.0066" endingCash="0" />
+</CashReport>
+</FlexStatement>
+</FlexStatements>
+</FlexQueryResponse>

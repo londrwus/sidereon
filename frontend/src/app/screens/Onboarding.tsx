@@ -165,9 +165,9 @@ export default function Onboarding() {
                 }}
               >
                 {isDemo && connected ? 'Reload Maya’s demo' : (
-                  <>
-                    Try Maya’s demo<span className="hidden sm:inline">&nbsp;portfolio</span>
-                  </>
+                  <span>
+                    Try Maya’s demo<span className="hidden sm:inline"> portfolio</span>
+                  </span>
                 )}
               </GhostButton>
               <span className="hidden text-[12.5px] text-[#6B6862] md:inline">8 holdings · 4 accounts · no signup</span>

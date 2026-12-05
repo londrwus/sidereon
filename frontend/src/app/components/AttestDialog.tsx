@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRightIcon, CheckCircleIcon, CircleNotchIcon, DropIcon, StampIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
-import { useWallet } from '@solana/wallet-adapter-react'
+import { useWallet } from '@/lib/wallet'
 import { LAMPORTS_PER_SOL } from '@solana/web3.js'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'

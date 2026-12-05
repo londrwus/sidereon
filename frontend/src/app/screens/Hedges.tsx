@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, startTransition, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
 import { ArrowUpRightIcon, CheckCircleIcon, InfoIcon, SlidersHorizontalIcon, StampIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
-import { api } from '@/lib/api'
 import { num, prob, relativeTime, shortAddress, usd, VENUE_LABEL } from '@/lib/format'
-import { explorerTx } from '@/lib/solana'
+import { explorerTx } from '@/lib/solana-lite'
 import type { EventRisk, HedgeQuote } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useExecuteHedge, type HedgeExecution } from '../components/HedgeTicket'
@@ -14,22 +13,10 @@ import { venueLogo } from '../components/v2/AssetLogo'
 import { MarketThumb } from '../components/v2/MarketThumb'
 import { downside, protectedUsd, shortQuestion, useRisk } from '../store/risk'
 import { useUi } from '../store/ui'
+import { bestQuote, peekBestQuote } from './quotes'
 
 type Coverage = 0.25 | 0.5 | 1
 const COVER_WORD: Record<Coverage, string> = { 0.25: 'a quarter', 0.5: 'half', 1: 'all' }
-
-/** Outcome token on Solana when possible, else a Phoenix perp short, else the off-Solana outcome quote. */
-async function bestQuote(marketId: string, coverage: number): Promise<HedgeQuote> {
-  const q = await api.hedgeQuote({ market_id: marketId, coverage })
-  if (q.executable_on_solana) return q
-  try {
-    const p = await api.hedgeQuote({ instrument: 'perp', market_id: marketId, coverage })
-    if ((p.perp_notional_usd ?? 0) > 0) return p
-  } catch {
-    /* no perp for this event */
-  }
-  return q
-}
 
 const perpName = (q: HedgeQuote) => `${(q.perp_symbol ?? '').replace(/-PERP$/i, '')}-PERP`
 
@@ -50,14 +37,14 @@ function HedgeCell({ q }: { q?: HedgeQuote | null }) {
   )
 }
 
-function SuggestedRow({ e, q, selected, onSelect, i }: { e: EventRisk; q?: HedgeQuote | null; selected: boolean; onSelect: () => void; i: number }) {
+const SuggestedRow = memo(function SuggestedRow({ e, q, selected, onSelect, i }: { e: EventRisk; q?: HedgeQuote | null; selected: boolean; onSelect: (id: string) => void; i: number }) {
   const placed = useRisk((s) => s.hedges.find((h) => h.market_id === e.market.id))
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.35, delay: i * 0.06 }}
-      onClick={onSelect}
+      onClick={() => onSelect(e.market.id)}
       className={cn(
         'grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 rounded-[10px] border px-3 py-3 transition-colors sm:grid-cols-[minmax(0,1fr)_90px_170px_64px_92px]',
         selected ? 'border-[#5A4128] bg-[#1C1813]' : 'border-transparent hover:bg-[#1A1918]',
@@ -84,7 +71,7 @@ function SuggestedRow({ e, q, selected, onSelect, i }: { e: EventRisk; q?: Hedge
           className={cn('btn btn-sm w-[84px]', selected ? 'btn-primary' : 'btn-secondary-dark')}
           onClick={(ev) => {
             ev.stopPropagation()
-            onSelect()
+            onSelect(e.market.id)
           }}
         >
           {selected ? 'Selected' : 'Review'}
@@ -92,7 +79,7 @@ function SuggestedRow({ e, q, selected, onSelect, i }: { e: EventRisk; q?: Hedge
       </div>
     </motion.div>
   )
-}
+})
 
 function PayoffBars({ q }: { q: HedgeQuote }) {
   const groups = [
@@ -131,11 +118,10 @@ function PayoffBars({ q }: { q: HedgeQuote }) {
   )
 }
 
-function Payoff({ e, q }: { e: EventRisk; q?: HedgeQuote | null }) {
+const Payoff = memo(function Payoff({ e, q }: { e: EventRisk; q?: HedgeQuote | null }) {
   const openHedge = useUi((s) => s.openHedge)
   const { execute, record, signing, connected, walletName } = useExecuteHedge()
   const [result, setResult] = useState<HedgeExecution | null>(null)
-  useEffect(() => setResult(null), [e.market.id])
   const perp = q?.instrument === 'perp'
   const offSolana = !!q && !perp && !q.executable_on_solana
   const cents = q && q.price ? Math.round(q.price * 100) : null
@@ -191,9 +177,7 @@ function Payoff({ e, q }: { e: EventRisk; q?: HedgeQuote | null }) {
             ? 'Pricing…'
             : offSolana
               ? `Open on ${VENUE_LABEL[q.venue] ?? q.venue}`
-              : !connected
-                ? 'Connect wallet to hedge'
-                : perp
+              : perp
                   ? `Short ${perpName(q)} on Phoenix · ${usd(q.cost_usd)}`
                   : `Buy ${num(q.shares)} ${q.side.toUpperCase()} on Solana · ${usd(q.cost_usd)}`}
           {offSolana && <ArrowUpRightIcon />}
@@ -205,12 +189,12 @@ function Payoff({ e, q }: { e: EventRisk; q?: HedgeQuote | null }) {
           <SlidersHorizontalIcon /> Fine-tune
         </button>
         <span className="text-[11.5px] text-[#6B6862]">
-          {offSolana ? 'Not buyable on Solana yet; track it as planned or buy on the venue.' : connected ? `Signed in ${walletName ?? 'your wallet'} · fee ≈ $0.0004` : 'You review and sign every trade in your wallet.'}
+          {offSolana ? 'Not buyable on Solana yet; track it as planned or buy on the venue.' : connected ? `Signed in ${walletName ?? 'your wallet'} · fee ≈ $0.0004` : 'Connects your wallet first; you review and sign every trade.'}
         </span>
       </div>
     </Card>
   )
-}
+})
 
 function YourHedges() {
   const hedges = useRisk((s) => s.hedges)
@@ -335,28 +319,34 @@ export default function Hedges() {
     if (!ranked.length) return
     const key = String(coverage)
     const my = ++seq.current
+    // one state write per batch, and only when something actually changed
+    const apply = (m: Record<string, HedgeQuote | null>) =>
+      setQuotes((s) => {
+        const prev = s[key] ?? {}
+        return Object.entries(m).every(([id, q]) => id in prev && prev[id] === q) ? s : { ...s, [key]: { ...prev, ...m } }
+      })
+    const hits: Record<string, HedgeQuote> = {}
+    const missing: string[] = []
+    for (const e of ranked) {
+      const q = peekBestQuote(e.market.id, coverage)
+      if (q) hits[e.market.id] = q
+      else missing.push(e.market.id)
+    }
+    if (Object.keys(hits).length) apply(hits)
+    if (!missing.length) {
+      setPricing(false)
+      return
+    }
     setPricing(true)
-    Promise.all(
-      ranked.map((e, i) =>
-        new Promise<void>((resolve) => setTimeout(resolve, i * 40))
-          .then(() => bestQuote(e.market.id, coverage))
-          .then((q) => {
-            setQuotes((s) => ({ ...s, [key]: { ...s[key], [e.market.id]: q } }))
-          })
-          .catch(() => setQuotes((s) => ({ ...s, [key]: { ...s[key], [e.market.id]: null } }))),
-      ),
-    ).finally(() => my === seq.current && setPricing(false))
+    void Promise.all(missing.map((id) => bestQuote(id, coverage).then((q) => [id, q] as const, () => [id, null] as const)))
+      .then((res) => startTransition(() => apply(Object.fromEntries(res))))
+      .finally(() => my === seq.current && setPricing(false))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids, coverage])
 
-  useEffect(() => {
-    if (!ranked.length) return
-    if (!selected || !ranked.some((e) => e.market.id === selected)) setSelected(ranked[0].market.id)
-  }, [ranked, selected])
-
-  // Show the previous coverage's quotes (dimmed) until the new ones land.
+  // Show the previous coverage's quotes (dimmed) until the new ones land; cached quotes paint on the first frame.
   const cur = quotes[String(coverage)] ?? {}
-  const shown = (id: string) => (id in cur ? cur[id] : Object.values(quotes).find((m) => m[id])?.[id])
+  const shown = (id: string) => (id in cur ? cur[id] : (peekBestQuote(id, coverage) ?? Object.values(quotes).find((m) => m[id])?.[id]))
   const list = ranked.map((e) => shown(e.market.id)).filter(Boolean) as HedgeQuote[]
   const totalDown = ranked.reduce((s, e) => s + downside(e), 0)
   const prot = protectedUsd(events, hedges)
@@ -364,6 +354,7 @@ export default function Hedges() {
   const outcomes = list.filter((q) => q.instrument === 'outcome' && q.payout_usd > 0)
   const perDollar = outcomes.length ? outcomes.reduce((s, q) => s + q.cost_usd, 0) / outcomes.reduce((s, q) => s + q.payout_usd, 0) : 0
   const sel = ranked.find((e) => e.market.id === selected) ?? ranked[0]
+  const selId = sel?.market.id
   const loadingEvents = (status === 'loading' || status === 'idle') && !events.length
 
   return (
@@ -435,14 +426,14 @@ export default function Hedges() {
                   ) : ranked.length ? (
                     <div className={cn('flex flex-col gap-1 transition-opacity', pricing && 'opacity-90')}>
                       {ranked.map((e, i) => (
-                        <SuggestedRow key={e.market.id} e={e} q={shown(e.market.id)} selected={sel?.market.id === e.market.id} onSelect={() => setSelected(e.market.id)} i={i} />
+                        <SuggestedRow key={e.market.id} e={e} q={shown(e.market.id)} selected={sel?.market.id === e.market.id} onSelect={setSelected} i={i} />
                       ))}
                     </div>
                   ) : (
                     <p className="py-6 text-center text-[13px] text-[#8C8880]">None of the events we track would hurt your portfolio much. We’ll flag it here when that changes.</p>
                   )}
                 </Card>
-                {sel && <Payoff e={sel} q={shown(sel.market.id)} />}
+                {sel && <Payoff key={selId} e={sel} q={shown(sel.market.id)} />}
               </div>
               <div className="flex flex-col gap-5">
                 <YourHedges />

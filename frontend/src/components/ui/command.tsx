@@ -7,6 +7,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogHeader,
+  DialogPortal,
   DialogTitle,
 } from "@/components/ui/dialog"
 import {
@@ -37,25 +38,42 @@ function CommandDialog({
   children,
   className,
   showCloseButton = false,
+  modal = true,
+  onOpenAutoFocus,
   ...props
 }: React.ComponentProps<typeof Dialog> & {
   title?: string
   description?: string
   className?: string
   showCloseButton?: boolean
+  onOpenAutoFocus?: (e: Event) => void
 }) {
   return (
-    <Dialog {...props}>
+    <Dialog modal={modal} {...props}>
       <DialogHeader className="sr-only">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
+      {/* Radix renders no overlay for non-modal dialogs. This one looks the same; a click on it is an outside
+          click, which dismisses. Non-modal skips the scroll lock and aria-hidden on every sibling, which
+          restyle the whole page on each open. */}
+      {!modal && (
+        <DialogPortal>
+          <div
+            aria-hidden
+            data-slot="dialog-overlay"
+            data-state={props.open ? "open" : "closed"}
+            className="fixed inset-0 isolate z-50 bg-black/40 duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
+          />
+        </DialogPortal>
+      )}
       <DialogContent
         className={cn(
           "top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0",
           className
         )}
         showCloseButton={showCloseButton}
+        onOpenAutoFocus={onOpenAutoFocus}
       >
         {children}
       </DialogContent>

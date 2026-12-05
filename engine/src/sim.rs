@@ -9,11 +9,10 @@
 
 #![allow(clippy::excessive_precision, clippy::needless_range_loop, clippy::neg_cmp_op_on_partial_ord)]
 
-use std::time::Instant;
-
 use rand::SeedableRng;
 use rand_distr::{ChiSquared, Distribution, StandardNormal};
 use rand_xoshiro::Xoshiro256PlusPlus;
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 pub const CHUNK: usize = 2048;
@@ -397,8 +396,62 @@ impl Model {
     }
 }
 
+/// Wall clock for `elapsed_ms`: `Instant` natively; `Date.now()` on wasm32-unknown-unknown, where `Instant` panics.
+pub(crate) struct Timer {
+    #[cfg(not(target_arch = "wasm32"))]
+    start: std::time::Instant,
+    #[cfg(target_arch = "wasm32")]
+    start: f64,
+}
+
+impl Timer {
+    pub(crate) fn start() -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Timer { start: std::time::Instant::now() };
+        #[cfg(target_arch = "wasm32")]
+        return Timer { start: wasm_now_ms() };
+    }
+
+    pub(crate) fn ms(&self) -> f64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.start.elapsed().as_secs_f64() * 1e3;
+        #[cfg(target_arch = "wasm32")]
+        return wasm_now_ms() - self.start;
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "wasm"))]
+fn wasm_now_ms() -> f64 {
+    js_sys::Date::now()
+}
+
+#[cfg(all(target_arch = "wasm32", not(feature = "wasm")))]
+fn wasm_now_ms() -> f64 {
+    0.0
+}
+
+/// Runs every chunk of 2048 paths. Chunk c always uses the RNG stream `chunk_seed(seed, c)`, so the parallel
+/// (rayon) and sequential (wasm) paths produce identical numbers.
+fn run_chunks(model: &Model, seed: u64, w: &mut [f64], contrib: &mut [f64], stride: usize) {
+    let job = |(c, (w_chunk, contrib_chunk)): (usize, (&mut [f64], &mut [f64]))| {
+        let mut rng = Xoshiro256PlusPlus::seed_from_u64(chunk_seed(seed, c as u64));
+        model.run_chunk(&mut rng, w_chunk, contrib_chunk, stride);
+    };
+    #[cfg(feature = "parallel")]
+    w.par_chunks_mut(CHUNK).zip(contrib.par_chunks_mut(CHUNK * stride)).enumerate().for_each(job);
+    #[cfg(not(feature = "parallel"))]
+    w.chunks_mut(CHUNK).zip(contrib.chunks_mut(CHUNK * stride)).enumerate().for_each(job);
+}
+
+fn sort_values(v: &mut [f64]) {
+    #[cfg(feature = "parallel")]
+    v.par_sort_unstable_by(f64::total_cmp);
+    #[cfg(not(feature = "parallel"))]
+    v.sort_unstable_by(f64::total_cmp);
+}
+
 pub fn simulate(inp: &Inputs) -> Result<Output, String> {
-    let started = Instant::now();
+    let started = Timer::start();
     validate(inp)?;
     let model = Model::new(inp)?;
     let paths = inp.paths as usize;
@@ -407,19 +460,13 @@ pub fn simulate(inp: &Inputs) -> Result<Output, String> {
 
     let mut w = vec![0.0_f64; paths];
     let mut contrib = vec![0.0_f64; paths * stride];
-    w.par_chunks_mut(CHUNK)
-        .zip(contrib.par_chunks_mut(CHUNK * stride))
-        .enumerate()
-        .for_each(|(c, (w_chunk, contrib_chunk))| {
-            let mut rng = Xoshiro256PlusPlus::seed_from_u64(chunk_seed(inp.seed, c as u64));
-            model.run_chunk(&mut rng, w_chunk, contrib_chunk, stride);
-        });
+    run_chunks(&model, inp.seed, &mut w, &mut contrib, stride);
 
     let start: f64 = inp.values.iter().sum();
     let expected = w.iter().sum::<f64>() / paths as f64;
 
     let mut sorted = w.clone();
-    sorted.par_sort_unstable_by(f64::total_cmp);
+    sort_values(&mut sorted);
     let percentiles: Vec<(&'static str, f64)> =
         PERCENTILES.iter().map(|&(name, q)| (name, percentile_sorted(&sorted, q))).collect();
     let p5 = percentile_sorted(&sorted, 5.0);
@@ -467,7 +514,7 @@ pub fn simulate(inp: &Inputs) -> Result<Output, String> {
         prob_loss_10pct: n_loss10 as f64 / paths as f64,
         prob_gain: n_gain as f64 / paths as f64,
         event_cvar_share,
-        elapsed_ms: started.elapsed().as_secs_f64() * 1e3,
+        elapsed_ms: started.ms(),
     })
 }
 
@@ -617,6 +664,7 @@ mod tests {
         assert!((out.event_cvar_share[0] - 1.0).abs() < 1e-12);
     }
 
+    #[cfg(feature = "parallel")]
     #[test]
     fn deterministic_for_seed_and_threads() {
         let inp = synthetic_inputs(20_000, 42);

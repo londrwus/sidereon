@@ -1,0 +1,7 @@
+[
+  {"asset_id": "a1", "symbol": "AAPL", "exchange": "NASDAQ", "asset_class": "us_equity", "qty": "5", "side": "long", "market_value": "950", "current_price": "190", "change_today": "0.0123"},
+  {"asset_id": "a2", "symbol": "BRK.B", "exchange": "NYSE", "asset_class": "us_equity", "qty": "1", "side": "long", "market_value": "480", "current_price": "480", "change_today": "-0.002"},
+  {"asset_id": "a3", "symbol": "BTCUSD", "exchange": "CRYPTO", "asset_class": "crypto", "qty": "0.05", "side": "long", "market_value": "5000", "current_price": "100000", "change_today": "0.01"},
+  {"asset_id": "a4", "symbol": "AAPL270115C00200000", "exchange": "", "asset_class": "us_option", "qty": "1", "side": "long", "market_value": "1250", "current_price": "12.5"},
+  {"asset_id": "a5", "symbol": "TSLA", "exchange": "NASDAQ", "asset_class": "us_equity", "qty": "-3", "side": "short", "market_value": "-900", "current_price": "300"}
+]

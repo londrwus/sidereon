@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { CheckIcon, CircleNotchIcon, EyeIcon, KeyIcon, PlusIcon, TrashIcon, UploadSimpleIcon, XIcon } from '@phosphor-icons/react'
-import { useWallet } from '@solana/wallet-adapter-react'
-import { WalletReadyState, type WalletName } from '@solana/wallet-adapter-base'
+import type { WalletName } from '@solana/wallet-adapter-base'
 import { toast } from 'sonner'
 import type { Account } from '@/lib/types'
-import { isSolanaAddress } from '@/lib/solana'
+import { isSolanaAddress } from '@/lib/solana-lite'
+import { requestWalletRuntime, useWallet, whenWalletReady } from '@/lib/wallet'
 import { cn } from '@/lib/utils'
 import { usePortfolio } from '../store/portfolio'
 import { useUi } from '../store/ui'
@@ -248,7 +248,7 @@ const WALLETS = [
 
 /** Connect a specific Solana wallet extension, then add it as a read-only account. */
 function useWalletLink(onDone: () => void) {
-  const { wallets, wallet, select, connect: connectAdapter, connected, connecting, publicKey } = useWallet()
+  const { wallet, connect: connectAdapter, connected, connecting, publicKey } = useWallet()
   const connect = usePortfolio((s) => s.connect)
   const accounts = usePortfolio((s) => s.portfolio?.accounts) ?? NO_ACCOUNTS
   const setNoWallet = useUi((s) => s.setNoWallet)
@@ -269,15 +269,18 @@ function useWalletLink(onDone: () => void) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, wallet, connected, publicKey])
 
-  const start = (name: string) => {
-    const w = wallets.find((x) => x.adapter.name === name)
-    if (!w || (w.readyState !== WalletReadyState.Installed && w.readyState !== WalletReadyState.Loadable)) return setNoWallet(true)
-    if (connected && publicKey && wallet?.adapter.name === name) {
-      void connect({ provider: 'solana', address: publicKey.toBase58(), label: name }).then((a) => a && onDone())
+  const start = async (name: string) => {
+    // The wallet runtime loads lazily; wait for it so the extension list is real.
+    const { wallet: live } = await whenWalletReady()
+    const w = live.wallets.find((x) => x.adapter.name === name)
+    const state: string | undefined = w?.readyState
+    if (state !== 'Installed' && state !== 'Loadable') return setNoWallet(true)
+    if (live.connected && live.publicKey && live.wallet?.adapter.name === name) {
+      void connect({ provider: 'solana', address: live.publicKey.toBase58(), label: name }).then((a) => a && onDone())
       return
     }
     setPending(name)
-    select(name as WalletName)
+    live.select(name as WalletName)
   }
   const linked = (name: string) => accounts.some((a) => a.provider === 'solana' && a.label.toLowerCase().startsWith(name.toLowerCase()))
   return { start, pending, linked }
@@ -323,6 +326,8 @@ export function ConnectOptions({ onDone, dense }: { onDone?: () => void; dense?:
 
   return (
     <div className="flex flex-col gap-6">
+      {/* Wallet intent (hover/focus/touch) starts loading the lazy wallet runtime before the click. */}
+      <div className="contents" onPointerOver={requestWalletRuntime} onFocusCapture={requestWalletRuntime}>
       <Group label="Solana wallets" className={three}>
         {WALLETS.map((w) => (
           <Tile
@@ -333,10 +338,11 @@ export function ConnectOptions({ onDone, dense }: { onDone?: () => void; dense?:
             action="Connect"
             busy={wallet.pending === w.name}
             done={wallet.linked(w.name)}
-            onClick={() => wallet.start(w.name)}
+            onClick={() => void wallet.start(w.name)}
           />
         ))}
       </Group>
+      </div>
 
       <div className="flex flex-col gap-2.5">
         <Group label="Brokers & exchanges" className={two}>

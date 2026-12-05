@@ -1,8 +1,8 @@
 """SQLite persistence (WAL) for accounts and holdings, scoped by session.
 
-Credentials (Trading 212 key/secret) are stored server-side only, in `accounts.secret_ref`, obfuscated with a
-keystream derived from a random per-install key kept in the `meta` table (or `SIDEREON_SECRET_KEY`). This is
-obfuscation against casual reading / accidental leaks of rows, NOT encryption against an attacker who has the DB file.
+Connector credentials (API keys, tokens) are stored server-side only, in `accounts.secret_ref`, encrypted with Fernet
+(see app/core/secrets.py; key from SIDEREON_SECRET_KEY or a gitignored key file next to the database). Rows sealed by
+the older obfuscation scheme (`SecretBox`, "v1:") are re-encrypted on startup.
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from app.core.secrets import CredentialVault, resolve_key
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
@@ -84,6 +86,7 @@ class AccountRow:
     last_synced: str = field(default_factory=_now_iso)
     is_demo: bool = False
     created_at: str = field(default_factory=_now_iso)
+    note: str | None = None  # last sync's "hidden" summary (dust/spam counts)
 
 
 @dataclass
@@ -105,7 +108,7 @@ class HoldingRow:
 
 
 class SecretBox:
-    """Symmetric obfuscation (SHAKE-256 keystream XOR + HMAC tag). See module docstring for the threat model."""
+    """Legacy (read-only use): symmetric obfuscation (SHAKE-256 keystream XOR + HMAC tag). See module docstring for the threat model."""
 
     def __init__(self, key: bytes) -> None:
         self._key = key
@@ -149,7 +152,8 @@ class Database:
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.executescript(SCHEMA)
         self._migrate()
-        self.secrets = SecretBox(self._secret_key())
+        self.secrets = CredentialVault(resolve_key(self.path), legacy=SecretBox(self._secret_key()))
+        self._reseal_legacy_secrets()
         self.accounts = AccountRepository(self)
         self.holdings = HoldingRepository(self)
 
@@ -158,8 +162,20 @@ class Database:
         cols = {r[1] for r in self._conn.execute("PRAGMA table_info(holdings)")}
         if "market_id" not in cols:
             self._conn.execute("ALTER TABLE holdings ADD COLUMN market_id TEXT")
+        acols = {r[1] for r in self._conn.execute("PRAGMA table_info(accounts)")}
+        if "note" not in acols:
+            self._conn.execute("ALTER TABLE accounts ADD COLUMN note TEXT")
+
+    def _reseal_legacy_secrets(self) -> None:
+        """Re-encrypt credentials written by the old obfuscation scheme with the Fernet vault."""
+        rows = self.execute("SELECT id, secret_ref FROM accounts WHERE secret_ref LIKE 'v1:%'")
+        for r in rows:
+            data = self.secrets.open(r["secret_ref"])
+            if data is not None:
+                self.execute("UPDATE accounts SET secret_ref=? WHERE id=?", (self.secrets.seal(data), r["id"]))
 
     def _secret_key(self) -> bytes:
+        """Key of the legacy v1 obfuscation (kept only to read and re-seal old rows)."""
         env = os.environ.get("SIDEREON_SECRET_KEY")
         if env:
             return hashlib.sha256(env.encode()).digest()
@@ -264,6 +280,12 @@ class AccountRepository:
 
     def credentials(self, acc: AccountRow) -> dict[str, Any] | None:
         return self.db.secrets.open(acc.secret_ref)
+
+    def set_credentials(self, account_id: str, creds: dict[str, Any]) -> None:
+        self.db.execute("UPDATE accounts SET secret_ref=? WHERE id=?", (self.db.secrets.seal(creds), account_id))
+
+    def set_note(self, account_id: str, note: str | None) -> None:
+        self.db.execute("UPDATE accounts SET note=? WHERE id=?", (note, account_id))
 
 
 class HoldingRepository:

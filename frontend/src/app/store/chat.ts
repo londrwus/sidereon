@@ -45,16 +45,34 @@ export const useChat = create<ChatState>((set, get) => ({
     const history: ChatMessage[] = [...get().turns.filter((t) => t.status !== 'error' && t.content), user].map((t) => ({ role: t.role, content: t.content }))
     set((s) => ({ turns: [...s.turns, user, bot], streaming: true }))
     const patch = (fn: (t: ChatTurn) => ChatTurn) => set((s) => ({ turns: s.turns.map((t) => (t.id === bot.id ? fn(t) : t)) }))
+    // Text deltas are buffered and committed once per frame, not once per token.
+    let pending = ''
+    let frame = 0
+    const flush = () => {
+      if (frame) cancelAnimationFrame(frame)
+      frame = 0
+      if (!pending) return
+      const delta = pending
+      pending = ''
+      patch((t) => ({ ...t, content: t.content + delta }))
+    }
     ctrl = new AbortController()
     try {
       for await (const ev of chatStream(history, ctrl.signal)) {
-        if (ev.type === 'text') patch((t) => ({ ...t, content: t.content + ev.delta }))
-        else if (ev.type === 'tool') patch((t) => ({ ...t, tools: [...t.tools, { name: ev.name, input: ev.input, preview: ev.result_preview }] }))
+        if (ev.type === 'text') {
+          pending += ev.delta
+          if (!frame) frame = requestAnimationFrame(flush)
+          continue
+        }
+        flush()
+        if (ev.type === 'tool') patch((t) => ({ ...t, tools: [...t.tools, { name: ev.name, input: ev.input, preview: ev.result_preview }] }))
         else if (ev.type === 'error') patch((t) => ({ ...t, status: 'error', error: ev.message }))
         else if (ev.type === 'done') break
       }
+      flush()
       patch((t) => (t.status === 'streaming' ? { ...t, status: 'done' } : t))
     } catch {
+      flush()
       patch((t) => ({ ...t, status: ctrl?.signal.aborted ? 'done' : 'error', error: ctrl?.signal.aborted ? undefined : 'Something went wrong.' }))
     } finally {
       ctrl = null

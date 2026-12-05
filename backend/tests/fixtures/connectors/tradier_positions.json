@@ -1,0 +1,4 @@
+{"positions": {"position": [
+  {"cost_basis": 1500.0, "date_acquired": "2025-01-02T00:00:00.000Z", "id": 1, "quantity": 10.0, "symbol": "SPY"},
+  {"cost_basis": 800.0, "date_acquired": "2025-02-03T00:00:00.000Z", "id": 2, "quantity": 2.0, "symbol": "AAPL270115C00200000"}
+]}}

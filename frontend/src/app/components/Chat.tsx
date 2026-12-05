@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowRightIcon, ArrowUpIcon, CheckIcon, EraserIcon, SquareIcon, XIcon } from '@phosphor-icons/react'
 import { LogoMark } from '@/components/brand/Logo'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
-import { SUGGESTED_QUESTIONS } from '@/lib/fixtures'
+import { SUGGESTED_QUESTIONS } from '@/lib/suggested'
 import { compactUsd, prob, usd, VENUE_LABEL } from '@/lib/format'
 import type { EventRisk } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -89,7 +89,7 @@ function FollowUps({ e }: { e?: EventRisk }) {
     ? [
         { label: 'Open the hedge ticket', run: () => openHedge(e.market.id) },
         { label: 'Compare with a perp short', run: () => openHedge(e.market.id, 'perp') },
-        { label: `What if ${shortQuestion(e.market.question, 32).toLowerCase()} odds hit 50%?`, run: () => void send(`What if the odds of "${e.market.question}" hit 50%?`) },
+        { label: `What if “${shortQuestion(e.market.question, 30)}” hits 50%?`, run: () => void send(`What if the odds of "${e.market.question}" hit 50%?`) },
       ]
     : [
         { label: 'Should I hedge my biggest risk?', run: () => void send('Should I hedge my biggest risk?') },
@@ -114,7 +114,8 @@ function FollowUps({ e }: { e?: EventRisk }) {
   )
 }
 
-function Turn({ t, last }: { t: ChatTurn; last: boolean }) {
+// Memoised: during streaming only the last turn's object changes, so earlier turns skip re-render and Markdown parsing.
+const Turn = memo(function Turn({ t, last }: { t: ChatTurn; last: boolean }) {
   const mentioned = useMentioned(t)
   const streaming = useChat((s) => s.streaming)
   if (t.role === 'user')
@@ -151,7 +152,7 @@ function Turn({ t, last }: { t: ChatTurn; last: boolean }) {
       {last && t.status === 'done' && !streaming && <FollowUps e={mentioned[0]} />}
     </div>
   )
-}
+})
 
 export function ChatThread({ className, emptyTitle = 'An analyst that knows your portfolio.' }: { className?: string; emptyTitle?: string }) {
   const turns = useChat((s) => s.turns)
@@ -159,13 +160,40 @@ export function ChatThread({ className, emptyTitle = 'An analyst that knows your
   const ref = useRef<HTMLDivElement>(null)
   const lastLen = turns.at(-1)?.content.length ?? 0
   const lastStatus = turns.at(-1)?.status
+  // Follow the answer only while the reader is at the bottom; a user scroll up unpins until they come back.
+  const pinned = useRef(true)
+  const userInputAt = useRef(0)
+  const markUser = () => {
+    userInputAt.current = performance.now()
+  }
+  const onScroll = () => {
+    const el = ref.current
+    if (!el || performance.now() - userInputAt.current > 500) return
+    pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+  }
   useEffect(() => {
+    pinned.current = true
     const el = ref.current
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-  }, [turns.length, lastLen, lastStatus])
+  }, [turns.length])
+  useEffect(() => {
+    const el = ref.current
+    if (!el || !pinned.current) return
+    // Instant while streaming: one smooth scroll per token would keep cancelling and restarting itself.
+    if (lastStatus === 'streaming') el.scrollTop = el.scrollHeight
+    else el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }, [lastLen, lastStatus])
 
   return (
-    <div ref={ref} className={cn('flex-1 overflow-y-auto overscroll-contain', className)}>
+    <div
+      ref={ref}
+      onScroll={onScroll}
+      onWheel={markUser}
+      onTouchMove={markUser}
+      onPointerDown={markUser}
+      onKeyDown={markUser}
+      className={cn('flex-1 overflow-y-auto overscroll-contain', className)}
+    >
       {turns.length === 0 ? (
         <div className="flex h-full flex-col justify-end gap-5 pb-2">
           <div className="space-y-2">

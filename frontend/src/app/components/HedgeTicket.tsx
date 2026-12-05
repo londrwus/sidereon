@@ -2,15 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowUpRightIcon, CheckCircleIcon, CircleNotchIcon, InfoIcon, ShieldCheckIcon, XIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
-import { useWallet } from '@solana/wallet-adapter-react'
+import { useWallet } from '@/lib/wallet'
 import type { Connection, Transaction, VersionedTransaction } from '@solana/web3.js'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Slider } from '@/components/ui/slider'
 import { api } from '@/lib/api'
 import { num, pct, prob, shortAddress, usd, VENUE_LABEL } from '@/lib/format'
-import { decodeTransaction, explorerTx, mainnetConnection } from '@/lib/solana'
+import { explorerTx } from '@/lib/solana-lite'
 import type { HedgeQuote, Instrument } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { peekQuote, quote as cachedQuote } from '../screens/quotes'
 import { useRisk } from '../store/risk'
 import { useUi } from '../store/ui'
 import { Eyebrow, Shimmer } from './kit'
@@ -65,6 +66,7 @@ export function useExecuteHedge() {
     try {
       const tx = await api.hedgeTransaction({ instrument: quote.instrument, market_id: quote.market_id, side: quote.side, shares: quote.shares, wallet: publicKey.toBase58() })
       if (tx.transaction_b64) {
+        const { decodeTransaction, mainnetConnection } = await import('@/lib/solana')
         const decoded = decodeTransaction(tx.transaction_b64)
         const sig = await signAndSend(decoded, mainnetConnection())
         record(quote, sig)
@@ -161,8 +163,8 @@ export function HedgeTicket() {
     setResult(null)
     setError(null)
     setPerpOk(null)
-    api
-      .hedgeQuote({ instrument: 'perp', market_id: target.marketId, coverage: 0.5 })
+    // Shares the 45 s quote cache (and in-flight requests) with Home and Hedges.
+    cachedQuote(target.marketId, 0.5, 'perp')
       .then((q) => setPerpOk(!!q && (q.perp_notional_usd ?? 0) > 0))
       .catch(() => setPerpOk(false))
   }, [target])
@@ -170,10 +172,16 @@ export function HedgeTicket() {
   useEffect(() => {
     if (!target) return
     const my = ++seq.current
+    const hit = peekQuote(target.marketId, coverage, instrument)
+    if (hit) {
+      setQuote(hit)
+      setError(null)
+      setLoading(false)
+      return
+    }
     setLoading(true)
     const t = setTimeout(() => {
-      api
-        .hedgeQuote({ instrument, market_id: target.marketId, coverage })
+      cachedQuote(target.marketId, coverage, instrument)
         .then((q) => {
           if (my !== seq.current) return
           setQuote(q)

@@ -13,3 +13,5 @@ target/
 *.db-shm
 *.db-wal
 backend/market_snapshot.json
+.sidereon_secret.key
+*.secret.key

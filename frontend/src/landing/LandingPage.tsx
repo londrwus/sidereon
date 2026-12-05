@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { lazy, startTransition, Suspense, useEffect, useState } from 'react'
 import { MotionConfig } from 'motion/react'
 import './landing.css'
 import { useSmoothScroll } from './useSmoothScroll'
@@ -6,17 +6,41 @@ import { Ticker } from './sections/Ticker'
 import { Nav } from './sections/Nav'
 import { Hero } from './sections/Hero'
 import { Sources } from './sections/Sources'
-import { Scanner } from './sections/Scanner'
-import { BookHeatmap } from './sections/BookHeatmap'
-import { Belief } from './sections/Belief'
-import { SolanaBento } from './sections/SolanaBento'
-import { AiNative } from './sections/AiNative'
-import { ForTeams } from './sections/ForTeams'
-import { FinalCta } from './sections/FinalCta'
-import { Footer } from './sections/Footer'
+
+const loadBelow = () => import('./BelowFold')
+const BelowFoldMain = lazy(() => loadBelow().then((m) => ({ default: m.BelowFoldMain })))
+const BelowFoldFooter = lazy(() => loadBelow().then((m) => ({ default: m.BelowFoldFooter })))
+
+type IdleWindow = Window & {
+  requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number
+  cancelIdleCallback?: (id: number) => void
+}
+
+/**
+ * The first screen (ticker, nav, hero, sources) renders on its own; the rest of the page is fetched in
+ * parallel and mounted in a time-sliced transition once the hero has painted, so the initial commit stays small.
+ * With a #hash in the URL the rest mounts at once so the jump target exists.
+ */
+function useBelowFold() {
+  const [ready, setReady] = useState(() => typeof window !== 'undefined' && window.location.hash.length > 1)
+  useEffect(() => {
+    if (ready) return
+    void loadBelow()
+    const w = window as IdleWindow
+    const show = () => startTransition(() => setReady(true))
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(show, { timeout: 600 })
+      return () => w.cancelIdleCallback?.(id)
+    }
+    const id = window.setTimeout(show, 200)
+    return () => window.clearTimeout(id)
+  }, [ready])
+  return ready
+}
 
 export default function LandingPage() {
   useSmoothScroll()
+  const below = useBelowFold()
 
   useEffect(() => {
     document.title = 'Sidereon — Know what’s coming for your book'
@@ -34,23 +58,15 @@ export default function LandingPage() {
         <Ticker />
         <Nav />
         <main id="main">
-          {/* full-bleed bands */}
           <Hero />
           <Sources />
-          <Scanner />
-          <BookHeatmap />
-          {/* framed sections */}
-          <div className="mx-auto max-w-[1440px] px-3 pt-4 sm:px-6 sm:pt-6">
-            <Belief />
-            <SolanaBento />
-            <AiNative />
-            <ForTeams />
-            <FinalCta />
-          </div>
+          <Suspense fallback={<div className="min-h-screen bg-paper" />}>{below ? <BelowFoldMain /> : <div className="min-h-screen bg-paper" />}</Suspense>
         </main>
-        <div className="mx-auto max-w-[1440px] px-3 sm:px-6">
-          <Footer />
-        </div>
+        {below && (
+          <Suspense fallback={null}>
+            <BelowFoldFooter />
+          </Suspense>
+        )}
       </div>
     </MotionConfig>
   )

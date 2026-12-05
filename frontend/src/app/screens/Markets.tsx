@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { ArrowRightIcon, CircleNotchIcon, LightningIcon, MagnifyingGlassIcon } from '@phosphor-icons/react'
 import { Switch } from '@/components/ui/switch'
 import { api, useBackend } from '@/lib/api'
 import { compactUsd, pct, prob, VENUE_LABEL } from '@/lib/format'
-import type { EventRisk, ExploreSort, Market, MarketCategory, PricePoint } from '@/lib/types'
+import type { EventRisk, ExploreResult, ExploreSort, Market, MarketCategory, PricePoint } from '@/lib/types'
 import { categoryImage } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { AssetLogo } from '../components/v2/AssetLogo'
@@ -25,8 +25,12 @@ import {
   VenueMark,
   yesPrice,
 } from '../components/v2/MarketThumb'
-import { OddsChart } from '../components/v2/OddsChart'
+import { useExplore } from '../components/v2/TickerTape'
 import { usePortfolio } from '../store/portfolio'
+import { peekWideRiskEvents, wideRiskEvents } from '../store/risk'
+
+// recharts only feeds the featured sparkline: load it beside the grid instead of in front of it
+const OddsChart = lazy(() => import('../components/v2/OddsChart'))
 
 const PAGE = 24
 const POLL_MS = 15000
@@ -64,14 +68,70 @@ function mergeLive(prev: Market[], fresh: Market[]): Market[] {
   return changed ? out : prev
 }
 
+/** Background refresh of a list already on screen: keep card identities (and loaded-more pages) when the order holds. */
+function revalidate(prev: Market[], fresh: Market[]): Market[] {
+  if (prev.length >= fresh.length && fresh.every((m, i) => prev[i]?.id === m.id)) return mergeLive(prev, fresh)
+  return fresh
+}
+
+// ------------------------------------------------------------------------------- session cache
+
+/**
+ * Stale-while-revalidate reads that outlive the screen: a revisit paints the last data at once and refreshes
+ * in the background; concurrent reads of one key share a request.
+ */
+type Entry<T> = { at: number; value?: T; pending?: Promise<T> }
+const store = new Map<string, Entry<unknown>>()
+const PAGE_TTL = 30_000
+const RISK_TTL = 60_000
+const CATS_TTL = 5 * 60_000
+
+const peek = <T,>(key: string) => store.get(key)?.value as T | undefined
+const isFresh = (key: string, ttl: number) => {
+  const e = store.get(key)
+  return e?.value !== undefined && Date.now() - e.at < ttl
+}
+const put = <T,>(key: string, value: T) => void store.set(key, { at: Date.now(), value })
+
+function read<T>(key: string, ttl: number, fetch: () => Promise<T>): Promise<T> {
+  const e = store.get(key) as Entry<T> | undefined
+  if (e?.pending) return e.pending
+  if (e?.value !== undefined && Date.now() - e.at < ttl) return Promise.resolve(e.value)
+  const pending = fetch().then(
+    (value) => {
+      put(key, value)
+      return value
+    },
+    (err) => {
+      if (e?.value !== undefined) store.set(key, { at: e.at, value: e.value })
+      else store.delete(key)
+      throw err
+    },
+  )
+  store.set(key, { at: e?.at ?? 0, value: e?.value, pending })
+  return pending
+}
+
+/** 'checking' resolves to live data (api.run waits for the health check), so it shares the live keys. */
+const modeKey = (mode: string) => (mode === 'offline' ? 'offline' : 'live')
+const pageKey = (mode: string, category: string, sort: ExploreSort) => `page|${modeKey(mode)}|${category}|${sort}`
+/** First page per (category, sort). The trending one doubles as the featured pool, so it is one request, not two. */
+const readPage = (mode: string, category: string, sort: ExploreSort) =>
+  read<ExploreResult>(pageKey(mode, category, sort), PAGE_TTL, () => api.explore({ category: category || undefined, sort, limit: PAGE, offset: 0 }))
+
 // ------------------------------------------------------------------------------- cross-venue matching
 
 const STOP = new Set(
   'will the a an be by in on of to for at before after end than more less any is are does do this that 2025 2026 2027 2028 market price yes no what who which happen'.split(' '),
 )
 
+const tokenCache = new Map<string, Set<string>>()
+
+/** Memoised per question: the pairwise match below calls this for every poly x kalshi pair on each list update. */
 function tokens(q: string): Set<string> {
-  return new Set(
+  let t = tokenCache.get(q)
+  if (t) return t
+  t = new Set(
     q
       .toLowerCase()
       .replace(/\*\*/g, '')
@@ -80,6 +140,9 @@ function tokens(q: string): Set<string> {
       .map((w) => w.replace(/\.$/, ''))
       .filter((w) => w.length > 1 && !STOP.has(w)),
   )
+  if (tokenCache.size > 5000) tokenCache.clear()
+  tokenCache.set(q, t)
+  return t
 }
 
 function similarity(a: string, b: string): number {
@@ -101,36 +164,68 @@ interface CrossRow {
   gap: number
 }
 
-function useCrossVenue(pool: Market[]): { rows: CrossRow[]; scanning: boolean } {
-  const [extra, setExtra] = useState<Market[]>([])
-  const [scanning, setScanning] = useState(false)
-  const scanned = useRef(new Set<string>())
+/** Cross-venue search results for the session: each seed is searched once, whichever mount asked for it. */
+let scan = { mode: '', ids: new Set<string>(), extra: [] as Market[] }
+const scanFor = (mode: string) => {
+  const k = modeKey(mode)
+  if (scan.mode !== k) scan = { mode: k, ids: new Set(), extra: [] }
+  return scan
+}
+const SEEDS = 12
 
-  const seeds = useMemo(
-    () =>
-      pool
-        .filter((m) => m.category !== 'sports' && m.prob_yes > 0.03 && m.prob_yes < 0.97)
-        .slice(0, 12)
-        .filter((m) => !scanned.current.has(m.id)),
-    [pool],
-  )
+function useCrossVenue(pool: Market[]): { rows: CrossRow[]; scanning: boolean } {
+  const mode = useBackend((s) => s.mode)
+  const [extra, setExtra] = useState<Market[]>(() => scanFor(mode).extra)
+  const [scanning, setScanning] = useState(false)
+  const mounted = useRef(true)
+  const inflight = useRef(0)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  useEffect(() => setExtra(scanFor(mode).extra), [mode])
+
+  // Seeds come from the head of the first page only: loading more pages or a live re-price never starts new searches.
+  const seeds = useMemo(() => pool.slice(0, PAGE).filter((m) => m.category !== 'sports' && m.prob_yes > 0.03 && m.prob_yes < 0.97).slice(0, SEEDS), [pool])
+  const todo = seeds.filter((m) => !scanFor(mode).ids.has(m.id))
+  const todoKey = todo.map((m) => m.id).join('|')
 
   useEffect(() => {
-    if (!seeds.length) return
-    let alive = true
-    setScanning(true)
-    for (const s of seeds) scanned.current.add(s.id)
-    Promise.allSettled(seeds.map((s) => api.searchMarkets(s.question, 8)))
-      .then((res) => {
-        if (!alive) return
-        const found = res.flatMap((r, i) => (r.status === 'fulfilled' ? r.value.filter((m) => isKalshi(m) !== isKalshi(seeds[i])) : []))
-        if (found.length) setExtra((e) => [...e, ...found.filter((f) => !e.some((x) => x.id === f.id))])
+    if (!todoKey) return
+    const t = setTimeout(() => {
+      const s = scanFor(mode)
+      const batch = todo.filter((m) => !s.ids.has(m.id))
+      if (!batch.length) return
+      for (const m of batch) s.ids.add(m.id)
+      inflight.current++
+      setScanning(true)
+      void Promise.allSettled(batch.map((m) => api.searchMarkets(m.question, 8))).then((res) => {
+        inflight.current--
+        if (s === scan) {
+          const seen = new Set(s.extra.map((x) => x.id))
+          const add: Market[] = []
+          res.forEach((r, i) => {
+            if (r.status !== 'fulfilled') return
+            for (const m of r.value) {
+              if (isKalshi(m) === isKalshi(batch[i]) || seen.has(m.id)) continue
+              seen.add(m.id)
+              add.push(m)
+            }
+          })
+          if (add.length) s.extra = [...s.extra, ...add]
+        }
+        if (!mounted.current) return
+        startTransition(() => {
+          if (s === scan) setExtra(s.extra)
+          setScanning(inflight.current > 0)
+        })
       })
-      .finally(() => alive && setScanning(false))
-    return () => {
-      alive = false
-    }
-  }, [seeds])
+    }, 350)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [todoKey, mode])
 
   const rows = useMemo(() => {
     const all = new Map<string, Market>()
@@ -159,7 +254,7 @@ function useCrossVenue(pool: Market[]): { rows: CrossRow[]; scanning: boolean } 
     return out.sort((a, b) => b.gap - a.gap)
   }, [pool, extra])
 
-  return { rows, scanning }
+  return { rows, scanning: scanning || todo.length > 0 }
 }
 
 // ------------------------------------------------------------------------------------------- pieces
@@ -182,7 +277,7 @@ function CategoryChips({ cats, active, onPick }: { cats: MarketCategory[] | null
             .filter((c) => c.count > 0)
             .map((c) => (
               <button key={c.key} className={cn(chip(active === c.key), 'pl-1')} onClick={() => onPick(active === c.key ? '' : c.key)}>
-                <img src={categoryImage(c.key)} alt="" className="size-8 rounded-md object-cover" />
+                <img src={categoryImage(c.key)} alt="" width={32} height={32} decoding="async" fetchPriority="low" className="size-8 rounded-md object-cover" />
                 {catLabel(c)}
                 <span className={cn('font-mono text-[10.5px]', active === c.key ? 'text-[#6B6862]' : 'text-text-dim')}>{c.count.toLocaleString('en-US')}</span>
               </button>
@@ -191,13 +286,14 @@ function CategoryChips({ cats, active, onPick }: { cats: MarketCategory[] | null
   )
 }
 
+const SparkFallback = () => <div className="h-[64px] animate-pulse rounded bg-white/[0.03]" />
+
 function Featured({ market: m, exposures }: { market: Market; exposures: ExposureWithLogo[] }) {
-  const [hist, setHist] = useState<PricePoint[] | null>(null)
+  const [hist, setHist] = useState<PricePoint[] | null>(() => peek<PricePoint[]>(`hist|${m.id}`) ?? null)
   const flash = useFlash(m.prob_yes)
   useEffect(() => {
     let alive = true
-    api
-      .history(m.id, '1w', m.prob_yes)
+    read(`hist|${m.id}`, RISK_TTL, () => api.history(m.id, '1w', m.prob_yes))
       .then((d) => alive && setHist(d))
       .catch(() => alive && setHist([]))
     return () => {
@@ -233,7 +329,13 @@ function Featured({ market: m, exposures }: { market: Market; exposures: Exposur
             </div>
           </div>
           <div className="min-w-0 flex-1">
-            {hist === null ? <div className="h-[64px] animate-pulse rounded bg-white/[0.03]" /> : <OddsChart data={hist} variant="spark" height={64} tone={(m.change_24h ?? 0) < 0 ? 'down' : 'up'} />}
+            {hist === null ? (
+              <SparkFallback />
+            ) : (
+              <Suspense fallback={<SparkFallback />}>
+                <OddsChart data={hist} variant="spark" height={64} tone={(m.change_24h ?? 0) < 0 ? 'down' : 'up'} />
+              </Suspense>
+            )}
           </div>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex">
@@ -365,6 +467,49 @@ function CrossVenueTable({ rows, scanning }: { rows: CrossRow[]; scanning: boole
   )
 }
 
+const EASE = [0.16, 1, 0.3, 1] as const
+
+/**
+ * Grid cell: fade-and-rise on enter, fade on exit. No layout projection: with up to 100 cards, motion's `layout`
+ * measured every card (forced sync layout) on each page append, live re-price and filter click.
+ */
+const GridItem = memo(function GridItem({ m, impact, i, reduce }: { m: Market; impact?: CardImpact; i: number; reduce: boolean }) {
+  return (
+    <motion.div
+      data-mid={m.id}
+      initial={reduce ? false : { opacity: 0, y: 18 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={reduce ? undefined : { opacity: 0, scale: 0.98, transition: { duration: 0.15 } }}
+      transition={{ duration: 0.45, ease: EASE, delay: reduce ? 0 : (i % PAGE) * 0.06 }}
+    >
+      <MarketCard market={m} impact={impact} />
+    </motion.div>
+  )
+})
+
+/** Price-tick pub/sub so only the tiny live dot re-renders when a poll lands. */
+const tickListeners = new Set<() => void>()
+
+/** The "live" dot: one short pulse after each price refresh instead of an infinite animation. */
+function LiveDot({ live }: { live: boolean }) {
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    if (!live) return
+    const on = () => setN((x) => x + 1)
+    tickListeners.add(on)
+    return () => void tickListeners.delete(on)
+  }, [live])
+  return <span key={n} className={cn('size-1.5 rounded-full', live ? 'live-blip bg-up' : 'bg-[#6B6862]')} />
+}
+
+/** No pointer/key/scroll input for this long: stop polling (resumes on the next input). */
+const IDLE_STOP_MS = 5 * 60_000
+let lastInput = Date.now()
+if (typeof window !== 'undefined') {
+  const mark = () => void (lastInput = Date.now())
+  for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll'] as const) window.addEventListener(ev, mark, { passive: true, capture: true })
+}
+
 // ------------------------------------------------------------------------------------------- screen
 
 export default function Markets() {
@@ -379,17 +524,24 @@ export default function Markets() {
   const loadDemo = usePortfolio((s) => s.loadDemo)
   const demoLoading = usePortfolio((s) => s.demoLoading)
 
-  const [cats, setCats] = useState<MarketCategory[] | null>(null)
-  const [items, setItems] = useState<Market[]>([])
-  const [total, setTotal] = useState(0)
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const exploreSort: ExploreSort = tab === 'holdings' ? 'trending' : tab
+  const holdingsCount = portfolio?.holdings.length ?? 0
+  const catsKey = `cats|${modeKey(mode)}`
+  const risksKey = `risks|${modeKey(mode)}|${holdingsCount}`
+
+  // Everything below starts from the session cache, so a revisit paints instantly and revalidates in the background.
+  const [cats, setCats] = useState<MarketCategory[] | null>(() => peek<MarketCategory[]>(catsKey) ?? null)
+  const [items, setItems] = useState<Market[]>(() => peek<ExploreResult>(pageKey(mode, category, exploreSort))?.markets ?? [])
+  const [total, setTotal] = useState(() => peek<ExploreResult>(pageKey(mode, category, exploreSort))?.total ?? 0)
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(() => (peek(pageKey(mode, category, exploreSort)) ? 'ready' : 'loading'))
   const [loadingMore, setLoadingMore] = useState(false)
-  const [featPool, setFeatPool] = useState<Market[] | null>(null)
-  const [movers, setMovers] = useState<Market[] | null>(null)
-  const [risks, setRisks] = useState<EventRisk[] | null>(null)
+  const [featPool, setFeatPool] = useState<Market[] | null>(() => peek<ExploreResult>(pageKey(mode, category, 'trending'))?.markets ?? null)
+  const [risks, setRisks] = useState<EventRisk[] | null>(() => peekWideRiskEvents() ?? null)
   const reqSeq = useRef(0)
   const sentinel = useRef<HTMLDivElement>(null)
-  const exploreSort: ExploreSort = tab === 'holdings' ? 'trending' : tab
+  // shared with Home's "Moving now" and the ticker through TickerTape's cached explore (refreshes every minute)
+  const moversQ = useExplore({ category: category || undefined, sort: 'movers', limit: 4 })
+  const movers = moversQ.data?.markets ?? (moversQ.error ? [] : null)
 
   const setParam = (k: string, v: string) => {
     const next = new URLSearchParams(params)
@@ -399,52 +551,57 @@ export default function Markets() {
   }
 
   useEffect(() => {
-    api.categories().then(setCats).catch(() => setCats([]))
-  }, [mode])
+    read(catsKey, CATS_TTL, () => api.categories())
+      .then(setCats)
+      .catch(() => setCats((c) => c ?? []))
+  }, [catsKey])
 
-  const holdingsCount = portfolio?.holdings.length ?? 0
   useEffect(() => {
     let alive = true
-    api
-      .riskEvents(30)
+    wideRiskEvents()
       .then((r) => alive && setRisks(r))
-      .catch(() => alive && setRisks([]))
+      .catch(() => alive && setRisks((r) => r ?? []))
     return () => {
       alive = false
     }
-  }, [holdingsCount, mode])
+  }, [risksKey])
 
-  // first page whenever the query changes
+  // first page whenever the query changes: cached page at once, network only when it is stale or missing
   useEffect(() => {
     const my = ++reqSeq.current
-    setStatus('loading')
-    setItems([])
-    api
-      .explore({ category: category || undefined, sort: exploreSort, limit: PAGE, offset: 0 })
+    const key = pageKey(mode, category, exploreSort)
+    const hit = peek<ExploreResult>(key)
+    if (hit) {
+      setItems((prev) => revalidate(prev, hit.markets))
+      setTotal(hit.total)
+      setStatus('ready')
+      if (isFresh(key, PAGE_TTL)) return
+    } else {
+      setStatus('loading')
+      setItems([])
+    }
+    readPage(mode, category, exploreSort)
       .then((r) => {
         if (my !== reqSeq.current) return
-        setItems(r.markets)
-        setTotal(r.total)
-        setStatus('ready')
+        startTransition(() => {
+          setItems((prev) => (hit ? revalidate(prev, r.markets) : r.markets))
+          setTotal(r.total)
+          setStatus('ready')
+        })
       })
-      .catch(() => my === reqSeq.current && setStatus('error'))
+      .catch(() => my === reqSeq.current && !hit && setStatus('error'))
   }, [category, exploreSort, mode])
 
-  // featured + movers follow the category
+  // featured follows the category; when the tab is Trending this is the same cached request as the grid's first page
   useEffect(() => {
     let alive = true
-    setMovers(null)
-    api
-      .explore({ category: category || undefined, sort: 'trending', limit: 30 })
-      .then((r) => {
-        if (!alive) return
-        setFeatPool(r.markets)
-      })
+    const key = pageKey(mode, category, 'trending')
+    const hit = peek<ExploreResult>(key)
+    if (hit) setFeatPool((prev) => (prev ? revalidate(prev, hit.markets) : hit.markets))
+    if (hit && isFresh(key, PAGE_TTL)) return
+    readPage(mode, category, 'trending')
+      .then((r) => alive && setFeatPool((prev) => (prev && hit ? revalidate(prev, r.markets) : r.markets)))
       .catch(() => undefined)
-    api
-      .explore({ category: category || undefined, sort: 'movers', limit: 4 })
-      .then((r) => alive && setMovers(r.markets))
-      .catch(() => alive && setMovers([]))
     return () => {
       alive = false
     }
@@ -473,26 +630,39 @@ export default function Markets() {
     return () => io.disconnect()
   }, [loadMore])
 
-  // live: re-price what is on screen every 15 s
-  const live = useRef({ category, exploreSort, n: items.length })
+  // live: re-price the cards actually on screen every 15 s (one request for that window, not every loaded card;
+  // movers refresh through the shared explore cache). Stops while the tab is hidden or after 5 min without input.
+  const live = useRef({ category, exploreSort, items, mode })
   useEffect(() => {
-    live.current = { category, exploreSort, n: items.length }
+    live.current = { category, exploreSort, items, mode }
   })
+  const gridRef = useRef<HTMLDivElement>(null)
+  const onScreen = useRef(new Set<string>())
   useEffect(() => {
     const tick = async () => {
-      if (document.hidden) return
-      const { category: c, exploreSort: s, n } = live.current
+      if (document.hidden || Date.now() - lastInput > IDLE_STOP_MS) return
+      const { category: c, exploreSort: s, items: its, mode: md } = live.current
+      let offset = 0
+      let limit = PAGE
+      const idx: number[] = []
+      its.forEach((m, i) => onScreen.current.has(m.id) && idx.push(i))
+      if (idx.length) {
+        offset = Math.max(0, idx[0] - 4)
+        limit = Math.min(48, idx[idx.length - 1] + 1 + 4 - offset)
+        if (offset === 0) limit = Math.max(limit, PAGE)
+      }
       const my = reqSeq.current
       try {
-        const [page, mv] = await Promise.all([
-          api.explore({ category: c || undefined, sort: s, limit: Math.min(100, Math.max(PAGE, n)), offset: 0 }),
-          api.explore({ category: c || undefined, sort: 'movers', limit: 4 }),
-        ])
+        const page = await api.explore({ category: c || undefined, sort: s, limit, offset })
+        if (offset === 0) put(pageKey(md, c, s), { ...page, markets: page.markets.slice(0, PAGE) })
         if (my !== reqSeq.current) return
-        setItems((prev) => mergeLive(prev, page.markets))
-        setTotal(page.total)
-        setMovers((prev) => (prev ? mergeLive(prev, mv.markets) : mv.markets))
-        setFeatPool((f) => (f ? mergeLive(f, [...page.markets, ...mv.markets]) : f))
+        for (const l of tickListeners) l()
+        // one low-priority commit; mergeLive keeps unchanged cards' identity so their memo bails out
+        startTransition(() => {
+          setItems((prev) => mergeLive(prev, page.markets))
+          setTotal(page.total)
+          setFeatPool((f) => (f ? mergeLive(f, page.markets) : f))
+        })
       } catch {
         /* keep last prices */
       }
@@ -533,6 +703,24 @@ export default function Markets() {
   }, [featPool, risks, category])
   const source = tab === 'holdings' ? holdingMarkets : items
   const visible = useMemo(() => source.filter((m) => isVenue(m, venue) && (!tradable || m.solana?.tradable)), [source, venue, tradable])
+  useEffect(() => {
+    const grid = gridRef.current
+    onScreen.current.clear()
+    if (!grid) return
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const id = (e.target as HTMLElement).dataset.mid
+          if (!id) continue
+          if (e.isIntersecting) onScreen.current.add(id)
+          else onScreen.current.delete(id)
+        }
+      },
+      { rootMargin: '200px 0px' },
+    )
+    grid.querySelectorAll<HTMLElement>('[data-mid]').forEach((el) => io.observe(el))
+    return () => io.disconnect()
+  }, [visible])
   const featuredExposures = useMemo(() => ((risks ?? []).find((r) => r.market.id === featured?.id)?.exposures ?? []) as ExposureWithLogo[], [risks, featured])
   const { rows: crossRows, scanning } = useCrossVenue(items)
   const tradableCount = items.filter((m) => m.solana?.tradable).length
@@ -547,7 +735,7 @@ export default function Markets() {
           <h1 className="font-display text-[36px] leading-none text-text-light md:text-[40px]">Markets</h1>
           <p className="flex flex-wrap items-center gap-x-2 text-[13.5px] text-text-dim">
             <span className="inline-flex items-center gap-1.5">
-              <span className={cn('size-1.5 rounded-full', mode === 'live' ? 'animate-pulse bg-up' : 'bg-[#6B6862]')} />
+              <LiveDot live={mode === 'live'} />
               {allTotal ? `${allTotal.toLocaleString('en-US')} live markets` : 'Live markets'} from Polymarket and Kalshi
             </span>
             {items.length > 0 && (
@@ -592,7 +780,7 @@ export default function Markets() {
         </section>
       </div>
 
-      <div className="sticky top-0 z-20 -mx-4 flex flex-col gap-3 border-b border-[#2A2724] bg-[#121110]/92 px-4 pt-2 backdrop-blur md:static md:mx-0 md:flex-row md:items-center md:justify-between md:bg-transparent md:px-0 md:backdrop-blur-none">
+      <div className="sticky top-0 z-20 -mx-4 flex flex-col gap-3 border-b border-[#2A2724] bg-[#121110]/97 px-4 pt-2 md:static md:mx-0 md:flex-row md:items-center md:justify-between md:bg-transparent md:px-0">
         <nav className="-mb-px flex gap-1 overflow-x-auto [scrollbar-width:none]" aria-label="Sort markets">
           {[...SORTS, { key: 'holdings' as const, label: 'For your holdings' }].map((s) => {
             const on = tab === s.key
@@ -605,7 +793,7 @@ export default function Markets() {
                 {s.key === 'holdings' && <LightningIcon weight="fill" className="mr-1 inline size-3.5 text-gold" />}
                 {s.label}
                 {s.key === 'holdings' && risks && holdingMarkets.length > 0 && <span className="text-text-dim"> · {holdingMarkets.length}</span>}
-                {on && <motion.span layoutId="mk-tab" className="absolute inset-x-3 bottom-0 h-0.5 rounded bg-gold-light" />}
+                {on && <motion.span layoutId="mk-tab" layoutDependency={tab} className="absolute inset-x-3 bottom-0 h-0.5 rounded bg-gold-light" />}
               </button>
             )
           })}
@@ -626,7 +814,7 @@ export default function Markets() {
 
       {tab === 'holdings' && !holdingsCount ? (
         <div className="flex flex-col items-center gap-4 rounded-xl border border-[#2A2724] bg-[#161514] px-6 py-14 text-center">
-          <img src="/assets/objects/compass.webp" alt="" className="h-24 w-24 object-contain" />
+          <img src="/assets/objects/compass.webp" alt="" width={96} height={96} loading="lazy" decoding="async" className="h-24 w-24 object-contain" />
           <div className="font-display text-[26px] text-text-light">See the markets that move your money</div>
           <p className="max-w-md text-[13.5px] text-text-dim">Connect an account, or load the demo portfolio, and this tab lists every market with a dollar impact on what you hold.</p>
           <div className="flex gap-2">
@@ -671,19 +859,10 @@ export default function Markets() {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div ref={gridRef} className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           <AnimatePresence initial={!reduce}>
             {visible.map((m, i) => (
-              <motion.div
-                key={m.id}
-                layout={!reduce ? 'position' : false}
-                initial={reduce ? false : { opacity: 0, y: 18 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={reduce ? undefined : { opacity: 0, scale: 0.98, transition: { duration: 0.15 } }}
-                transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1], delay: reduce ? 0 : (i % PAGE) * 0.06 }}
-              >
-                <MarketCard market={m} impact={impactById.get(m.id)} />
-              </motion.div>
+              <GridItem key={m.id} m={m} impact={impactById.get(m.id)} i={i} reduce={!!reduce} />
             ))}
           </AnimatePresence>
         </div>

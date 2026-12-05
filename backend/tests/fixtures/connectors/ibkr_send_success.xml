@@ -1,0 +1,5 @@
+<FlexStatementResponse timestamp="05 December, 2026 08:15 AM EST">
+<Status>Success</Status>
+<ReferenceCode>9876543210</ReferenceCode>
+<Url>https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/GetStatement</Url>
+</FlexStatementResponse>

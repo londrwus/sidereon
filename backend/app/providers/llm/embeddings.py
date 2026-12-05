@@ -11,10 +11,9 @@ import hashlib
 import logging
 from typing import Protocol
 
-import httpx
-
 from app.core.cache import get_cache
 from app.core.config import Settings
+from app.core.http import get_client, sdk_http_client
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +48,7 @@ class OpenAIBackend:
 
         self.model = model
         self._client = openai.AsyncOpenAI(
-            api_key=api_key, timeout=timeout, max_retries=1
+            api_key=api_key, timeout=timeout, max_retries=1, http_client=sdk_http_client("openai", openai.DefaultAsyncHttpxClient)
         )
 
     async def raw_embed(self, texts: list[str]) -> list[list[float]]:
@@ -66,13 +65,10 @@ class VoyageBackend:
         self._url = base_url.rstrip("/") + "/embeddings"
         self._headers = {"Authorization": f"Bearer {api_key}"}
         self._timeout = timeout
-        self._http: httpx.AsyncClient | None = None
 
     async def raw_embed(self, texts: list[str]) -> list[list[float]]:
-        if self._http is None:
-            self._http = httpx.AsyncClient(timeout=self._timeout)
-        r = await self._http.post(
-            self._url, headers=self._headers, json={"input": texts, "model": self.model}
+        r = await get_client("voyage").post(
+            self._url, headers=self._headers, json={"input": texts, "model": self.model}, timeout=self._timeout
         )
         r.raise_for_status()
         data = sorted(r.json()["data"], key=lambda d: d["index"])

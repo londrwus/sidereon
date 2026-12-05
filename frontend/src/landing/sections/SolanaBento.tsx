@@ -14,6 +14,7 @@ import { Reveal, Stagger, StaggerItem, TextReveal, useSceneLoop } from '../compo
 import { SPRING, Tween } from '../components/scene'
 import { ShaderBg } from '../components/ShaderBg'
 import { EASE } from '../components/utils'
+import './sections.css'
 
 const STEPS = ['Odds jump', 'Ticket', 'Sign', 'Settled', 'Protected']
 const STEP_MS = 1400
@@ -99,7 +100,11 @@ export function SolanaBento() {
     <section
       id="solana"
       aria-label="Hedge on Solana"
-      className="relative isolate scroll-mt-24 overflow-hidden rounded-[20px] bg-[#0e0d0c] px-4 pt-[clamp(72px,8.4vw,120px)] pb-[clamp(64px,7vw,100px)] sm:px-8 lg:px-10"
+      className={cn(
+        'relative isolate scroll-mt-24 overflow-hidden rounded-[20px] bg-[#0e0d0c] px-4 pt-[clamp(72px,8.4vw,120px)] pb-[clamp(64px,7vw,100px)] sm:px-8 lg:px-10',
+        // every CSS loop in the bento (live-dot halo, coin bob) stops while the scene is not in view
+        !inView && 'lp-paused',
+      )}
     >
       <ShaderBg variant="stage" seed={2} />
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(55%_45%_at_50%_62%,rgba(138,94,52,0.22),transparent_100%)]" />
@@ -217,24 +222,37 @@ export function SolanaBento() {
 
             {/* 2 + 3 · Ticket and signature */}
             <div className="relative lg:w-[380px] lg:shrink-0">
-              {/* tumbling gold coins */}
-              <motion.img
-                src="/assets/objects/coins.webp"
-                alt=""
+              {/*
+                tumbling gold coins: the idle 4px bob (6s) is a CSS loop that stops during the tumble and while the scene is
+                offscreen; the one-shot tumble is motion on a promoted layer; the drop shadow sits on the static img inside,
+                so it is rasterized once rather than re-blurred every frame.
+              */}
+              <div
                 aria-hidden
-                width={1000}
-                height={546}
-                loading="lazy"
-                decoding="async"
-                initial={false}
-                animate={
-                  step === 1 && !reduce
-                    ? { rotate: [-8, 4, -12, -8], y: [0, -10, 0, -4] }
-                    : { rotate: -8, y: reduce ? 0 : [0, -4, 0] }
-                }
-                transition={step === 1 ? { duration: 1.3, ease: 'easeInOut' } : { duration: 6, ease: 'easeInOut', repeat: Infinity }}
-                className="pointer-events-none absolute -top-[66px] -right-1 z-10 w-[112px] drop-shadow-[0_14px_20px_rgba(0,0,0,0.5)] sm:-top-[60px] sm:w-[180px] lg:-right-[204px] lg:w-[220px]"
-              />
+                className={cn(
+                  'pointer-events-none absolute -top-[66px] -right-1 z-10 w-[112px] sm:-top-[60px] sm:w-[180px] lg:-right-[204px] lg:w-[220px]',
+                  !inView && 'lp-paused',
+                )}
+              >
+                <div className={cn('lp-sx-loop', step !== 1 && 'lp-sx-bob4')}>
+                  <motion.div
+                    className="will-change-transform"
+                    initial={{ rotate: -8, y: 0 }}
+                    animate={step === 1 && !reduce ? { rotate: [-8, 4, -12, -8], y: [0, -10, 0, -4] } : { rotate: -8, y: 0 }}
+                    transition={step === 1 ? { duration: 1.3, ease: 'easeInOut' } : { duration: 0.6, ease: 'easeInOut' }}
+                  >
+                    <img
+                      src="/assets/objects/coins.webp"
+                      alt=""
+                      width={1000}
+                      height={546}
+                      loading="lazy"
+                      decoding="async"
+                      className="block h-auto w-full drop-shadow-[0_14px_20px_rgba(0,0,0,0.5)]"
+                    />
+                  </motion.div>
+                </div>
+              </div>
 
               <Panel active={ticketActive}>
                 <div className="flex flex-col gap-2.5">

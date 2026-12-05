@@ -1,0 +1,8 @@
+{"instrumentDisplayDatas": [
+  {"instrumentID": 1001, "instrumentDisplayName": "Apple", "instrumentTypeID": 5, "exchangeID": 4, "symbolFull": "AAPL", "images": [
+    {"instrumentID": 1001, "width": 35, "height": 35, "uri": "https://etoro-cdn.etorostatic.com/market-avatars/aapl/35x35.png"},
+    {"instrumentID": 1001, "width": 150, "height": 150, "uri": "https://etoro-cdn.etorostatic.com/market-avatars/aapl/150x150.png"}
+  ]},
+  {"instrumentID": 100000, "instrumentDisplayName": "Bitcoin", "instrumentTypeID": 10, "exchangeID": 8, "symbolFull": "BTC", "images": []},
+  {"instrumentID": 2001, "instrumentDisplayName": "Barclays", "instrumentTypeID": 5, "exchangeID": 7, "symbolFull": "BARC.L", "images": []}
+]}

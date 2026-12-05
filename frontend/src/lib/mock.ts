@@ -12,6 +12,7 @@ import {
   mayaState,
 } from './fixtures'
 import { simulateLocal } from './sim'
+import { MIRROR_KEY, mirrorLivePortfolio } from './mirror'
 import type {
   Account,
   AllocationSuggestion,
@@ -37,7 +38,7 @@ import type {
 } from './types'
 
 const KEY = 'sidereon.offline'
-const MIRROR = 'sidereon.mirror'
+const MIRROR = MIRROR_KEY
 
 interface State {
   accounts: Account[]
@@ -62,14 +63,7 @@ function save(s: State) {
   }
 }
 
-/** Remember the last portfolio the live backend returned so the offline mode keeps showing it. */
-export function mirrorLivePortfolio(p: Portfolio) {
-  try {
-    localStorage.setItem(MIRROR, JSON.stringify({ accounts: p.accounts, holdings: p.holdings }))
-  } catch {
-    /* ignore */
-  }
-}
+export { mirrorLivePortfolio }
 
 function state(): State {
   const own = load()

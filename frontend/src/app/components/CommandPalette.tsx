@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { memo, useCallback, useDeferredValue, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   BriefcaseIcon,
@@ -17,7 +17,7 @@ import {
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut } from '@/components/ui/command'
 import { api } from '@/lib/api'
 import { prob, usd } from '@/lib/format'
-import { SUGGESTED_QUESTIONS } from '@/lib/fixtures'
+import { SUGGESTED_QUESTIONS } from '@/lib/suggested'
 import type { Holding, Market } from '@/lib/types'
 import { useUi } from '../store/ui'
 import { useRisk } from '../store/risk'
@@ -52,8 +52,17 @@ function useMarketSearch(q: string, open: boolean) {
 
 const NO_HOLDINGS: Holding[] = []
 
+function focusAfterPaint(e: Event) {
+  e.preventDefault()
+  const root = e.target as HTMLElement | null
+  requestAnimationFrame(() =>
+    setTimeout(() => root?.querySelector<HTMLInputElement>('[cmdk-input]')?.focus({ preventScroll: true })),
+  )
+}
+
 export function CommandPalette() {
-  const open = useUi((s) => s.paletteOpen)
+  // Deferred: the key/click that opens the palette paints first; the dialog renders in an interruptible pass.
+  const open = useDeferredValue(useUi((s) => s.paletteOpen))
   const setOpen = useUi((s) => s.setPalette)
   const setChat = useUi((s) => s.setChat)
   const openHedge = useUi((s) => s.openHedge)
@@ -66,17 +75,6 @@ export function CommandPalette() {
   const navigate = useNavigate()
   const [q, setQ] = useState('')
   const markets = useMarketSearch(q, open)
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        setOpen(!useUi.getState().paletteOpen)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [setOpen])
 
   useEffect(() => {
     if (!open) setQ('')
@@ -92,10 +90,34 @@ export function CommandPalette() {
       void send(text)
     })
   const goMarket = (id: string) => run(() => navigate(marketPath(id)))
+  // Stable callbacks for the memoised static groups, so typing a query doesn't re-render them.
+  const latest = useRef({ run, ask, navigate, openHedge, setAttest, connectWallet, loadDemo })
+  latest.current = { run, ask, navigate, openHedge, setAttest, connectWallet, loadDemo }
+  const go = useCallback((path: string) => latest.current.run(() => latest.current.navigate(path)), [])
+  const askStable = useCallback((text: string) => latest.current.ask(text), [])
+  const action = useCallback((key: StaticAction) => {
+    const l = latest.current
+    l.run(() => {
+      if (key === 'hedge') {
+        const top = useRisk.getState().events[0]
+        if (top) l.openHedge(top.market.id)
+      } else if (key === 'connect') l.navigate('/app/connect')
+      else if (key === 'wallet') l.connectWallet()
+      else if (key === 'attest') l.setAttest(true)
+      else void l.loadDemo().then((ok) => ok && l.navigate('/app'))
+    })
+  }, [])
   const eventIds = new Set(events.map((e) => e.market.id))
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen} title="Search Sidereon" description="Search markets, tickers and events, jump to a page or ask a question" className="border-[#2A2724] bg-[#161514] sm:max-w-xl">
+    <CommandDialog
+      open={open}
+      onOpenChange={setOpen}
+      // Non-modal + its own overlay: no page-wide scroll lock / aria-hidden restyle on open. Focus moves to the input
+      // after the dialog's first paint instead of forcing style and layout inside the opening frame.
+      modal={false}
+      onOpenAutoFocus={focusAfterPaint}
+      title="Search Sidereon" description="Search markets, tickers and events, jump to a page or ask a question" className="border-[#2A2724] bg-[#161514] sm:max-w-xl">
       <Command className="bg-[#161514]">
         <CommandInput placeholder="Search markets, tickers, events…" value={q} onValueChange={setQ} />
         <CommandList className="max-h-[460px]">
@@ -157,60 +179,83 @@ export function CommandPalette() {
               </CommandItem>
             </CommandGroup>
           )}
-          <CommandGroup heading="Go to">
-            <CommandItem value="home portfolio net worth" onSelect={() => run(() => navigate('/app'))}>
-              <HouseIcon /> Home
-            </CommandItem>
-            <CommandItem value="markets explore odds" onSelect={() => run(() => navigate('/app/markets'))}>
-              <SquaresFourIcon /> Markets
-            </CommandItem>
-            <CommandItem value="risk simulation drawdown" onSelect={() => run(() => navigate('/app/risk'))}>
-              <ChartBarIcon /> Risk
-            </CommandItem>
-            <CommandItem value="ask belief analyst" onSelect={() => run(() => navigate('/app/ask'))}>
-              <SparkleIcon /> Ask
-            </CommandItem>
-            <CommandItem value="hedges protect" onSelect={() => run(() => navigate('/app/hedges'))}>
-              <ShieldIcon /> Hedges
-            </CommandItem>
-            <CommandItem value="accounts manage" onSelect={() => run(() => navigate('/app/accounts'))}>
-              <BriefcaseIcon /> Accounts
-            </CommandItem>
-            <CommandItem value="developers mcp api" onSelect={() => run(() => navigate('/app/developers'))}>
-              <CodeIcon /> Developers & MCP
-            </CommandItem>
-          </CommandGroup>
-          <CommandSeparator />
-          <CommandGroup heading="Actions">
-            {events[0] && (
-              <CommandItem value="hedge top risk protect" onSelect={() => run(() => openHedge(events[0].market.id))}>
-                <ShieldIcon className="text-gold" /> Hedge my biggest risk
-              </CommandItem>
-            )}
-            <CommandItem value="connect account broker polymarket" onSelect={() => run(() => navigate('/app/connect'))}>
-              <PlusIcon /> Connect an account
-            </CommandItem>
-            <CommandItem value="connect wallet solana" onSelect={() => run(connectWallet)}>
-              <WalletIcon /> Connect a Solana wallet
-            </CommandItem>
-            {holdings.length > 0 && (
-              <CommandItem value="stamp risk receipt attest" onSelect={() => run(() => setAttest(true))}>
-                <StampIcon /> Stamp a risk receipt on Solana
-              </CommandItem>
-            )}
-            <CommandItem value="demo maya load" onSelect={() => run(() => void loadDemo().then((ok) => ok && navigate('/app')))}>
-              <UploadSimpleIcon /> Load Maya’s demo portfolio
-            </CommandItem>
-          </CommandGroup>
-          <CommandGroup heading="Try asking">
-            {SUGGESTED_QUESTIONS.map((s) => (
-              <CommandItem key={s} value={`q ${s}`} onSelect={() => ask(s)}>
-                <SparkleIcon className="text-text-dim" /> {s}
-              </CommandItem>
-            ))}
-          </CommandGroup>
+          <StaticGroups go={go} ask={askStable} action={action} hasTopEvent={!!events[0]} hasHoldings={holdings.length > 0} />
         </CommandList>
       </Command>
     </CommandDialog>
   )
 }
+
+type StaticAction = 'hedge' | 'connect' | 'wallet' | 'attest' | 'demo'
+
+/** Navigation, actions and suggested questions: identical for every query, so rendered once and memoised. */
+const StaticGroups = memo(function StaticGroups({
+  go,
+  ask,
+  action,
+  hasTopEvent,
+  hasHoldings,
+}: {
+  go: (path: string) => void
+  ask: (text: string) => void
+  action: (key: StaticAction) => void
+  hasTopEvent: boolean
+  hasHoldings: boolean
+}) {
+  return (
+    <>
+      <CommandGroup heading="Go to">
+        <CommandItem value="home portfolio net worth" onSelect={() => go('/app')}>
+          <HouseIcon /> Home
+        </CommandItem>
+        <CommandItem value="markets explore odds" onSelect={() => go('/app/markets')}>
+          <SquaresFourIcon /> Markets
+        </CommandItem>
+        <CommandItem value="risk simulation drawdown" onSelect={() => go('/app/risk')}>
+          <ChartBarIcon /> Risk
+        </CommandItem>
+        <CommandItem value="ask belief analyst" onSelect={() => go('/app/ask')}>
+          <SparkleIcon /> Ask
+        </CommandItem>
+        <CommandItem value="hedges protect" onSelect={() => go('/app/hedges')}>
+          <ShieldIcon /> Hedges
+        </CommandItem>
+        <CommandItem value="accounts manage" onSelect={() => go('/app/accounts')}>
+          <BriefcaseIcon /> Accounts
+        </CommandItem>
+        <CommandItem value="developers mcp api" onSelect={() => go('/app/developers')}>
+          <CodeIcon /> Developers & MCP
+        </CommandItem>
+      </CommandGroup>
+      <CommandSeparator />
+      <CommandGroup heading="Actions">
+        {hasTopEvent && (
+          <CommandItem value="hedge top risk protect" onSelect={() => action('hedge')}>
+            <ShieldIcon className="text-gold" /> Hedge my biggest risk
+          </CommandItem>
+        )}
+        <CommandItem value="connect account broker polymarket" onSelect={() => action('connect')}>
+          <PlusIcon /> Connect an account
+        </CommandItem>
+        <CommandItem value="connect wallet solana" onSelect={() => action('wallet')}>
+          <WalletIcon /> Connect a Solana wallet
+        </CommandItem>
+        {hasHoldings && (
+          <CommandItem value="stamp risk receipt attest" onSelect={() => action('attest')}>
+            <StampIcon /> Stamp a risk receipt on Solana
+          </CommandItem>
+        )}
+        <CommandItem value="demo maya load" onSelect={() => action('demo')}>
+          <UploadSimpleIcon /> Load Maya’s demo portfolio
+        </CommandItem>
+      </CommandGroup>
+      <CommandGroup heading="Try asking">
+        {SUGGESTED_QUESTIONS.map((s) => (
+          <CommandItem key={s} value={`q ${s}`} onSelect={() => ask(s)}>
+            <SparkleIcon className="text-text-dim" /> {s}
+          </CommandItem>
+        ))}
+      </CommandGroup>
+    </>
+  )
+})

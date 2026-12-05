@@ -1,0 +1,5 @@
+{"rates": [
+  {"instrumentID": 1001, "ask": 190.2, "bid": 190.0, "lastExecution": 190.1, "conversionRateAsk": 1, "conversionRateBid": 1},
+  {"instrumentID": 100000, "ask": 100100, "bid": 100000, "lastExecution": 100050, "conversionRateAsk": 1, "conversionRateBid": 1},
+  {"instrumentID": 2001, "ask": 2.02, "bid": 2.0, "lastExecution": 2.01, "conversionRateAsk": 1.26, "conversionRateBid": 1.25}
+]}

@@ -11,6 +11,7 @@ from app.domain.models import (
     Simulation,
     SimulationRequest,
 )
+from app.domain.risk_model import RiskModel
 
 router = APIRouter(tags=["risk"])
 SessionDep = Annotated[str, Depends(get_session)]
@@ -35,3 +36,13 @@ async def simulate(session: SessionDep, c: ContainerDep, req: Annotated[Simulati
 @router.get("/risk/allocation", response_model=list[AllocationSuggestion])
 async def allocation(session: SessionDep, c: ContainerDep):
     return await c.risk.allocation(session)
+
+
+@router.get("/risk/model", response_model=RiskModel)
+async def risk_model(session: SessionDep, c: ContainerDep,
+                     horizon_days: Annotated[int, Query(ge=1, le=1825)] = 90) -> dict:
+    """Simulation inputs for the in-browser WebAssembly engine (frontend/src/wasm/sidereon_engine): `inputs` runs
+    as-is (`simulate(model.inputs)` = POST /risk/simulate for this horizon, no overrides or hedges);
+    `simulateModel(model, {horizon_days, prob_overrides})` re-derives the inputs for what-ifs locally. Never waits
+    for the LLM (rules-first on a cold analysis)."""
+    return await c.risk.model(session, horizon_days, fast=True)

@@ -6,6 +6,8 @@ import { cn } from '@/lib/utils'
 import { Reveal, TextReveal } from '../components/primitives'
 import { Tween, useSeenOnce, useTypewriter } from '../components/scene'
 import { EASE } from '../components/utils'
+import { usePlaying } from '../components/inview'
+import './sections.css'
 
 /*
  * Real MCP tool names (backend/app/ai/tools.py, 9 tools). Numbers agree with the answer:
@@ -30,6 +32,18 @@ const CLIENTS = ['Claude', 'ChatGPT', 'Cursor']
 
 /* Timeline (ms after the window is 35% in view), Pen T76sG "ANIM". */
 const T = { bubble: 250, dots: 550, call0: 650, callGap: 150, answer: 1350, body: 1550, chips: 2000, snippet: 1300 }
+const CLOCK_END = 6000
+/** Every time at which some part of the scene changes; the clock only ticks (and the section only re-renders) here. */
+const MARKS = [
+  T.bubble,
+  T.dots,
+  ...CALLS.flatMap((_, i) => [T.call0 + i * T.callGap, T.call0 + (i + 1) * T.callGap]),
+  T.snippet,
+  T.answer,
+  T.body,
+  T.chips,
+]
+const SNIPPET_SPEED = 20
 
 function mcpUrl() {
   return typeof window === 'undefined' ? 'https://sidereon.app/mcp' : `${window.location.origin}/mcp`
@@ -52,23 +66,38 @@ async function copyText(text: string) {
   }
 }
 
-/** Elapsed-time clock for a one-shot scene: returns ms since `start` turned true (frozen at `end`). */
-function useClock(start: boolean, end: number) {
+/**
+ * Elapsed-time clock for a one-shot scene: ms since `start` turned true, but it only advances at the given `marks`
+ * (one timeout each), so the section renders once per scene change instead of every frame. Reduced motion: `end`.
+ */
+function useClock(start: boolean, marks: readonly number[], end: number) {
   const reduce = useReducedMotion()
   const [t, setT] = useState(0)
   useEffect(() => {
     if (!start || reduce) return
-    const t0 = performance.now()
-    let id = 0
-    const tick = () => {
-      const e = performance.now() - t0
-      setT(Math.min(e, end))
-      if (e < end) id = window.setTimeout(tick, 32)
-    }
-    tick()
-    return () => window.clearTimeout(id)
-  }, [start, end, reduce])
+    const ids = marks.map((m) => window.setTimeout(() => setT((p) => Math.max(p, m)), m))
+    return () => ids.forEach((id) => window.clearTimeout(id))
+  }, [start, marks, reduce])
   return reduce ? end : t
+}
+
+/** The CLI snippet typing out. Owns the typewriter state so only these lines re-render per character. */
+function Snippet({ text, run }: { text: string; run: boolean }) {
+  const { typed, done } = useTypewriter(text, run, { speed: SNIPPET_SPEED, idle: 'empty' })
+  return (
+    <>
+      <span className="min-h-[34px] break-all whitespace-pre-wrap text-gold-light">
+        {typed.split('\n').map((line, i) => (
+          <span key={i} className={cn('block', i === 1 && 'text-text-light')}>
+            {line}
+          </span>
+        ))}
+      </span>
+      <motion.span animate={{ opacity: done ? 1 : 0 }} transition={{ duration: 0.3 }} className="truncate text-[10.5px] text-up">
+        ✓ 9 tools: get_portfolio · get_event_risks · simulate_portfolio · quote_hedge …
+      </motion.span>
+    </>
+  )
 }
 
 function useCopied() {
@@ -84,17 +113,18 @@ function useCopied() {
 export function AiNative() {
   const reduce = useReducedMotion()
   const { ref, seen } = useSeenOnce(0.35)
-  const t = useClock(seen, 6000)
+  const t = useClock(seen, MARKS, CLOCK_END)
+  const { ref: sectionRef, play } = usePlaying<HTMLElement>()
   const url = mcpUrl()
   const [urlCopied, setUrlCopied] = useCopied()
   const [cmdCopied, setCmdCopied] = useCopied()
 
   const cmd = `claude mcp add --transport http sidereon ${url}`
   const snippet = `$ claude mcp add --transport http sidereon \\\n    ${url}`
-  const { typed: snipTyped, done: snipDone } = useTypewriter(snippet, seen && t >= T.snippet, { speed: 20, idle: 'empty' })
 
   const bodyWords = ANSWER_BODY.split(' ')
-  const wordsShown = reduce ? bodyWords.length : Math.max(0, Math.min(bodyWords.length, Math.floor((t - T.body) / 12)))
+  /* body words fade in one after another (12ms apart) through CSS transition delays, not per-word renders */
+  const bodyOn = reduce || t >= T.body
   const callState = (i: number) => {
     const s = T.call0 + i * T.callGap
     return t < s ? 'idle' : t < s + T.callGap ? 'run' : 'done'
@@ -104,20 +134,22 @@ export function AiNative() {
 
   return (
     <section
+      ref={sectionRef}
       id="developers"
       aria-label="AI-native: your analyst in any AI"
-      className="relative isolate scroll-mt-24 overflow-hidden rounded-[20px] px-4 pt-[clamp(72px,7.6vw,110px)] pb-[clamp(72px,7.6vw,110px)] sm:px-8 lg:px-10"
+      className={cn(
+        'relative isolate scroll-mt-24 overflow-hidden rounded-[20px] px-4 pt-[clamp(72px,7.6vw,110px)] pb-[clamp(72px,7.6vw,110px)] sm:px-8 lg:px-10',
+        !play && 'lp-paused',
+      )}
       style={{
         background:
           'radial-gradient(90% 90% at 85% 10%, rgba(227,199,154,0.25), rgba(227,199,154,0) 100%), linear-gradient(170deg, #6e4a2a 0%, #4a3018 60%, #2e1e10 100%)',
       }}
     >
-      {/* drifting light on the bronze canvas */}
-      <motion.div
+      {/* drifting light on the bronze canvas: CSS transform loop on its own layer (gradient rasterized once), paused offscreen */}
+      <div
         aria-hidden
-        className="pointer-events-none absolute -top-1/3 right-[-10%] -z-10 size-[70vw] max-w-[900px] rounded-full bg-[radial-gradient(circle,rgba(241,217,170,0.18),transparent_65%)]"
-        animate={reduce ? undefined : { x: [0, -60, 0], y: [0, 40, 0] }}
-        transition={{ duration: 16, ease: 'easeInOut', repeat: Infinity }}
+        className="lp-sx-loop lp-sx-drift pointer-events-none absolute -top-1/3 right-[-10%] -z-10 size-[70vw] max-w-[900px] rounded-full bg-[radial-gradient(circle,rgba(241,217,170,0.18),transparent_65%)]"
       />
 
       <div className="flex flex-col gap-11">
@@ -139,7 +171,7 @@ export function AiNative() {
             {CLIENTS.map((c) => (
               <span
                 key={c}
-                className="inline-flex h-[34px] items-center rounded-lg border border-white/18 bg-white/8 px-3.5 text-[13.5px] font-medium text-[#fbf3e4] backdrop-blur-sm"
+                className="inline-flex h-[34px] items-center rounded-lg border border-white/18 bg-white/12 px-3.5 text-[13.5px] font-medium text-[#fbf3e4]"
               >
                 {c}
               </span>
@@ -221,8 +253,8 @@ export function AiNative() {
                         <motion.span
                           key={i}
                           className="inline-block"
-                          initial={{ opacity: 0, y: 8, filter: 'blur(4px)' }}
-                          animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+                          initial={{ opacity: 0, y: 8, filter: 'blur(3px)' }}
+                          animate={{ opacity: 1, y: 0, filter: 'blur(0px)', transitionEnd: { filter: 'none' } }}
                           transition={{ duration: 0.4, ease: EASE, delay: i * 0.04 }}
                         >
                           {w}&nbsp;
@@ -231,7 +263,11 @@ export function AiNative() {
                     </p>
                     <p className="max-w-[720px] text-[15px] leading-[1.55] text-[#57534e] sm:text-[16px]">
                       {bodyWords.map((w, i) => (
-                        <span key={i} className={cn('transition-opacity duration-200', i < wordsShown ? 'opacity-100' : 'opacity-0')}>
+                        <span
+                          key={i}
+                          className={cn('transition-opacity duration-200', bodyOn ? 'opacity-100' : 'opacity-0')}
+                          style={bodyOn && !reduce ? { transitionDelay: `${(i + 1) * 12}ms` } : undefined}
+                        >
                           {w}{' '}
                         </span>
                       ))}
@@ -324,20 +360,7 @@ export function AiNative() {
             aria-label="Copy the Claude Code install command"
             className="lp-focus relative mt-4 flex w-full flex-col gap-1.5 rounded-xl border border-white/10 bg-[#121110] px-[18px] py-4 text-left font-mono text-[11px] tracking-[0.02em] shadow-[0_24px_50px_rgba(0,0,0,0.4)] sm:text-[11.5px] lg:absolute lg:right-[-4px] lg:bottom-0 lg:mt-0 lg:w-[480px]"
           >
-            <span className="min-h-[34px] break-all whitespace-pre-wrap text-gold-light">
-              {snipTyped.split('\n').map((line, i) => (
-                <span key={i} className={cn('block', i === 1 && 'text-text-light')}>
-                  {line}
-                </span>
-              ))}
-            </span>
-            <motion.span
-              animate={{ opacity: snipDone ? 1 : 0 }}
-              transition={{ duration: 0.3 }}
-              className="truncate text-[10.5px] text-up"
-            >
-              ✓ 9 tools: get_portfolio · get_event_risks · simulate_portfolio · quote_hedge …
-            </motion.span>
+            <Snippet text={snippet} run={seen && t >= T.snippet} />
             <AnimatePresence>
               {cmdCopied && (
                 <motion.span

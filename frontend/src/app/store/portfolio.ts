@@ -44,6 +44,13 @@ interface PortfolioState {
   sync: (id: string) => Promise<void>
 }
 
+/** What the value history depends on: the accounts and their holdings. History is kept while this is unchanged. */
+const historyKey = (p: Portfolio | null) =>
+  p ? p.accounts.map((a) => a.id).sort().join(',') + '#' + p.holdings.map((h) => `${h.id}:${h.quantity}`).sort().join('|') : null
+
+const historyInFlight = new Map<HistoryRange, Promise<ValuePoint[]>>()
+const historyToken = new Map<HistoryRange, object>()
+
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.')
 
 export const usePortfolio = create<PortfolioState>((set, get) => {
@@ -77,19 +84,32 @@ export const usePortfolio = create<PortfolioState>((set, get) => {
     history: {},
     historyLoading: {},
 
-    loadHistory: async (range, opts) => {
+    loadHistory: (range, opts) => {
       const cached = get().history[range]
-      if (cached && !opts?.force && Date.now() - cached.at < 60_000) return cached.points
+      if (cached && !opts?.force && Date.now() - cached.at < 60_000) return Promise.resolve(cached.points)
+      // One request per range at a time: boot, load() and the chart's own hook all ask for 1M on first paint.
+      const pending = historyInFlight.get(range)
+      if (pending && !opts?.force) return pending
       set((s) => ({ historyLoading: { ...s.historyLoading, [range]: true } }))
-      try {
-        const points = await api.portfolioHistory(range)
-        set((s) => ({ history: { ...s.history, [range]: { points, at: Date.now() } } }))
-        return points
-      } catch {
-        return cached?.points ?? []
-      } finally {
-        set((s) => ({ historyLoading: { ...s.historyLoading, [range]: false } }))
-      }
+      const token = {}
+      historyToken.set(range, token)
+      const run = (async () => {
+        try {
+          const points = await api.portfolioHistory(range)
+          set((s) => ({ history: { ...s.history, [range]: { points, at: Date.now() } } }))
+          return points
+        } catch {
+          return cached?.points ?? []
+        } finally {
+          if (historyToken.get(range) === token) {
+            historyInFlight.delete(range)
+            historyToken.delete(range)
+          }
+          set((s) => ({ historyLoading: { ...s.historyLoading, [range]: false } }))
+        }
+      })()
+      historyInFlight.set(range, run)
+      return run
     },
 
     load: async (opts) => {
@@ -98,7 +118,16 @@ export const usePortfolio = create<PortfolioState>((set, get) => {
         const p = await api.portfolio()
         const empty = !p.accounts.length
         if (empty) writeDemo(false)
-        set((s) => ({ portfolio: p, status: 'ready', error: null, history: {}, isDemo: empty ? false : s.isDemo }))
+        set((s) => ({
+          portfolio: p,
+          status: 'ready',
+          error: null,
+          // Keep history fetched for the same holdings (incl. the boot prefetch that races this request); a first
+          // load (no previous portfolio) keeps it too, since that prefetch was made for exactly this portfolio.
+          history: s.portfolio && historyKey(s.portfolio) !== historyKey(p) ? {} : s.history,
+          isDemo: empty ? false : s.isDemo,
+        }))
+        if (p.holdings.length) void get().loadHistory('1M')
         return p
       } catch (e) {
         set({ status: get().portfolio ? 'ready' : 'error', error: message(e) })
@@ -113,6 +142,7 @@ export const usePortfolio = create<PortfolioState>((set, get) => {
         writeDemo(true)
         set({ portfolio: p, status: 'ready', error: null, history: {}, isDemo: true })
         void useRisk.getState().refresh()
+        void get().loadHistory('1M')
         toast.success('Maya’s demo portfolio loaded', { description: `${p.holdings.length} holdings across ${p.accounts.length} accounts.` })
         return true
       } catch (e) {

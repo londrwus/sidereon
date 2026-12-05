@@ -1,0 +1,185 @@
+{
+ "items": [
+  {
+   "token": {
+    "address_hash": "0x9cdf242Ef7975D8c68D5C1F5B6905801699b1940",
+    "decimals": "18",
+    "exchange_rate": "0.00003072",
+    "icon_url": "https://assets.coingecko.com/coins/images/52513/small/logo_%2827%29.png?1733497755",
+    "name": "WhiteRock",
+    "reputation": "ok",
+    "symbol": "WHITE",
+    "type": "ERC-20",
+    "volume_24h": "119.25",
+    "holders_count": "24790"
+   },
+   "token_id": null,
+   "value": "10000000000000000000000000000"
+  },
+  {
+   "token": {
+    "address_hash": "0x232CE3bd40fCd6f80f3d55A522d03f25Df784Ee2",
+    "decimals": "18",
+    "exchange_rate": "2.08",
+    "icon_url": "https://assets.coingecko.com/coins/images/71121/small/lighter.png?1765888098",
+    "name": "Lighter",
+    "reputation": "ok",
+    "symbol": "LIT",
+    "type": "ERC-20",
+    "volume_24h": "96716050",
+    "holders_count": "13073"
+   },
+   "token_id": null,
+   "value": "27213000000000000000000"
+  },
+  {
+   "token": {
+    "address_hash": "0xE172e9B6cfBeeB5593bDcE3f077356FDb33af904",
+    "decimals": "18",
+    "exchange_rate": "0.02151084",
+    "icon_url": "https://assets.coingecko.com/coins/images/102174402/small/fold.jpg?1783586823",
+    "name": "The Interfold",
+    "reputation": "ok",
+    "symbol": "FOLD",
+    "type": "ERC-20",
+    "volume_24h": "2238822",
+    "holders_count": "3387"
+   },
+   "token_id": null,
+   "value": "240000000000000000000000"
+  },
+  {
+   "token": {
+    "address_hash": "0xC18360217D8F7Ab5e7c516566761Ea12Ce7F9D72",
+    "decimals": "18",
+    "exchange_rate": "2.72",
+    "icon_url": "https://assets.coingecko.com/coins/images/19785/small/ENS.jpg?1727872989",
+    "name": "Ethereum Name Service",
+    "reputation": "ok",
+    "symbol": "ENS",
+    "type": "ERC-20",
+    "volume_24h": "18776405",
+    "holders_count": "72147"
+   },
+   "token_id": null,
+   "value": "1144036076063671431479"
+  },
+  {
+   "token": {
+    "address_hash": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+    "decimals": "18",
+    "exchange_rate": "1399.72",
+    "icon_url": "https://assets.coingecko.com/coins/images/2518/small/weth.png?1696503332",
+    "name": "WETH",
+    "reputation": "ok",
+    "symbol": "WETH",
+    "type": "ERC-20",
+    "volume_24h": "1708608467",
+    "holders_count": "3354270"
+   },
+   "token_id": null,
+   "value": "1468927766030343079"
+  },
+  {
+   "token": {
+    "address_hash": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+    "decimals": "6",
+    "exchange_rate": "0.998969",
+    "icon_url": "https://assets.coingecko.com/coins/images/325/small/Tether.png?1696501661",
+    "name": "Tether",
+    "reputation": "ok",
+    "symbol": "USDT",
+    "type": "ERC-20",
+    "volume_24h": "145423094930",
+    "holders_count": "17027761"
+   },
+   "token_id": null,
+   "value": "337290488"
+  },
+  {
+   "token": {
+    "address_hash": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "decimals": "6",
+    "exchange_rate": "0.999473",
+    "icon_url": "https://raw.githubusercontent.com/ulyanas/frontend-configs/add-usdc-eurc-latest-token-icons/configs/token-icons/USDC_latest.svg",
+    "name": "USDC",
+    "reputation": "ok",
+    "symbol": "USDC",
+    "type": "ERC-20",
+    "volume_24h": "37097654595",
+    "holders_count": "9642385"
+   },
+   "token_id": null,
+   "value": "49390364"
+  },
+  {
+   "token": {
+    "address_hash": "0x6B175474E89094C44Da98b954EedeAC495271d0F",
+    "decimals": "18",
+    "exchange_rate": "1.0",
+    "icon_url": "https://assets.coingecko.com/coins/images/9956/small/Badge_Dai.png?1696509996",
+    "name": "Dai",
+    "reputation": "ok",
+    "symbol": "DAI",
+    "type": "ERC-20",
+    "volume_24h": "480040671",
+    "holders_count": "804761"
+   },
+   "token_id": null,
+   "value": "14372082162212001768"
+  },
+  {
+   "token": {
+    "address_hash": "0xd1d2Eb1B1e90B638588728b4130137D262C87cae",
+    "decimals": "8",
+    "exchange_rate": "0.00108166",
+    "icon_url": "https://assets.coingecko.com/coins/images/12493/small/GALA_token_image_-_200PNG.png?1709725869",
+    "name": "GALA",
+    "reputation": "ok",
+    "symbol": "GALA",
+    "type": "ERC-20",
+    "volume_24h": "25275683",
+    "holders_count": "208206"
+   },
+   "token_id": null,
+   "value": "338694617550"
+  },
+  {
+   "token": {
+    "address_hash": "0x1111111111111111111111111111111111111111",
+    "decimals": "18",
+    "exchange_rate": null,
+    "icon_url": "https://assets.coingecko.com/coins/images/52513/small/logo_%2827%29.png?1733497755",
+    "name": "USD Coin (claim at usdc-airdrop.xyz)",
+    "reputation": "scam",
+    "symbol": "USDC",
+    "type": "ERC-20",
+    "volume_24h": "119.25",
+    "holders_count": "24790"
+   },
+   "token_id": null,
+   "value": "10000000000000000000000000000"
+  },
+  {
+   "token": {
+    "address_hash": "0x2222222222222222222222222222222222222222",
+    "decimals": "18",
+    "exchange_rate": null,
+    "icon_url": "https://assets.coingecko.com/coins/images/52513/small/logo_%2827%29.png?1733497755",
+    "name": "No Price Token",
+    "reputation": "ok",
+    "symbol": "NOPRICE",
+    "type": "ERC-20",
+    "volume_24h": "119.25",
+    "holders_count": "24790"
+   },
+   "token_id": null,
+   "value": "10000000000000000000000000000"
+  }
+ ],
+ "next_page_params": {
+  "id": 1,
+  "value": "1",
+  "fiat_value": "0.40"
+ }
+}

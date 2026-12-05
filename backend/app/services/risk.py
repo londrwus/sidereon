@@ -63,6 +63,9 @@ ANALYSIS_STALE = 900.0
 MIN_DELTA = 0.003
 EVENT_CORR = 0.25
 STUDENT_T_DF = 5.0
+SIM_PATHS = 20000
+SIM_SEED = 7
+MODEL_HORIZONS = (30, 90, 365)
 SIM_EVENTS = 12
 SHRINK = 0.10
 DECIDED = 0.05  # outside [5%, 95%] an event is effectively decided: little left to hedge or to worry about
@@ -71,6 +74,7 @@ WARM_SESSION = "__warm__"
 WARM_ROUNDS = 4
 FIRST_LOAD_WAIT = 2.5
 LLM_WAIT_INTERACTIVE = 1.5  # a request waits this long for missing LLM views, then shows priors and refreshes later
+LLM_WAIT_FAST = 0.01  # first paint: start the LLM fetch, never wait for it
 LLM_EVENTS = 16  # shortlisted events whose pairs get LLM views
 LLM_MATERIAL = 0.05  # a pair is refined when it carries >= 5% of the event's dollar delta
 UNMATCHED_RELEVANCE = 0.4
@@ -119,11 +123,11 @@ class CovarianceModel:
         norm = float(np.linalg.norm(vec))
         return vec * (0.98 / norm) if norm > 0.98 else vec
 
-    def build(self, profiles: list[TickerProfile], event_var: np.ndarray | None = None,
-              horizon_years: float = 0.25) -> np.ndarray:
+    def parts(self, profiles: list[TickerProfile]) -> tuple[np.ndarray, np.ndarray]:
+        """(correlation, annual vol) before event-variance removal and shrinkage (the browser what-if model)."""
         n = len(profiles)
         if n == 0:
-            return np.zeros((0, 0))
+            return np.zeros((0, 0)), np.zeros(0)
         load = np.vstack([self.loadings(p) for p in profiles])
         corr = load @ load.T
         np.fill_diagonal(corr, 1.0)
@@ -131,7 +135,13 @@ class CovarianceModel:
             for j in range(i + 1, n):
                 if profiles[i].underlying == profiles[j].underlying:
                     corr[i, j] = corr[j, i] = 0.99
-        vol = np.array([max(p.vol, 0.0) for p in profiles])
+        return corr, np.array([max(p.vol, 0.0) for p in profiles])
+
+    def build(self, profiles: list[TickerProfile], event_var: np.ndarray | None = None,
+              horizon_years: float = 0.25) -> np.ndarray:
+        if not profiles:
+            return np.zeros((0, 0))
+        corr, vol = self.parts(profiles)
         if event_var is not None:
             annual_event_var = event_var / max(horizon_years, 1e-6)
             var = np.maximum(vol**2 - annual_event_var, 0.5 * vol**2)
@@ -357,6 +367,7 @@ class RiskServiceImpl:
         self._refreshing: set[str] = set()
         self._tasks: set[asyncio.Task] = set()
         self._warm: asyncio.Task | None = None
+        self.rebuild_listeners: list = []  # callables(session) run after a background rebuild lands
 
     # ------------------------------------------------------------ warm-up
     def start_warmup(self) -> asyncio.Task:
@@ -404,7 +415,9 @@ class RiskServiceImpl:
                 await asyncio.wait_for(asyncio.shield(self._warm), FIRST_LOAD_WAIT)
 
     # ------------------------------------------------------------ analysis
-    async def analysis(self, session: str) -> PortfolioAnalysis:
+    async def analysis(self, session: str, fast: bool = False) -> PortfolioAnalysis:
+        """fast: a first build does not wait for the demo warm-up or for missing LLM views (rules first; the views
+        are fetched in the background and the analysis is rebuilt when they land)."""
         portfolio = await self.c.portfolio.get_portfolio(session)
         key = f"{session}:{portfolio_hash(portfolio)}"
         hit = self._analyses.get(key)
@@ -417,13 +430,14 @@ class RiskServiceImpl:
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
             return hit
-        await self._await_warmup()
+        if not fast:
+            await self._await_warmup()
         lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:
             hit = self._analyses.get(key)
             if hit and time.monotonic() - hit.built_at < ANALYSIS_TTL:
                 return hit
-            analysis = await self._build(key, portfolio)
+            analysis = await self._build(key, portfolio, interactive_wait=LLM_WAIT_FAST if fast else None)
             if len(self._analyses) > 200:
                 self._analyses.clear()
             self._analyses[key] = analysis
@@ -435,8 +449,16 @@ class RiskServiceImpl:
                 self._analyses[key] = await self._build(key, portfolio)
         except Exception:
             log.exception("background risk analysis refresh failed")
+            return
         finally:
             self._refreshing.discard(key)
+        session = key.rsplit(":", 1)[0]
+        if session != WARM_SESSION:
+            for listener in list(self.rebuild_listeners):
+                try:
+                    listener(session)
+                except Exception:
+                    log.warning("rebuild listener failed", exc_info=True)
 
     def _rebuild_when_done(self, key: str, portfolio: Portfolio, pending: asyncio.Task) -> None:
         """Rules-first: once the LLM views a build was missing have landed, rebuild so the next read is final."""
@@ -470,7 +492,7 @@ class RiskServiceImpl:
         return ests, rel
 
     async def _build(self, key: str, portfolio: Portfolio, llm_wait: float | None = None,
-                     rounds: int = 1) -> PortfolioAnalysis:
+                     rounds: int = 1, interactive_wait: float | None = None) -> PortfolioAnalysis:
         # prediction shares are event bets themselves, not assets an event moves: they stay out of the factor model
         holdings = [h for h in portfolio.holdings if h.value_usd > 0 and h.asset_class != "prediction"]
         profiles = {h.id: self.graph.profile(h) for h in holdings}
@@ -504,7 +526,10 @@ class RiskServiceImpl:
                     continue
                 pairs.append((ev.market, profiles[hid], est))
                 index.append((mid, hid))
-        wait = LLM_WAIT_INTERACTIVE if llm_wait is None else llm_wait
+        if llm_wait is not None:
+            wait = llm_wait
+        else:
+            wait = LLM_WAIT_INTERACTIVE if interactive_wait is None else interactive_wait
         refined, pending = [e for _, _, e in pairs], None
         for _ in range(max(rounds, 1)):  # each round fetches the views still missing
             refined, pending = await self.impact.refine_ex(pairs, wait)
@@ -521,8 +546,8 @@ class RiskServiceImpl:
         return PortfolioAnalysis(key, portfolio, holdings, profiles, final, matches)
 
     # ------------------------------------------------------------ RiskService
-    async def event_risks(self, session: str, limit: int = 12) -> list[EventRisk]:
-        a = await self.analysis(session)
+    async def event_risks(self, session: str, limit: int = 12, fast: bool = False) -> list[EventRisk]:
+        a = await self.analysis(session, fast=fast)
         events = sorted(self.builder.select(a.events, max(limit, 1)), key=lambda e: e.swing, reverse=True)
         return [self.builder.to_api(ev, a.total) for ev in events]
 
@@ -646,22 +671,86 @@ class RiskServiceImpl:
         return {"values": values, "mu": mu, "cov": cov.tolist(), "event_probs": probs, "event_deltas": rows,
                 "event_corr": EVENT_CORR, "horizon_days": horizon_days, "events": events}
 
-    async def simulate(self, session: str, req: SimulationRequest) -> Simulation:
-        a = await self.analysis(session)
+    async def simulate(self, session: str, req: SimulationRequest, fast: bool = False) -> Simulation:
+        a = await self.analysis(session, fast=fast)
         horizon = int(min(max(req.horizon_days or 90, 1), 1825))
-        paths = int(min(max(req.paths or 20000, 1000), 200_000))
+        paths = int(min(max(req.paths or SIM_PATHS, 1000), 200_000))
         hedges = await self._default_hedges(session, a) if req.include_hedges else []
         extra = await self._override_events(session, a, req.prob_overrides)
         key = "risk:sim:" + hashlib.sha1(json.dumps(
-            [a.key, horizon, paths, sorted(req.prob_overrides.items()), hedges], default=str).encode()).hexdigest()
+            [a.key, round(a.built_at, 3), horizon, paths, sorted(req.prob_overrides.items()), hedges],
+            default=str).encode()).hexdigest()
 
         async def compute() -> dict:
             inp = self.sim_inputs(a, horizon, req.prob_overrides, hedges, extra_events=extra)
             events = inp.pop("events")
-            out = await asyncio.to_thread(self.engine.run, **inp, paths=paths, seed=7, student_t_df=STUDENT_T_DF)
+            out = await asyncio.to_thread(self.engine.run, **inp, paths=paths, seed=SIM_SEED, student_t_df=STUDENT_T_DF)
             return self._to_simulation(out, events, horizon, paths, a.total).model_dump(mode="json")
 
         return Simulation.model_validate(await cached(key, 60, compute))
+
+    # ------------------------------------------------------------ browser what-if model
+    async def model(self, session: str, horizon_days: int = 90, fast: bool = False) -> dict[str, Any]:
+        """Simulation inputs for the in-browser engine (WebAssembly build of sidereon_engine): the exact inputs
+        POST /risk/simulate uses for `horizon_days` (no overrides, no hedges) plus the parts its `buildInputs` needs
+        to redo `sim_inputs` for any horizon and probability overrides (engine/src/whatif.rs)."""
+        a = await self.analysis(session, fast=fast)
+        horizon = int(min(max(horizon_days or 90, 1), 1825))
+        key = f"risk:model:{a.key}:{a.built_at:.3f}:{horizon}"
+
+        async def compute() -> dict:
+            return self._model(a, horizon)
+
+        return await cached(key, 300, compute)
+
+    def _model(self, a: PortfolioAnalysis, horizon: int) -> dict[str, Any]:
+        holdings = a.holdings
+        inp = self.sim_inputs(a, horizon)
+        events: list[EventModel] = inp.pop("events")
+        corr, vol = self.cov_model.parts([a.profiles[h.id] for h in holdings])
+        spec = []
+        for ev in events:
+            p = float(ev.market.prob_yes)
+            spec.append({
+                "market_id": ev.market.id, "question": ev.market.question, "prob_market": p,
+                "prob": min(max(float(ev.market.prob_adj or p), 0.0), 1.0),
+                "years_to_resolution": float(years_to(ev.market, floor_days=1.0, cap_days=3650.0)),
+                "flip": bool(ev.dollar_delta > 0),
+                "deltas": [float(ev.deltas.get(h.id, 0.0)) for h in holdings],
+            })
+        return {
+            "version": 1,
+            "portfolio_key": a.key,
+            "start_value_usd": round(a.total, 2),
+            "horizon_days": horizon,
+            "horizons": list(MODEL_HORIZONS),
+            "paths": SIM_PATHS,
+            "seed": SIM_SEED,
+            "student_t_df": STUDENT_T_DF,
+            "event_corr": EVENT_CORR,
+            "shrink": self.cov_model.shrink,
+            "assets": [{"holding_id": h.id, "symbol": h.symbol, "name": h.name, "value_usd": float(h.value_usd)}
+                       for h in holdings],
+            "values": [float(h.value_usd) for h in holdings],
+            "mu": [float(a.profiles[h.id].premium) for h in holdings],
+            "vol": [float(x) for x in vol],
+            "corr": [[float(x) for x in row] for row in corr],
+            "events": spec,
+            "inputs": {
+                "values": [float(x) for x in inp["values"]],
+                "mu": [float(x) for x in inp["mu"]],
+                "cov": [[float(x) for x in row] for row in inp["cov"]],
+                "event_probs": [float(x) for x in inp["event_probs"]],
+                "event_deltas": [[float(x) for x in row] for row in inp["event_deltas"]],
+                "event_corr": float(inp["event_corr"]),
+                "horizon_days": horizon,
+                "paths": SIM_PATHS,
+                "seed": SIM_SEED,
+                "student_t_df": STUDENT_T_DF,
+                "market_ids": [e["market_id"] for e in spec],
+                "questions": [e["question"] for e in spec],
+            },
+        }
 
     async def _override_events(self, session: str, a: PortfolioAnalysis,
                                overrides: dict[str, float]) -> list[EventModel]:

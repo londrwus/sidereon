@@ -31,7 +31,7 @@ export const MarketCard = memo(function MarketCard({ market: m, impact, classNam
         <MarketArt market={m} className="absolute inset-0 transition-transform duration-700 ease-out group-hover:scale-[1.05]" />
         <div className="absolute inset-0 bg-gradient-to-b from-[#161514]/0 from-35% to-[#161514]" />
         {label && (
-          <span className="absolute top-3 left-3 inline-flex h-[22px] items-center rounded-[5px] bg-[#0E0D0C]/80 px-2 font-mono text-[10px] tracking-[0.06em] text-gold-light backdrop-blur-sm">
+          <span className="absolute top-3 left-3 inline-flex h-[22px] items-center rounded-[5px] bg-[#0E0D0C]/90 px-2 font-mono text-[10px] tracking-[0.06em] text-gold-light">
             {label}
           </span>
         )}
@@ -50,10 +50,11 @@ export const MarketCard = memo(function MarketCard({ market: m, impact, classNam
           <DeltaChip pts={m.change_24h} />
         </div>
         <div className="h-1 overflow-hidden rounded-sm bg-[#2A2724]">
+          {/* scaleX, not width: a transform animation skips layout for every card on every frame */}
           <motion.div
-            className="h-full rounded-sm bg-gradient-to-r from-[#7A5230] to-[#E3C79A]"
-            initial={reduce ? false : { width: 0 }}
-            animate={{ width: `${Math.max(1, Math.min(100, m.prob_yes * 100))}%` }}
+            className="h-full w-full origin-left rounded-sm bg-gradient-to-r from-[#7A5230] to-[#E3C79A]"
+            initial={reduce ? false : { scaleX: 0 }}
+            animate={{ scaleX: Math.max(0.01, Math.min(1, m.prob_yes)) }}
             transition={{ type: 'spring', stiffness: 120, damping: 24 }}
           />
         </div>

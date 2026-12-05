@@ -16,12 +16,15 @@ const VIEWPORT = { once: true, margin: '0px 0px -12% 0px' } as const
 
 type RevealProps = HTMLMotionProps<'div'> & { delay?: number; y?: number }
 
-/** Block rise + fade + de-blur when scrolled into view. */
+/**
+ * Block rise + fade when scrolled into view. Transform + opacity only: a blur on these large blocks
+ * (whole windows, painting cards, live shader stages) costs a full-size filter pass every frame.
+ */
 export function Reveal({ delay = 0, y = 28, children, ...rest }: RevealProps) {
   return (
     <motion.div
-      initial={{ opacity: 0, y, filter: 'blur(6px)' }}
-      whileInView={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+      initial={{ opacity: 0, y }}
+      whileInView={{ opacity: 1, y: 0 }}
       viewport={VIEWPORT}
       transition={{ duration: 0.9, ease: EASE, delay }}
       {...rest}
@@ -61,8 +64,8 @@ export function StaggerItem({ children, className, y = 40 }: { children: ReactNo
     <motion.div
       className={className}
       variants={{
-        hidden: { opacity: 0, y, scale: 0.98, filter: 'blur(6px)' },
-        show: { opacity: 1, y: 0, scale: 1, filter: 'blur(0px)', transition: { duration: 0.9, ease: EASE } },
+        hidden: { opacity: 0, y, scale: 0.98 },
+        show: { opacity: 1, y: 0, scale: 1, transition: { duration: 0.9, ease: EASE } },
       }}
     >
       {children}
@@ -70,7 +73,10 @@ export function StaggerItem({ children, className, y = 40 }: { children: ReactNo
   )
 }
 
-/** Headline that reveals word by word (rise 24px, blur 6 -> 0, 55ms stagger). Use "\n" for line breaks. */
+/**
+ * Headline that reveals word by word (rise, soft 3px de-blur, 55ms stagger). Use "\n" for line breaks.
+ * The filter is dropped once a word lands, so no word keeps its own filter layer afterwards.
+ */
 export function TextReveal({
   text,
   as: Tag = 'h2',
@@ -98,8 +104,8 @@ export function TextReveal({
               <span key={wi} className="inline-block overflow-hidden pb-[0.12em] align-bottom">
                 <motion.span
                   className="inline-block"
-                  initial={{ y: '0.6em', opacity: 0, filter: 'blur(6px)' }}
-                  animate={inView ? { y: 0, opacity: 1, filter: 'blur(0px)' } : undefined}
+                  initial={{ y: '0.6em', opacity: 0, filter: 'blur(3px)' }}
+                  animate={inView ? { y: 0, opacity: 1, filter: 'blur(0px)', transitionEnd: { filter: 'none' } } : undefined}
                   transition={{ duration: 0.8, ease: EASE, delay: delay + idx * stagger }}
                 >
                   {word}
@@ -131,19 +137,23 @@ export function CountUp({
   const ref = useRef<HTMLSpanElement>(null)
   const inView = useInView(ref, VIEWPORT)
   const reduce = useReducedMotion()
-  const [val, setVal] = useState(reduce ? to : from)
+  const fmt = useRef(format)
+  fmt.current = format
+  // Frames write the span's text directly (no React render per frame); React only renders the start value.
   useEffect(() => {
-    if (!inView) return
+    const el = ref.current
+    if (!el) return
     if (reduce) {
-      setVal(to)
+      el.textContent = fmt.current(to)
       return
     }
-    const c = animate(from, to, { duration, ease: EASE, onUpdate: setVal })
+    if (!inView) return
+    const c = animate(from, to, { duration, ease: EASE, onUpdate: (v) => void (el.textContent = fmt.current(v)) })
     return () => c.stop()
   }, [inView, to, from, duration, reduce])
   return (
     <span ref={ref} className={cn('tabular-nums', className)}>
-      {format(val)}
+      {format(reduce ? to : from)}
     </span>
   )
 }

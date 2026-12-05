@@ -13,17 +13,36 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["python"]
-python = ["dep:pyo3"]
+# PyO3 extension (maturin build): multi-threaded via rayon
+python = ["dep:pyo3", "parallel"]
+parallel = ["dep:rayon"]
+# Browser/Node build (wasm32-unknown-unknown + wasm-bindgen): single-threaded, same math and RNG streams.
+# cargo build --target wasm32-unknown-unknown --profile wasm-release --no-default-features --features wasm
+wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:serde", "dep:serde-wasm-bindgen"]
 
 [dependencies]
 pyo3 = { version = "0.30", features = ["abi3-py312"], optional = true }
-rayon = "1.12"
-rand = "0.10"
+rayon = { version = "1.12", optional = true }
+# no default features: they pull getrandom (OS entropy), which the engine never uses (seeded Xoshiro only) and
+# which does not build for wasm32-unknown-unknown; native builds re-enable the defaults below
+rand = { version = "0.10", default-features = false, features = ["std"] }
 rand_distr = "0.6"
 rand_xoshiro = "0.8"
+wasm-bindgen = { version = "=0.2.130", optional = true }
+js-sys = { version = "0.3", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde-wasm-bindgen = { version = "0.6", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rand = "0.10"
 
 [profile.release]
 lto = "fat"
 codegen-units = 1
 opt-level = 3
 panic = "unwind"
+
+# wasm32 has no unwinding; everything else as release
+[profile.wasm-release]
+inherits = "release"
+panic = "abort"

@@ -67,6 +67,10 @@ class Container:
     def brief(self) -> I.BriefService:
         return _load("app.services.brief:BriefServiceImpl")(self)
 
+    @cached_property
+    def precompute(self) -> Any:
+        return _load("app.services.precompute:Precomputer")(self)
+
 
 _container: Container | None = None
 

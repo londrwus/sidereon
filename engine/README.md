@@ -25,6 +25,67 @@ Wheel for deployment: `cd backend && uv run maturin build --release -m ../engine
 wheel covers CPython 3.12+). Toolchain: Rust 1.90 (edition 2024), pyo3 0.30, rayon, rand 0.10,
 rand_distr 0.6, rand_xoshiro 0.8. Release profile uses `lto = "fat"`, `codegen-units = 1`.
 
+## WebAssembly (browser what-ifs)
+
+The same crate builds for `wasm32-unknown-unknown` behind the `wasm` feature (wasm-bindgen; no rayon, no PyO3): one
+thread, the same per-chunk Xoshiro streams, so a given seed gives the native numbers (parity below). The PyO3 build
+is unchanged (`python` = default feature, enables `parallel` = rayon).
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked   # must equal the wasm-bindgen crate pinned in Cargo.toml
+cd engine && ./build_wasm.sh                                # -> frontend/src/wasm/sidereon_engine/
+# = cargo build --target wasm32-unknown-unknown --profile wasm-release --no-default-features --features wasm
+#   wasm-bindgen target/wasm32-unknown-unknown/wasm-release/sidereon_engine.wasm --target web \
+#     --out-dir ../frontend/src/wasm/sidereon_engine --out-name sidereon_engine   (+ wasm-opt -O3 if on PATH)
+```
+
+Output (`--target web`, ES module, ~200 KB wasm): `sidereon_engine.js` (glue), `sidereon_engine_bg.wasm`,
+`sidereon_engine.d.ts` (typed API), `package.json`. `wasm-release` = release with `panic = "abort"`. Rebuild after any
+change to `src/`; the package is generated, never edited.
+
+Frontend (Vite resolves the `.wasm` URL from `import.meta.url`):
+
+```ts
+import init, { simulate, simulateModel, buildInputs, type RiskModel, type Simulation }
+  from "@/wasm/sidereon_engine/sidereon_engine.js";
+
+await init();                                              // once; fetches the .wasm
+const model: RiskModel = await (await fetch("/api/risk/model", { headers })).json();
+const base: Simulation = simulate(model.inputs);           // same numbers as POST /api/risk/simulate (90 d)
+const whatIf = simulateModel(model, { horizon_days: 30, prob_overrides: { "polymarket:123": 0.9 } });
+```
+
+JS API (all synchronous after `init()`; errors throw `Error` with the engine's validation message):
+
+| Function | Returns |
+|---|---|
+| `simulate(input: SimInput)` | `Simulation`: the backend's `Simulation` model (`horizon_days, paths, start_value_usd, percentiles{p1..p99}, histogram[{lo,hi,count}], expected_usd, var95_usd, cvar95_usd, prob_loss_10pct, prob_gain, event_contributions[{market_id,question,cvar_share}] (sorted), engine: "wasm", elapsed_ms`), same rounding |
+| `simulateRaw(input: SimInput)` | unrounded engine output, keys of the PyO3 dict plus `start_value`, `engine` |
+| `simulateTyped(values, mu, cov, event_probs, event_deltas, event_corr, horizon_days, paths, seed, student_t_df)` | raw output; `Float64Array`s, `cov` N*N and `event_deltas` K*N row-major, no clamping |
+| `buildInputs(model: RiskModel, whatIf: WhatIf \| null)` | `SimInput` for a horizon / probability overrides (`src/whatif.rs` = `RiskServiceImpl.sim_inputs`) |
+| `simulateModel(model: RiskModel, whatIf: WhatIf \| null)` | `Simulation` for that what-if |
+| `version()`, `benchmark(paths)` | version string; ms for one synthetic 10 x 8 run |
+
+`SimInput = {values, mu, cov: number[][], event_probs?, event_deltas?, event_corr? = 0.25, horizon_days? = 90,
+paths? = 20000, seed? = 7, student_t_df? = 5, market_ids?, questions?}` with the backend's `SimulationEngine.run`
+clamps (paths 100..2,000,000, horizon 1..3650, event_corr 0..0.999, probabilities 0..1). `WhatIf = {horizon_days?,
+paths?, seed?, prob_overrides?: {market_id: P(YES)}}`. `RiskModel` = GET /api/risk/model (docs/ARCHITECTURE.md).
+
+Parity and speed (Node 24, Windows 11, synthetic 10 assets / 8 events, df 5, 90 days):
+
+```bash
+cd backend && uv run --no-sync pytest ../engine/tests/test_wasm_parity.py tests/test_overview_model.py
+node ../engine/tests/wasm_run.mjs --bench
+```
+
+- Native (PyO3, rayon) vs WASM, same seed: max percentile difference 2.9e-11 USD on a ~$95k portfolio; mean, CVaR,
+  histogram counts and probabilities identical; event shares within 6e-17 (only libm `exp`/`ln` rounding differs).
+  `simulateModel(model)` reproduces POST /risk/simulate; `buildInputs` matches `sim_inputs` for other horizons and
+  overrides (rtol 1e-6: `years_to_resolution` is read when the model is built).
+- WASM `simulate`, single thread: 20k paths 8.6 ms median (7.7 ms min), 100k paths 40.5 ms (native 1 thread: 5.7 /
+  28 ms).
+
 ## API
 
 ```python
@@ -85,6 +146,8 @@ negative variance, probabilities, correlation, ranges, seed).
 - Memory: W per path plus K per-event tail accumulators per path (8 * paths * (K + 2) bytes; 100k paths x
   8 events = 8 MB). No paths x assets arrays.
 - The GIL is released during the computation (`Python::detach`), so FastAPI can call it from a threadpool.
+- Without the `parallel` feature (the WASM build) the chunks run sequentially with the same seeds, so results do not
+  depend on the build or the thread count.
 - `Phi^-1` is Wichura's AS241 (PPND16), ~1e-16 accuracy.
 
 ## Benchmarks

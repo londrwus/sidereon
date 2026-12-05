@@ -13,6 +13,7 @@ from typing import Any
 import anthropic
 
 from app.core.config import Settings
+from app.core.http import sdk_http_client
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +102,8 @@ class AnthropicLLM:
         self.model = settings.anthropic_model
         self._client: anthropic.AsyncAnthropic | None = None
         if settings.anthropic_api_key:
-            self._client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key, timeout=timeout, max_retries=1)
+            self._client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key, timeout=timeout, max_retries=1,
+                                                    http_client=sdk_http_client("anthropic", anthropic.DefaultAsyncHttpxClient))
 
     @property
     def available(self) -> bool:

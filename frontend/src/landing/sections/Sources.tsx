@@ -1,6 +1,8 @@
 import type { CSSProperties } from 'react'
 import { motion } from 'motion/react'
+import { cn } from '@/lib/utils'
 import { EASE } from '../components/utils'
+import { usePlaying } from '../components/inview'
 
 /** w/h = viewBox aspect of each file in public/assets/logos (cropped tight to the artwork). */
 type Logo = { name: string; file?: string; ratio: number; k?: number }
@@ -41,6 +43,10 @@ function Phoenix() {
         src="/assets/marks/phoenix.webp"
         alt=""
         aria-hidden
+        width={64}
+        height={64}
+        loading="lazy"
+        decoding="async"
         className="rounded-[4px] mix-blend-screen grayscale brightness-125"
         style={{ width: 'calc(24px * var(--lp-logo-s))', height: 'calc(24px * var(--lp-logo-s))' }}
       />
@@ -69,8 +75,9 @@ function Row({ hidden = false }: { hidden?: boolean }) {
 
 /** Dark "Works with" band (Pen mdRWF): monochrome partner wordmarks on a 40s marquee that pauses on hover. */
 export function Sources() {
+  const { ref, play } = usePlaying<HTMLElement>()
   return (
-    <section aria-label="Works with" className="flex flex-col items-center gap-6 bg-[#121110] pt-11 pb-[52px]">
+    <section ref={ref} aria-label="Works with" className={cn('flex flex-col items-center gap-6 bg-[#121110] pt-11 pb-[52px]', !play && 'lp-paused')}>
       <motion.p
         initial={{ opacity: 0, letterSpacing: '0.4em' }}
         whileInView={{ opacity: 1, letterSpacing: '0.19em' }}

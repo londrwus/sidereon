@@ -2,7 +2,7 @@ import { cn } from '@/lib/utils'
 import { MARK, VENUE_NAME, type Venue } from '../data'
 
 /** Round brand mark (ticker or venue logo) from /assets/marks. */
-export function Mark({ name, size = 16, className, label }: { name: string; size?: number; className?: string; label?: string }) {
+export function Mark({ name, size = 16, className, label, eager = false }: { name: string; size?: number; className?: string; label?: string; eager?: boolean }) {
   return (
     <img
       src={MARK(name)}
@@ -10,7 +10,7 @@ export function Mark({ name, size = 16, className, label }: { name: string; size
       aria-hidden={label ? undefined : true}
       width={size}
       height={size}
-      loading="lazy"
+      loading={eager ? undefined : 'lazy'}
       decoding="async"
       draggable={false}
       className={cn('shrink-0 rounded-full bg-white/5 object-cover', className)}
