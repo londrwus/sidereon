@@ -1,0 +1,299 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { AnimatePresence, motion } from 'motion/react'
+import { ArrowRightIcon, ArrowUpIcon, CheckIcon, EraserIcon, SquareIcon, XIcon } from '@phosphor-icons/react'
+import { LogoMark } from '@/components/brand/Logo'
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { SUGGESTED_QUESTIONS } from '@/lib/fixtures'
+import { compactUsd, prob, usd, VENUE_LABEL } from '@/lib/format'
+import type { EventRisk } from '@/lib/types'
+import { cn } from '@/lib/utils'
+import { useChat, type ChatTurn } from '../store/chat'
+import { badSide, shortQuestion, useRisk } from '../store/risk'
+import { useUi } from '../store/ui'
+import { Markdown } from './Markdown'
+import { MarketThumb } from './v2/MarketThumb'
+
+function ToolChip({ name, preview, done }: { name: string; preview?: string; done: boolean }) {
+  return (
+    <motion.span
+      initial={{ opacity: 0, y: 4 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.2 }}
+      title={preview}
+      className="inline-flex max-w-full items-center gap-1.5 rounded-[6px] border border-[#2A2724] bg-[#121110] px-2 py-1 font-mono text-[10.5px] text-[#A9A49B]"
+    >
+      {done ? <CheckIcon className="size-3 text-[#8C8880]" /> : <span className="size-1.5 animate-pulse rounded-full bg-gold" />}
+      <span className="truncate">{name}</span>
+    </motion.span>
+  )
+}
+
+/** Compact market card shown inline when the analyst talks about an event. */
+export function ChatEventCard({ e }: { e: EventRisk }) {
+  const side = badSide(e)
+  const hit = side === 'yes' ? e.portfolio_impact_yes_usd : e.portfolio_impact_no_usd
+  return (
+    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
+      <Link
+        to={`/app/markets/${encodeURIComponent(e.market.id)}`}
+        className="flex items-center gap-3 rounded-[10px] border border-[#2A2724] bg-[#121110] p-2.5 transition-colors hover:border-[#3A3835]"
+      >
+        <MarketThumb market={e.market} size={46} rounded />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[13.5px] text-text-light">{e.market.question}</div>
+          <div className="mt-1 truncate font-mono text-[10px] tracking-[0.06em] text-[#8C8880] uppercase">
+            {VENUE_LABEL[e.market.venue] ?? e.market.venue} · {compactUsd(e.market.volume_usd)} vol
+            {hit < 0 && (
+              <>
+                {' '}
+                · if {side} <span className="text-down">{usd(hit)}</span>
+              </>
+            )}
+          </div>
+        </div>
+        <span className="shrink-0 pr-1 font-display text-[24px] leading-none text-gold-light">{prob(e.market.prob_yes)}</span>
+      </Link>
+    </motion.div>
+  )
+}
+
+function inputMarketId(input: unknown): string | null {
+  if (input && typeof input === 'object' && 'market_id' in input) {
+    const v = (input as { market_id?: unknown }).market_id
+    return typeof v === 'string' ? v : null
+  }
+  return null
+}
+
+/** Events the analyst referenced: tool inputs first, then questions quoted in the answer. */
+function useMentioned(t: ChatTurn): EventRisk[] {
+  const events = useRisk((s) => s.events)
+  return useMemo(() => {
+    if (t.role !== 'assistant' || t.status === 'streaming') return []
+    const ids = new Set(t.tools.map((x) => inputMarketId(x.input)).filter(Boolean) as string[])
+    const text = t.content.toLowerCase()
+    const out: EventRisk[] = []
+    for (const e of events) {
+      const q = e.market.question.replace(/\?$/, '').toLowerCase()
+      if (ids.has(e.market.id) || (q.length > 8 && text.includes(q))) out.push(e)
+    }
+    return out.slice(0, 2)
+  }, [events, t])
+}
+
+function FollowUps({ e }: { e?: EventRisk }) {
+  const openHedge = useUi((s) => s.openHedge)
+  const send = useChat((s) => s.send)
+  const items = e
+    ? [
+        { label: 'Open the hedge ticket', run: () => openHedge(e.market.id) },
+        { label: 'Compare with a perp short', run: () => openHedge(e.market.id, 'perp') },
+        { label: `What if ${shortQuestion(e.market.question, 32).toLowerCase()} odds hit 50%?`, run: () => void send(`What if the odds of "${e.market.question}" hit 50%?`) },
+      ]
+    : [
+        { label: 'Should I hedge my biggest risk?', run: () => void send('Should I hedge my biggest risk?') },
+        { label: 'Run my 90-day futures', run: () => void send('Simulate my next 90 days') },
+      ]
+  return (
+    <div className="flex flex-col gap-2">
+      {items.map((it, i) => (
+        <motion.button
+          key={it.label}
+          initial={{ opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.05 + i * 0.06 }}
+          onClick={it.run}
+          className="group flex items-center justify-between gap-3 rounded-[8px] border border-[#2A2724] bg-[#121110] px-3 py-2.5 text-left text-[13px] text-[#D8D4CC] transition-colors hover:border-[#3A3835] hover:text-text-light"
+        >
+          <span className="truncate">{it.label}</span>
+          <ArrowRightIcon className="size-3.5 shrink-0 text-[#6B6862] group-hover:text-text-light" />
+        </motion.button>
+      ))}
+    </div>
+  )
+}
+
+function Turn({ t, last }: { t: ChatTurn; last: boolean }) {
+  const mentioned = useMentioned(t)
+  const streaming = useChat((s) => s.streaming)
+  if (t.role === 'user')
+    return (
+      <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="flex justify-end">
+        <div className="max-w-[88%] rounded-[10px] bg-[#242220] px-3.5 py-2.5 text-[14px] text-text-light">{t.content}</div>
+      </motion.div>
+    )
+  const isStreaming = t.status === 'streaming'
+  return (
+    <div className="min-w-0 space-y-3">
+      {t.tools.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {t.tools.map((x, i) => (
+            <ToolChip key={i} name={x.name} preview={x.preview} done={!isStreaming || i < t.tools.length - 1 || !!t.content} />
+          ))}
+        </div>
+      )}
+      {t.content ? (
+        <div className={cn(isStreaming && last && 'stream-caret')}>
+          <Markdown text={t.content} />
+        </div>
+      ) : isStreaming ? (
+        <div className="flex h-6 items-center gap-1">
+          {[0, 1, 2].map((i) => (
+            <span key={i} className="size-1.5 animate-bounce rounded-full bg-gold/70" style={{ animationDelay: `${i * 120}ms` }} />
+          ))}
+        </div>
+      ) : null}
+      {mentioned.map((e) => (
+        <ChatEventCard key={e.market.id} e={e} />
+      ))}
+      {t.status === 'error' && <div className="text-sm text-down">{t.error ?? 'Something went wrong.'}</div>}
+      {last && t.status === 'done' && !streaming && <FollowUps e={mentioned[0]} />}
+    </div>
+  )
+}
+
+export function ChatThread({ className, emptyTitle = 'An analyst that knows your portfolio.' }: { className?: string; emptyTitle?: string }) {
+  const turns = useChat((s) => s.turns)
+  const send = useChat((s) => s.send)
+  const ref = useRef<HTMLDivElement>(null)
+  const lastLen = turns.at(-1)?.content.length ?? 0
+  const lastStatus = turns.at(-1)?.status
+  useEffect(() => {
+    const el = ref.current
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }, [turns.length, lastLen, lastStatus])
+
+  return (
+    <div ref={ref} className={cn('flex-1 overflow-y-auto overscroll-contain', className)}>
+      {turns.length === 0 ? (
+        <div className="flex h-full flex-col justify-end gap-5 pb-2">
+          <div className="space-y-2">
+            <div className="font-mono text-[10px] tracking-[0.08em] text-gold-light uppercase">AI analyst · grounded in live odds</div>
+            <div className="font-display text-[26px] leading-tight text-text-light">{emptyTitle}</div>
+            <p className="text-[13px] text-[#8C8880]">Every answer is checked against your holdings and real prediction-market prices, not the model’s opinion.</p>
+          </div>
+          <div className="flex flex-col gap-2">
+            {SUGGESTED_QUESTIONS.map((q, i) => (
+              <motion.button
+                key={q}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.1 + i * 0.06 }}
+                onClick={() => void send(q)}
+                className="group flex items-center justify-between gap-3 rounded-[8px] border border-[#2A2724] bg-[#121110] px-3.5 py-2.5 text-left text-[13px] text-[#D8D4CC] transition-colors hover:border-[#3A3835] hover:text-text-light"
+              >
+                <span>{q}</span>
+                <ArrowRightIcon className="size-3.5 shrink-0 text-[#6B6862] group-hover:text-text-light" />
+              </motion.button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-6 pb-2">
+          {turns.map((t, i) => (
+            <Turn key={t.id} t={t} last={i === turns.length - 1} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function ChatComposer({ autoFocus, className }: { autoFocus?: boolean; className?: string }) {
+  const draft = useChat((s) => s.draft)
+  const setDraft = useChat((s) => s.setDraft)
+  const [text, setText] = useState('')
+  const streaming = useChat((s) => s.streaming)
+  const send = useChat((s) => s.send)
+  const stop = useChat((s) => s.stop)
+  const ta = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (autoFocus) setTimeout(() => ta.current?.focus(), 120)
+  }, [autoFocus])
+  useEffect(() => {
+    if (!draft) return
+    setText(draft)
+    setDraft('')
+    ta.current?.focus()
+  }, [draft, setDraft])
+  const submit = () => {
+    if (!text.trim() || streaming) return
+    void send(text)
+    setText('')
+    if (ta.current) ta.current.style.height = 'auto'
+  }
+  return (
+    <div className={cn('flex items-end gap-2 rounded-[10px] border border-[#2A2724] bg-[#121110] p-1.5 pl-3.5 focus-within:border-[#4A3A2A]', className)}>
+      <textarea
+        ref={ta}
+        value={text}
+        rows={1}
+        aria-label="Message the analyst"
+        onChange={(e) => {
+          setText(e.target.value)
+          e.target.style.height = 'auto'
+          e.target.style.height = `${Math.min(140, e.target.scrollHeight)}px`
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault()
+            submit()
+          }
+        }}
+        placeholder="Ask about a risk, a hedge, a what-if…"
+        className="max-h-36 min-h-9 flex-1 resize-none bg-transparent py-2 text-[14px] text-text-light outline-none placeholder:text-[#6B6862]"
+      />
+      {streaming ? (
+        <button onClick={stop} aria-label="Stop" className="btn btn-sm btn-secondary-dark size-9 px-0">
+          <SquareIcon weight="fill" className="!size-3" />
+        </button>
+      ) : (
+        <button onClick={submit} disabled={!text.trim()} aria-label="Send" className="btn btn-sm btn-secondary-dark size-9 px-0">
+          <ArrowUpIcon weight="bold" />
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function ChatDrawer() {
+  const open = useUi((s) => s.chatOpen)
+  const setOpen = useUi((s) => s.setChat)
+  const clear = useChat((s) => s.clear)
+  const hasTurns = useChat((s) => s.turns.length > 0)
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetContent side="right" showCloseButton={false} className="flex w-full flex-col gap-0 border-[#2A2724] bg-[#141312] p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[460px]">
+        <div className="flex items-center justify-between border-b border-[#2A2724] px-5 py-4">
+          <div className="flex items-center gap-3">
+            <div className="grid size-9 place-items-center rounded-[8px] border border-[#2A2724] bg-[#1A1918] text-gold-light">
+              <LogoMark size={16} />
+            </div>
+            <div>
+              <SheetTitle className="font-display text-lg leading-tight font-normal text-text-light">Analyst</SheetTitle>
+              <SheetDescription className="text-[12px] text-[#8C8880]">Grounded in your holdings and live odds</SheetDescription>
+            </div>
+          </div>
+          <div className="flex items-center gap-1">
+            <AnimatePresence>
+              {hasTurns && (
+                <motion.button initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={clear} className="btn btn-sm btn-ghost size-8 px-0 text-[#8C8880]" aria-label="Clear chat">
+                  <EraserIcon />
+                </motion.button>
+              )}
+            </AnimatePresence>
+            <button onClick={() => setOpen(false)} className="btn btn-sm btn-ghost size-8 px-0 text-[#8C8880]" aria-label="Close">
+              <XIcon />
+            </button>
+          </div>
+        </div>
+        <ChatThread className="px-5 pt-5" />
+        <div className="border-t border-[#2A2724] p-4">
+          <ChatComposer autoFocus={open} />
+          <p className="mt-2 text-center text-[10.5px] text-[#5E5B56]">AI can make mistakes. Odds come from live markets. Not investment advice.</p>
+        </div>
+      </SheetContent>
+    </Sheet>
+  )
+}

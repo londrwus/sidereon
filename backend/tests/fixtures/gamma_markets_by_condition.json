@@ -1,0 +1,24 @@
+[
+ {
+  "id": "7411783",
+  "conditionId": "0xf4ad9267653481b6f4ff47aa4e1db47d0e8a79a9eb79ca5d99dea03974b5b135",
+  "question": "Will Elon Musk post 420-439 tweets from December 1 to December 8, 2026?",
+  "slug": "elon-musk-of-tweets-december-1-december-8-2026-420-439",
+  "icon": "https://polymarket-upload.s3.us-east-2.amazonaws.com/elon-musk-of-tweets-nov-22-29-apMPG21-pzx_.jpg",
+  "outcomes": "[\"Yes\", \"No\"]",
+  "outcomePrices": "[\"0.0075\", \"0.9925\"]",
+  "active": true,
+  "closed": false
+ },
+ {
+  "id": "7494389",
+  "conditionId": "0x4669788f16b29f3364eaa871461207a072dde1aafc2568e611f1a634fa550ab7",
+  "question": "Will Elon Musk post 160-179 tweets from December 4 to December 11, 2026?",
+  "slug": "elon-musk-of-tweets-december-4-december-11-2026-160-179",
+  "icon": "https://polymarket-upload.s3.us-east-2.amazonaws.com/elon-musk-of-tweets-nov-22-29-apMPG21-pzx_.jpg",
+  "outcomes": "[\"Yes\", \"No\"]",
+  "outcomePrices": "[\"0.007\", \"0.993\"]",
+  "active": true,
+  "closed": false
+ }
+]

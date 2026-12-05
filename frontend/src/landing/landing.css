@@ -1,0 +1,353 @@
+/* Landing-only styles. Global tokens live in src/index.css.
+   Rules sit in the components layer so Tailwind utilities can still override them. */
+
+@layer components {
+  .landing {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  .landing ::selection {
+    background: rgba(198, 154, 91, 0.35);
+  }
+
+  .lp-serif {
+    font-family: var(--font-display);
+    font-feature-settings: "kern", "liga";
+  }
+
+  .lp-focus:focus-visible {
+    outline: 2px solid #c69a5b;
+    outline-offset: 3px;
+  }
+
+  /* Gold pill button: brand gradient with a slow travelling highlight. */
+  .lp-gold-btn {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background: linear-gradient(90deg, #8a5e34 0%, #c69a5b 45%, #e8d2a8 70%, #b3854d 100%);
+    box-shadow: 0 4px 14px rgba(122, 82, 48, 0.25), inset 0 1px 0 rgba(255, 244, 222, 0.35);
+    transition: box-shadow 0.3s ease, transform 0.3s ease, filter 0.3s ease;
+  }
+  .lp-gold-btn::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    background: linear-gradient(110deg, transparent 30%, rgba(255, 248, 230, 0.65) 48%, transparent 62%);
+    background-size: 260% 100%;
+    background-position: 130% 0;
+    animation: lp-sheen 5.5s ease-in-out infinite;
+    mix-blend-mode: soft-light;
+  }
+  .lp-gold-btn:hover {
+    filter: brightness(1.06) saturate(1.05);
+    box-shadow: 0 8px 22px rgba(122, 82, 48, 0.35), inset 0 1px 0 rgba(255, 244, 222, 0.45);
+  }
+
+  /* Metallic gold surface with a slow sheen sweep (the "~400ms" card). */
+  .lp-metal {
+    background:
+      radial-gradient(120% 120% at 78% 12%, rgba(255, 241, 214, 0.24), rgba(255, 241, 214, 0) 60%),
+      linear-gradient(135deg, #4a3018 0%, #8a5e34 35%, #d9bc8c 62%, #a87b4f 80%, #5e3f1f 100%);
+  }
+  .lp-metal-sheen {
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(115deg, transparent 34%, rgba(255, 246, 226, 0.32) 46%, rgba(255, 252, 244, 0.5) 50%, rgba(255, 246, 226, 0.28) 54%, transparent 66%);
+    background-size: 280% 100%;
+    background-position: 140% 0;
+    mix-blend-mode: overlay;
+    animation: lp-sheen 9s ease-in-out infinite;
+  }
+
+  /* Soft edge fade so the product-shot backdrop melts into the paper card. */
+  .lp-object {
+    mix-blend-mode: multiply;
+    -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%);
+    mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%);
+  }
+
+  /* Slow vertical drift of the mono data texture (content is rendered twice, so -50% loops seamlessly). */
+  .lp-drift {
+    animation: lp-drift 70s linear infinite;
+  }
+
+  /* Blinking caret for the Ask mock. */
+  .lp-caret {
+    display: inline-block;
+    width: 1.5px;
+    height: 1.1em;
+    margin-left: 2px;
+    vertical-align: -0.18em;
+    background: #7a5230;
+    animation: lp-blink 1s steps(1) infinite;
+  }
+}
+
+@keyframes lp-sheen {
+  0% { background-position: 140% 0; }
+  55%, 100% { background-position: -40% 0; }
+}
+
+@keyframes lp-drift {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(0, -50%, 0); }
+}
+
+@keyframes lp-blink {
+  50% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-gold-btn::after,
+  .lp-metal-sheen,
+  .lp-drift,
+  .lp-caret {
+    animation: none !important;
+  }
+}
+
+/* ---------- Button system v2 (Pen wpEoC) ---------- */
+@layer components {
+  .lp-btn {
+    isolation: isolate;
+    overflow: hidden;
+    transition: box-shadow 0.35s ease, background-color 0.35s ease, border-color 0.35s ease, filter 0.35s ease;
+    will-change: transform;
+  }
+
+  .lp-btn-gold {
+    color: #1e140a;
+    background: linear-gradient(90deg, #8a5a2e 0%, #c9965a 28%, #f1d9aa 52%, #c69a5b 76%, #7a5230 100%);
+    box-shadow:
+      0 0 0 1px rgba(156, 107, 58, 0.9),
+      inset 0 1px 0 rgba(255, 246, 224, 0.55),
+      inset 0 -2px 4px rgba(74, 46, 20, 0.28),
+      0 10px 28px -6px rgba(168, 118, 63, 0.45);
+  }
+  .lp-btn-gold:hover {
+    box-shadow:
+      0 0 0 1px rgba(251, 233, 198, 0.9),
+      inset 0 1px 0 rgba(255, 246, 224, 0.7),
+      inset 0 -2px 4px rgba(74, 46, 20, 0.28),
+      0 14px 34px -6px rgba(168, 118, 63, 0.6);
+  }
+  .lp-btn-gold:active {
+    box-shadow: 0 0 0 1px rgba(156, 107, 58, 0.9), inset 0 2px 6px rgba(74, 46, 20, 0.45);
+  }
+  .lp-btn-gold .lp-btn-circle {
+    background: #141312;
+    color: #e3c79a;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+  .lp-btn-shine {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background: linear-gradient(115deg, transparent 35%, rgba(255, 255, 255, 0.7) 50%, transparent 65%);
+    transform: translateX(-120%);
+    transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+  }
+  .lp-btn-gold:hover .lp-btn-shine {
+    transform: translateX(120%);
+  }
+
+  .lp-btn-dark {
+    color: #f4f1ec;
+    background:
+      linear-gradient(180deg, #2b2a28, #121212) padding-box,
+      linear-gradient(135deg, #e3c79a, #3a3229 50%, #c69a5b) border-box;
+    border: 1px solid transparent;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.12),
+      0 10px 26px -8px rgba(198, 154, 91, 0.35);
+  }
+  .lp-btn-dark:hover {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.16),
+      0 12px 32px -6px rgba(198, 154, 91, 0.55);
+  }
+  .lp-btn-dark:active {
+    box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.55);
+  }
+  .lp-btn-dark .lp-btn-circle {
+    color: #141312;
+    background: linear-gradient(135deg, #8a5a2e, #e8cf9f 55%, #a8763f);
+    box-shadow: inset 0 1px 0 rgba(255, 246, 224, 0.6);
+  }
+
+  .lp-btn-ghost {
+    color: #1a1917;
+    font-weight: 500;
+    background: rgba(255, 255, 255, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.85);
+    box-shadow: 0 6px 20px -10px rgba(20, 18, 16, 0.25), inset 0 0 0 1px rgba(20, 18, 16, 0.06);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+  .lp-btn-ghost:hover {
+    background: rgba(255, 255, 255, 0.92);
+    border-color: #c69a5b;
+  }
+  .lp-btn-ghost:active {
+    background: #e8e6e1;
+  }
+  .lp-btn-ghost svg {
+    color: #8a5e34;
+  }
+
+  .lp-btn-ghost-dark {
+    color: #f4f1ec;
+    font-weight: 500;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+  .lp-btn-ghost-dark:hover {
+    background: rgba(255, 255, 255, 0.13);
+    border-color: rgba(227, 199, 154, 0.6);
+  }
+  .lp-btn-ghost-dark svg {
+    color: #e3c79a;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lp-btn-shine {
+      display: none;
+    }
+  }
+}
+
+/* ---------- Nav, marquee, step cards (Landing v2) ---------- */
+@layer components {
+  .lp-nav {
+    background:
+      linear-gradient(180deg, #1d1c1a, #111111) padding-box,
+      linear-gradient(180deg, rgba(227, 199, 154, 0.33), rgba(255, 255, 255, 0.06) 50%, rgba(227, 199, 154, 0.2)) border-box;
+    border: 1px solid transparent;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.19), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  .lp-marquee {
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--lp-fade, 200px), #000 calc(100% - var(--lp-fade, 200px)), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 var(--lp-fade, 200px), #000 calc(100% - var(--lp-fade, 200px)), transparent);
+  }
+  .lp-marquee-track {
+    animation: lp-marquee 40s linear infinite;
+  }
+  .lp-marquee:hover .lp-marquee-track,
+  .lp-marquee:focus-within .lp-marquee-track {
+    animation-play-state: paused;
+  }
+
+  /* Monochrome partner logo: the SVG is used as a mask so it takes the text colour. */
+  .lp-logo {
+    display: block;
+    background-color: currentColor;
+    -webkit-mask: var(--lp-logo) center / contain no-repeat;
+    mask: var(--lp-logo) center / contain no-repeat;
+  }
+
+  .lp-step-card {
+    /* the bronze glow is a WebGL shader layer (ShaderBg "card"); this is the fallback ink */
+    background: #141312;
+    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.15);
+    transition: box-shadow 0.5s ease;
+  }
+  .lp-step-card:hover {
+    box-shadow: 0 34px 70px rgba(0, 0, 0, 0.3);
+  }
+
+  .lp-live-dot {
+    animation: lp-pulse 1.8s ease-in-out infinite;
+  }
+  .lp-twinkle {
+    animation: lp-twinkle 3s ease-in-out infinite;
+  }
+}
+
+@keyframes lp-marquee {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-50%, 0, 0); }
+}
+
+@keyframes lp-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(94, 158, 88, 0.5); }
+  60% { box-shadow: 0 0 0 5px rgba(94, 158, 88, 0); }
+}
+
+@keyframes lp-twinkle {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.86); opacity: 0.7; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-marquee-track,
+  .lp-live-dot,
+  .lp-twinkle {
+    animation: none !important;
+  }
+}
+
+/* ---------- Live ticker (Landing v3) ---------- */
+@layer components {
+  .lp-ticker {
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 48px), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 48px), transparent);
+  }
+  .lp-ticker-track {
+    animation: lp-marquee 60s linear infinite;
+  }
+  .lp-ticker:hover .lp-ticker-track {
+    animation-play-state: paused;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-ticker-track {
+    animation: none !important;
+  }
+}
+
+/* ---------- Top-half perf helpers (Landing v3) ---------- */
+@layer components {
+  /* CSS loops stop while their band is offscreen (class toggled from an IntersectionObserver) */
+  .lp-paused .lp-marquee-track,
+  .lp-paused .lp-ticker-track {
+    animation-play-state: paused;
+  }
+
+  /* Live dot: a ring that scales out (transform + opacity only, unlike .lp-live-dot's box-shadow pulse) */
+  .lp-ping {
+    position: relative;
+  }
+  .lp-ping::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 9999px;
+    background: currentColor;
+    animation: lp-ping 1.8s ease-out infinite;
+  }
+  .lp-paused .lp-ping::after {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes lp-ping {
+  0% { transform: scale(1); opacity: 0.6; }
+  70%, 100% { transform: scale(2.6); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-ping::after {
+    animation: none !important;
+    opacity: 0;
+  }
+}

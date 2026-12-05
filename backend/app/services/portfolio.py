@@ -1,0 +1,390 @@
+"""PortfolioService: accounts + holdings per session, live repricing (cached), weights and 24h change."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+from datetime import UTC, datetime
+
+import httpx
+
+from app.core.db import AccountRow, Database, HoldingRow, get_db, new_id
+from app.domain.models import (
+    Account,
+    ConnectRequest,
+    Holding,
+    ManualAccountRequest,
+    Portfolio,
+)
+from app.providers.portfolio.base import (
+    PortfolioSource,
+    PositionDraft,
+    SourceAccount,
+    SourceError,
+)
+from app.providers.portfolio.csv_import import parse_csv
+from app.providers.portfolio.demo import demo_accounts
+from app.providers.portfolio.manual import drafts_from_manual
+from app.providers.portfolio.polymarket_positions import PolymarketPositionsSource, validate_evm_address
+from app.providers.portfolio.solana_wallet import SolanaWalletSource, validate_address
+from app.providers.portfolio.trading212 import Trading212Source
+from app.providers.prices.catalog import PriceBook, SymbolResolver
+from app.providers.prices.coingecko import CoinGeckoPrices
+from app.providers.prices.jupiter import JupiterPrices
+from app.providers.prices.logos import LogoResolver
+from app.providers.prices.markets import MarketSharePrices
+from app.providers.prices.yahoo import YahooPrices
+
+log = logging.getLogger(__name__)
+
+PRICE_TIMEOUT_S = 8.0
+LOGO_TIMEOUT_S = 3.0
+LIVE_PROVIDERS = {"solana", "trading212", "polymarket"}
+OFFLINE_PROVIDERS = {"csv", "manual", "ibkr", "coingecko", "demo"}
+
+
+def holding_id(account_id: str, symbol: str) -> str:
+    return "h_" + hashlib.sha1(f"{account_id}:{symbol}".encode()).hexdigest()[:16]
+
+
+def draft_key(d: PositionDraft) -> str:
+    """Identity of a position inside its account: the symbol, or for prediction shares (whose symbol is just the
+    outcome, "YES") the outcome plus its market."""
+    if d.asset_class == "prediction":
+        return f"{d.symbol.upper()}:{d.market_id or d.price_key or d.name}"
+    return d.symbol.upper()
+
+
+def _short(addr: str) -> str:
+    return f"{addr[:4]}…{addr[-4:]}" if len(addr) > 10 else addr
+
+
+def _dt(iso: str) -> datetime:
+    try:
+        return datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return datetime.now(UTC)
+
+
+class PortfolioServiceImpl:
+    def __init__(self, container) -> None:
+        self.container = container
+        self.settings = container.settings
+        self._http: httpx.AsyncClient | None = None
+        self._db: Database | None = None
+        http = self.http
+        self.yahoo = YahooPrices(http)
+        self.coingecko = CoinGeckoPrices(http)
+        self.jupiter = JupiterPrices(http)
+        self.prices = PriceBook([self.yahoo, self.coingecko, self.jupiter, MarketSharePrices(self._indexed_market)])
+        self.resolver = SymbolResolver(self.yahoo)
+        self.logos = LogoResolver(http)
+        self._logo_tasks: set[asyncio.Task] = set()
+        self.sources: dict[str, PortfolioSource] = {
+            "solana": SolanaWalletSource(self.settings, http, self.jupiter),
+            "trading212": Trading212Source(http, self.yahoo),
+            "polymarket": PolymarketPositionsSource(http),
+        }
+
+    # ---------------------------------------------------------------- market index (prediction positions)
+    def _market_index(self):
+        try:
+            return self.container.market_index
+        except Exception:  # noqa: BLE001 - containers without a market index (tests, CLI)
+            return None
+
+    def _indexed_market(self, market_id: str):
+        idx = self._market_index()
+        get = getattr(idx, "get_cached", None)
+        return get(market_id) if get else None
+
+    async def _live_markets(self) -> list:
+        """Markets already in the index; never triggers an ingest (the demo must load instantly)."""
+        idx = self._market_index()
+        if idx is None or not getattr(idx, "indexed_count", 0):
+            return []
+        try:
+            return await idx.all_markets()
+        except Exception:
+            log.warning("could not read markets for the demo", exc_info=True)
+            return []
+
+    # ---------------------------------------------------------------- logos
+    async def _fill_logos(self, items: list, persist: bool = False) -> None:
+        """Set logo_url on drafts/rows that lack one (cached lookups; slow hosts finish in the background)."""
+        todo = [x for x in items if not x.logo_url and x.asset_class not in ("cash", "prediction")]
+        if not todo:
+            return
+        task = asyncio.create_task(self.logos.logos([(x.symbol, x.asset_class, x.price_key) for x in todo]))
+        self._logo_tasks.add(task)
+        task.add_done_callback(self._logo_tasks.discard)
+        try:
+            urls = await asyncio.wait_for(asyncio.shield(task), LOGO_TIMEOUT_S)
+        except TimeoutError:
+            log.info("logo lookup still running; serving without the missing logos")
+            return
+        updates = []
+        for x, url in zip(todo, urls):
+            if url:
+                x.logo_url = url
+                if persist:
+                    updates.append((url, x.id))
+        if updates:
+            try:
+                self.db.holdings.update_logos(updates)
+            except Exception:
+                log.exception("could not persist logos")
+
+    @property
+    def http(self) -> httpx.AsyncClient:
+        if self._http is None or self._http.is_closed:
+            self._http = httpx.AsyncClient(timeout=self.settings.http_timeout_seconds, follow_redirects=True)
+        return self._http
+
+    @property
+    def db(self) -> Database:
+        if self._db is None:
+            self._db = get_db()
+        return self._db
+
+    # ---------------------------------------------------------------- read
+    async def get_portfolio(self, session: str) -> Portfolio:
+        accounts = self.db.accounts.list(session)
+        holdings = self.db.holdings.list(session)
+        await asyncio.gather(self._reprice(holdings), self._fill_logos(holdings, persist=True))
+        return self._build(accounts, holdings)
+
+    async def _reprice(self, holdings: list[HoldingRow]) -> None:
+        keys = [h.price_key for h in holdings if h.price_key]
+        if not keys:
+            return
+        try:
+            quotes = await asyncio.wait_for(self.prices.quotes(keys), PRICE_TIMEOUT_S)
+        except TimeoutError:
+            log.warning("price refresh timed out; using stored prices")
+            return
+        updates = []
+        for h in holdings:
+            q = quotes.get(h.price_key or "")
+            if not q or q.price_usd <= 0:
+                h.value_usd = h.quantity * h.price_usd
+                continue
+            h.price_usd = q.price_usd
+            h.change_24h_pct = q.change_24h_pct if q.change_24h_pct is not None else h.change_24h_pct
+            h.value_usd = h.quantity * h.price_usd
+            updates.append((h.price_usd, h.value_usd, h.change_24h_pct, h.id))
+        try:
+            self.db.holdings.update_prices(updates)
+        except Exception:  # persisting refreshed prices is best-effort
+            log.exception("could not persist refreshed prices")
+
+    def _build(self, accounts: list[AccountRow], holdings: list[HoldingRow]) -> Portfolio:
+        total = sum(max(h.value_usd, 0.0) for h in holdings)
+        change_usd = 0.0
+        out: list[Holding] = []
+        for h in sorted(holdings, key=lambda x: -x.value_usd):
+            if h.change_24h_pct is not None and h.change_24h_pct > -100:
+                change_usd += h.value_usd - h.value_usd / (1 + h.change_24h_pct / 100)
+            out.append(
+                Holding(
+                    id=h.id,
+                    account_id=h.account_id,
+                    symbol=h.symbol,
+                    name=h.name,
+                    asset_class=h.asset_class,  # type: ignore[arg-type]
+                    quantity=h.quantity,
+                    price_usd=round(h.price_usd, 8),
+                    value_usd=round(h.value_usd, 2),
+                    weight=round(h.value_usd / total, 6) if total > 0 else 0.0,
+                    change_24h_pct=round(h.change_24h_pct, 4) if h.change_24h_pct is not None else None,
+                    logo_url=h.logo_url,
+                    source=h.source,  # type: ignore[arg-type]
+                    market_id=h.market_id,
+                )
+            )
+        per_acc: dict[str, list[Holding]] = {}
+        for h in out:
+            per_acc.setdefault(h.account_id, []).append(h)
+        accs = [self._account_model(a, per_acc.get(a.id, [])) for a in accounts]
+        prev = total - change_usd
+        return Portfolio(
+            accounts=accs,
+            holdings=out,
+            total_value_usd=round(total, 2),
+            change_24h_usd=round(change_usd, 2),
+            change_24h_pct=round(change_usd / prev * 100, 4) if prev > 0 else 0.0,
+        )
+
+    @staticmethod
+    def _account_model(a: AccountRow, holdings: list[Holding]) -> Account:
+        return Account(
+            id=a.id,
+            provider=a.provider,  # type: ignore[arg-type]
+            label=a.label,
+            address=a.address,
+            status=a.status,  # type: ignore[arg-type]
+            error=a.error,
+            last_synced=_dt(a.last_synced),
+            holdings_count=len(holdings),
+            value_usd=round(sum(h.value_usd for h in holdings), 2),
+        )
+
+    async def _account_out(self, session: str, account_id: str) -> Account:
+        acc = self.db.accounts.get(session, account_id)
+        if acc is None:
+            raise LookupError("account not found")
+        rows = self.db.holdings.for_account(account_id)
+        await asyncio.gather(self._reprice(rows), self._fill_logos(rows, persist=True))
+        hs = self._build([acc], rows).holdings
+        return self._account_model(acc, hs)
+
+    async def price_keys(self, session: str) -> dict[str, str | None]:
+        """holding id -> internal price key (portfolio history needs the series behind each holding)."""
+        return {h.id: h.price_key for h in self.db.holdings.list(session)}
+
+    # ---------------------------------------------------------------- write
+    async def _store(self, acc: AccountRow, drafts: list[PositionDraft]) -> None:
+        need = [d.symbol for d in drafts
+                if d.asset_class != "prediction" and (not d.asset_class or not d.name or not d.price_key)]
+        infos = await self.resolver.resolve_many(need) if need else {}
+        for d in drafts:
+            info = infos.get(d.symbol.upper())
+            if info:
+                d.name = d.name or info.name
+                d.asset_class = d.asset_class or info.asset_class
+                d.price_key = d.price_key or info.price_key
+                d.logo_url = d.logo_url or info.logo_url
+        await self._fill_logos(drafts)
+        keys = [d.price_key for d in drafts if d.price_key]
+        quotes = {}
+        if keys:
+            try:
+                quotes = await asyncio.wait_for(self.prices.quotes(keys), PRICE_TIMEOUT_S)
+            except TimeoutError:
+                log.warning("pricing timed out while storing %s", acc.id)
+        rows: list[HoldingRow] = []
+        for d in drafts:
+            q = quotes.get(d.price_key or "")
+            price = q.price_usd if q and q.price_usd > 0 else (d.price_usd or 0.0)
+            chg = q.change_24h_pct if q and q.change_24h_pct is not None else d.change_24h_pct
+            rows.append(
+                HoldingRow(
+                    id=holding_id(acc.id, draft_key(d)),
+                    account_id=acc.id,
+                    session=acc.session,
+                    symbol=d.symbol.upper(),
+                    name=d.name or d.symbol.upper(),
+                    asset_class=d.asset_class or "other",
+                    quantity=d.quantity,
+                    price_usd=price,
+                    value_usd=price * d.quantity,
+                    change_24h_pct=chg,
+                    logo_url=d.logo_url,
+                    source=acc.provider,
+                    price_key=d.price_key,
+                    market_id=d.market_id,
+                )
+            )
+        self.db.holdings.replace(acc.id, rows)
+
+    async def load_demo(self, session: str) -> Portfolio:
+        self.db.accounts.delete_demo(session)
+        for demo in demo_accounts(await self._live_markets()):
+            acc = self.db.accounts.add(
+                AccountRow(
+                    id=new_id("acc"),
+                    session=session,
+                    provider=demo.provider,
+                    label=demo.label,
+                    address=demo.address,
+                    is_demo=True,
+                )
+            )
+            await self._store(acc, [PositionDraft(**p.__dict__) for p in demo.positions])
+        return await self.get_portfolio(session)
+
+    async def connect(self, session: str, req: ConnectRequest) -> Account:
+        provider = req.provider
+        creds = None
+        address = None
+        if provider == "solana":
+            address = validate_address(req.address)
+            label = req.label or f"Solana {_short(address)}"
+        elif provider == "polymarket":
+            address = validate_evm_address(req.address)
+            label = req.label or f"Polymarket {_short(address)}"
+        elif provider == "trading212":
+            if not req.api_key:
+                raise SourceError("Trading 212 needs an API key (and secret) with the 'portfolio' scope")
+            creds = {"api_key": req.api_key.strip(), "api_secret": (req.api_secret or "").strip() or None}
+            label = req.label or "Trading 212"
+        elif provider in ("csv", "manual"):
+            raise SourceError(f"Use /accounts/{'import-csv' if provider == 'csv' else 'manual'} for {provider}")
+        elif provider == "demo":
+            raise SourceError("Use POST /portfolio/demo to load the demo portfolio")
+        else:
+            raise SourceError(f"Live connection for '{provider}' is not supported yet; export a CSV and import it")
+        acc = AccountRow(
+            id=new_id("acc"),
+            session=session,
+            provider=provider,
+            label=label,
+            address=address,
+            secret_ref=self.db.secrets.seal(creds) if creds else None,
+            status="syncing",
+        )
+        self.db.accounts.add(acc)
+        await self._sync_row(acc)
+        return await self._account_out(session, acc.id)
+
+    async def _sync_row(self, acc: AccountRow) -> None:
+        source = self.sources.get(acc.provider)
+        if acc.is_demo or source is None:
+            self.db.accounts.update_status(acc.id, "ok", None, synced=True)
+            return
+        creds = self.db.accounts.credentials(acc)
+        try:
+            drafts = await source.fetch(SourceAccount(address=acc.address, credentials=creds))
+            await self._store(acc, drafts)
+        except SourceError as exc:
+            self.db.accounts.update_status(acc.id, "error", str(exc), synced=False)
+            return
+        except Exception as exc:  # never let one broken account break the portfolio
+            log.exception("sync failed for %s", acc.id)
+            self.db.accounts.update_status(acc.id, "error", f"Sync failed: {type(exc).__name__}", synced=False)
+            return
+        if creds and creds != self.db.accounts.credentials(acc):
+            self.db.execute("UPDATE accounts SET secret_ref=? WHERE id=?", (self.db.secrets.seal(creds), acc.id))
+        self.db.accounts.update_status(acc.id, "ok", None, synced=True)
+
+    async def import_csv(self, session: str, content: bytes, label: str | None) -> Account:
+        if not content:
+            raise SourceError("Empty file")
+        if len(content) > 5 * 1024 * 1024:
+            raise SourceError("File too large (max 5 MB)")
+        drafts = parse_csv(content)
+        acc = self.db.accounts.add(
+            AccountRow(id=new_id("acc"), session=session, provider="csv", label=label or "CSV import")
+        )
+        await self._store(acc, drafts)
+        return await self._account_out(session, acc.id)
+
+    async def add_manual(self, session: str, req: ManualAccountRequest) -> Account:
+        drafts = drafts_from_manual(req.holdings)
+        acc = self.db.accounts.add(
+            AccountRow(id=new_id("acc"), session=session, provider="manual", label=req.label or "Manual")
+        )
+        await self._store(acc, drafts)
+        return await self._account_out(session, acc.id)
+
+    async def remove(self, session: str, account_id: str) -> None:
+        if not self.db.accounts.delete(session, account_id):
+            raise LookupError("account not found")
+
+    async def sync(self, session: str, account_id: str) -> Account:
+        acc = self.db.accounts.get(session, account_id)
+        if acc is None:
+            raise LookupError("account not found")
+        await self._sync_row(acc)
+        return await self._account_out(session, account_id)

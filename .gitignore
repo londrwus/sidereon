@@ -1,0 +1,15 @@
+.env
+*.env.local
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.venv/
+target/
+*.sqlite3
+*.db
+.DS_Store
+*.log
+*.db-shm
+*.db-wal
+backend/market_snapshot.json

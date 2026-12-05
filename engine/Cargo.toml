@@ -1,0 +1,29 @@
+[package]
+name = "sidereon_engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+description = "Monte Carlo jump-diffusion portfolio engine for Sidereon (PyO3 extension)"
+license = "MIT"
+publish = false
+
+[lib]
+name = "sidereon_engine"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["python"]
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["abi3-py312"], optional = true }
+rayon = "1.12"
+rand = "0.10"
+rand_distr = "0.6"
+rand_xoshiro = "0.8"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+panic = "unwind"

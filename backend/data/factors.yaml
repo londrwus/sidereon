@@ -1,0 +1,787 @@
+# Sidereon factor graph (v1).
+#
+# delta convention: Delta = R_yes - R_no for a holding, when YES means "factor up" (the `up` reading of the factor).
+# If the market wording means the opposite ("Fed CUTS", "ceasefire", "tariffs removed") the sign is flipped by the
+# polarity rules. Magnitudes are priors (methodology section 3.2 A): sign is trusted more than size.
+#
+# Resolution order for a holding (app/services/impact.py):
+#   1. tickers[SYMBOL]            absolute Delta for that ticker
+#   2. ETF sector look-through    sum_s weight_s * sector Delta (falls back to market * sector beta)
+#   3. sectors[holding sector]    absolute Delta for the sector
+#   4. market * beta (equity/etf) or crypto * crypto_beta (crypto) or classes[asset_class]
+# A holding named in the question gets x entity_multiplier when no ticker override exists.
+version: 1
+
+asset_classes:
+  equity:     {vol: 0.32, beta: 1.0, crypto_beta: 0.0, premium: 0.06}
+  etf:        {vol: 0.17, beta: 1.0, crypto_beta: 0.0, premium: 0.055}
+  crypto:     {vol: 0.70, beta: 0.0, crypto_beta: 1.2, premium: 0.08}
+  stablecoin: {vol: 0.01, beta: 0.0, crypto_beta: 0.0, premium: 0.04}
+  cash:       {vol: 0.0,  beta: 0.0, crypto_beta: 0.0, premium: 0.035}
+  other:      {vol: 0.25, beta: 0.5, crypto_beta: 0.0, premium: 0.04}
+
+# beta of a sector to the broad equity market (used when a factor has no explicit sector prior)
+sector_betas:
+  tech: 1.2
+  semis: 1.45
+  comm: 1.1
+  consumer_disc: 1.15
+  consumer_staples: 0.6
+  autos: 1.3
+  financials: 1.05
+  healthcare: 0.8
+  industrials: 1.0
+  defense: 0.75
+  airlines: 1.3
+  energy: 0.9
+  utilities: 0.55
+  real_estate: 0.9
+  materials: 1.0
+  europe_equity: 0.9
+  em_equity: 1.0
+  china_equity: 1.0
+  crypto_equity: 2.0
+  bonds_long: -0.1
+  bonds_short: 0.0
+  bonds_agg: -0.05
+  gold: 0.05
+  silver: 0.3
+  oil: 0.4
+  broad: 1.0
+
+# correlation-model loadings per sector: equity market, crypto market, rates (duration), gold
+loadings:
+  default_equity: {eq: 0.70}
+  tech: {eq: 0.78}
+  semis: {eq: 0.75}
+  crypto_equity: {eq: 0.45, crypto: 0.65}
+  bonds_long: {eq: -0.10, rates: 0.95}
+  bonds_agg: {eq: 0.0, rates: 0.85}
+  bonds_short: {rates: 0.5}
+  gold: {eq: 0.05, gold: 0.92}
+  silver: {eq: 0.2, gold: 0.75}
+  energy: {eq: 0.55}
+  oil: {eq: 0.3}
+  utilities: {eq: 0.5, rates: 0.3}
+  real_estate: {eq: 0.65, rates: 0.3}
+  crypto: {eq: 0.30, crypto: 0.85}
+  crypto_major: {eq: 0.30, crypto: 0.92}
+  crypto_l1: {eq: 0.30, crypto: 0.85}
+  crypto_alt: {eq: 0.25, crypto: 0.75}
+  crypto_meme: {eq: 0.20, crypto: 0.60}
+  stablecoin: {}
+  broad: {eq: 0.97}
+  europe_equity: {eq: 0.85}
+  em_equity: {eq: 0.80}
+  china_equity: {eq: 0.60}
+
+# ---------------------------------------------------------------------------------------------------------------
+# Ticker table: sector, beta to the equity market, beta to the crypto market, annual vol, aliases (for entity matching)
+# ETFs list sector weights (look-through).
+# ---------------------------------------------------------------------------------------------------------------
+tickers:
+  # --- semiconductors
+  NVDA:  {name: NVIDIA, class: equity, sector: semis, beta: 1.8, vol: 0.50, aliases: [Nvidia, Jensen Huang, Blackwell, H20, H200, Rubin]}
+  AMD:   {name: AMD, class: equity, sector: semis, beta: 1.7, vol: 0.50, aliases: [Advanced Micro Devices, Lisa Su]}
+  TSM:   {name: TSMC, class: equity, sector: semis, beta: 1.3, vol: 0.38, aliases: [Taiwan Semiconductor, TSMC]}
+  AVGO:  {name: Broadcom, class: equity, sector: semis, beta: 1.4, vol: 0.40, aliases: [Broadcom]}
+  INTC:  {name: Intel, class: equity, sector: semis, beta: 1.2, vol: 0.45, aliases: [Intel]}
+  ASML:  {name: ASML, class: equity, sector: semis, beta: 1.3, vol: 0.38, aliases: [ASML]}
+  MU:    {name: Micron, class: equity, sector: semis, beta: 1.6, vol: 0.50, aliases: [Micron]}
+  QCOM:  {name: Qualcomm, class: equity, sector: semis, beta: 1.3, vol: 0.38, aliases: [Qualcomm]}
+  ARM:   {name: Arm Holdings, class: equity, sector: semis, beta: 1.8, vol: 0.60, aliases: [Arm Holdings]}
+  # --- mega-cap tech / internet
+  AAPL:  {name: Apple, class: equity, sector: tech, beta: 1.15, vol: 0.27, aliases: [Apple, iPhone, Tim Cook]}
+  MSFT:  {name: Microsoft, class: equity, sector: tech, beta: 1.1, vol: 0.25, aliases: [Microsoft, Satya Nadella, Azure]}
+  GOOGL: {name: Alphabet, class: equity, sector: comm, beta: 1.15, vol: 0.30, aliases: [Alphabet, Google, Gemini, Waymo, Sundar Pichai]}
+  GOOG:  {name: Alphabet, class: equity, sector: comm, beta: 1.15, vol: 0.30, aliases: [Alphabet, Google]}
+  META:  {name: Meta Platforms, class: equity, sector: comm, beta: 1.3, vol: 0.36, aliases: [Meta, Facebook, Instagram, Zuckerberg]}
+  AMZN:  {name: Amazon, class: equity, sector: consumer_disc, beta: 1.2, vol: 0.32, aliases: [Amazon, AWS, Andy Jassy, Bezos]}
+  NFLX:  {name: Netflix, class: equity, sector: comm, beta: 1.2, vol: 0.38, aliases: [Netflix]}
+  TSLA:  {name: Tesla, class: equity, sector: autos, beta: 2.0, vol: 0.60, aliases: [Tesla, robotaxi, Cybertruck]}
+  ORCL:  {name: Oracle, class: equity, sector: tech, beta: 1.2, vol: 0.38, aliases: [Oracle, Larry Ellison]}
+  CRM:   {name: Salesforce, class: equity, sector: tech, beta: 1.2, vol: 0.33, aliases: [Salesforce]}
+  PLTR:  {name: Palantir, class: equity, sector: tech, beta: 2.0, vol: 0.65, aliases: [Palantir]}
+  # --- crypto equities
+  COIN:  {name: Coinbase, class: equity, sector: crypto_equity, beta: 1.8, crypto_beta: 1.1, vol: 0.70, aliases: [Coinbase]}
+  MSTR:  {name: Strategy, class: equity, sector: crypto_equity, beta: 1.5, crypto_beta: 1.5, vol: 0.85, aliases: [MicroStrategy, Michael Saylor, Saylor]}
+  HOOD:  {name: Robinhood, class: equity, sector: crypto_equity, beta: 2.0, crypto_beta: 0.6, vol: 0.70, aliases: [Robinhood]}
+  CRCL:  {name: Circle, class: equity, sector: crypto_equity, beta: 1.5, crypto_beta: 0.6, vol: 0.80, aliases: [Circle Internet]}
+  # --- financials
+  JPM:   {name: JPMorgan, class: equity, sector: financials, beta: 1.05, vol: 0.24, aliases: [JPMorgan, Jamie Dimon]}
+  BAC:   {name: Bank of America, class: equity, sector: financials, beta: 1.2, vol: 0.28, aliases: [Bank of America]}
+  GS:    {name: Goldman Sachs, class: equity, sector: financials, beta: 1.3, vol: 0.30, aliases: [Goldman Sachs]}
+  V:     {name: Visa, class: equity, sector: financials, beta: 0.95, vol: 0.22, aliases: [Visa]}
+  MA:    {name: Mastercard, class: equity, sector: financials, beta: 1.0, vol: 0.23, aliases: [Mastercard]}
+  BRK.B: {name: Berkshire Hathaway, class: equity, sector: financials, beta: 0.85, vol: 0.18, aliases: [Berkshire, Warren Buffett]}
+  # --- energy / defense / industrials
+  XOM:   {name: ExxonMobil, class: equity, sector: energy, beta: 0.9, vol: 0.27, aliases: [Exxon, ExxonMobil]}
+  CVX:   {name: Chevron, class: equity, sector: energy, beta: 0.95, vol: 0.27, aliases: [Chevron]}
+  BP:    {name: BP, class: equity, sector: energy, beta: 0.9, vol: 0.30, aliases: [BP]}
+  SHEL:  {name: Shell, class: equity, sector: energy, beta: 0.85, vol: 0.26, aliases: [Shell]}
+  LMT:   {name: Lockheed Martin, class: equity, sector: defense, beta: 0.6, vol: 0.22, aliases: [Lockheed]}
+  RTX:   {name: RTX, class: equity, sector: defense, beta: 0.75, vol: 0.24, aliases: [Raytheon]}
+  NOC:   {name: Northrop Grumman, class: equity, sector: defense, beta: 0.6, vol: 0.23, aliases: [Northrop]}
+  BA:    {name: Boeing, class: equity, sector: industrials, beta: 1.3, vol: 0.40, aliases: [Boeing]}
+  DAL:   {name: Delta Air Lines, class: equity, sector: airlines, beta: 1.3, vol: 0.40, aliases: [Delta Air Lines]}
+  UAL:   {name: United Airlines, class: equity, sector: airlines, beta: 1.5, vol: 0.48, aliases: [United Airlines]}
+  # --- consumer / healthcare / utilities / real estate
+  WMT:   {name: Walmart, class: equity, sector: consumer_staples, beta: 0.55, vol: 0.20, aliases: [Walmart]}
+  COST:  {name: Costco, class: equity, sector: consumer_staples, beta: 0.8, vol: 0.22, aliases: [Costco]}
+  KO:    {name: Coca-Cola, class: equity, sector: consumer_staples, beta: 0.55, vol: 0.16, aliases: [Coca-Cola]}
+  PG:    {name: Procter & Gamble, class: equity, sector: consumer_staples, beta: 0.5, vol: 0.17, aliases: [Procter]}
+  NKE:   {name: Nike, class: equity, sector: consumer_disc, beta: 1.1, vol: 0.32, aliases: [Nike]}
+  F:     {name: Ford, class: equity, sector: autos, beta: 1.4, vol: 0.38, aliases: [Ford Motor]}
+  GM:    {name: General Motors, class: equity, sector: autos, beta: 1.4, vol: 0.36, aliases: [General Motors]}
+  DIS:   {name: Disney, class: equity, sector: comm, beta: 1.1, vol: 0.28, aliases: [Disney]}
+  LLY:   {name: Eli Lilly, class: equity, sector: healthcare, beta: 0.6, vol: 0.32, aliases: [Eli Lilly, Lilly, Zepbound, Mounjaro]}
+  NVO:   {name: Novo Nordisk, class: equity, sector: healthcare, beta: 0.6, vol: 0.38, aliases: [Novo Nordisk, Ozempic, Wegovy]}
+  UNH:   {name: UnitedHealth, class: equity, sector: healthcare, beta: 0.7, vol: 0.32, aliases: [UnitedHealth]}
+  JNJ:   {name: Johnson & Johnson, class: equity, sector: healthcare, beta: 0.55, vol: 0.17, aliases: [Johnson & Johnson]}
+  PFE:   {name: Pfizer, class: equity, sector: healthcare, beta: 0.6, vol: 0.25, aliases: [Pfizer]}
+  NEE:   {name: NextEra Energy, class: equity, sector: utilities, beta: 0.6, vol: 0.25, aliases: [NextEra]}
+  O:     {name: Realty Income, class: equity, sector: real_estate, beta: 0.8, vol: 0.22, aliases: [Realty Income]}
+  AMT:   {name: American Tower, class: equity, sector: real_estate, beta: 0.85, vol: 0.26, aliases: [American Tower]}
+  BABA:  {name: Alibaba, class: equity, sector: china_equity, beta: 1.0, vol: 0.42, aliases: [Alibaba]}
+  # --- ETFs (look-through via sector weights)
+  SPY:   {name: SPDR S&P 500, class: etf, sector: broad, beta: 1.0, vol: 0.16, aliases: [S&P 500, SPX, S&P], sectors: &sp500 {tech: 0.26, semis: 0.10, comm: 0.10, consumer_disc: 0.10, financials: 0.13, healthcare: 0.10, industrials: 0.08, energy: 0.03, consumer_staples: 0.05, utilities: 0.025, real_estate: 0.02, materials: 0.02}}
+  VOO:   {name: Vanguard S&P 500, class: etf, sector: broad, beta: 1.0, vol: 0.16, aliases: [S&P 500], sectors: *sp500}
+  IVV:   {name: iShares Core S&P 500, class: etf, sector: broad, beta: 1.0, vol: 0.16, sectors: *sp500}
+  CSPX:  {name: iShares Core S&P 500 UCITS, class: etf, sector: broad, beta: 1.0, vol: 0.16, sectors: *sp500}
+  VUSA:  {name: Vanguard S&P 500 UCITS, class: etf, sector: broad, beta: 1.0, vol: 0.16, sectors: *sp500}
+  VTI:   {name: Vanguard Total Stock Market, class: etf, sector: broad, beta: 1.02, vol: 0.17, sectors: *sp500}
+  QQQ:   {name: Invesco QQQ (Nasdaq-100), class: etf, sector: tech, beta: 1.2, vol: 0.22, aliases: [Nasdaq, Nasdaq-100, Nasdaq 100], sectors: &ndx {tech: 0.34, semis: 0.20, comm: 0.15, consumer_disc: 0.16, healthcare: 0.05, consumer_staples: 0.05, industrials: 0.04, utilities: 0.01}}
+  EQQQ:  {name: Invesco EQQQ Nasdaq-100 UCITS, class: etf, sector: tech, beta: 1.2, vol: 0.22, sectors: *ndx}
+  SOXX:  {name: iShares Semiconductor, class: etf, sector: semis, beta: 1.5, vol: 0.35, aliases: [semiconductor, chip stocks], sectors: {semis: 1.0}}
+  SMH:   {name: VanEck Semiconductor, class: etf, sector: semis, beta: 1.5, vol: 0.35, sectors: {semis: 1.0}}
+  VWRL:  {name: Vanguard FTSE All-World, class: etf, sector: broad, beta: 0.95, vol: 0.15, aliases: [All-World], sectors: &acwi {tech: 0.16, semis: 0.07, comm: 0.06, consumer_disc: 0.07, financials: 0.09, healthcare: 0.06, industrials: 0.05, energy: 0.02, consumer_staples: 0.03, utilities: 0.015, real_estate: 0.015, materials: 0.02, europe_equity: 0.16, em_equity: 0.08, china_equity: 0.03}}
+  VWRA:  {name: Vanguard FTSE All-World (Acc), class: etf, sector: broad, beta: 0.95, vol: 0.15, sectors: *acwi}
+  VT:    {name: Vanguard Total World, class: etf, sector: broad, beta: 0.95, vol: 0.15, sectors: *acwi}
+  ACWI:  {name: iShares MSCI ACWI, class: etf, sector: broad, beta: 0.95, vol: 0.15, sectors: *acwi}
+  IWDA:  {name: iShares Core MSCI World, class: etf, sector: broad, beta: 0.97, vol: 0.15, sectors: *acwi}
+  IWM:   {name: iShares Russell 2000, class: etf, sector: broad, beta: 1.2, vol: 0.22, aliases: [Russell 2000, small caps], sectors: {financials: 0.17, industrials: 0.17, healthcare: 0.15, tech: 0.12, consumer_disc: 0.10, real_estate: 0.07, energy: 0.06, materials: 0.05, utilities: 0.03, consumer_staples: 0.03, comm: 0.03, semis: 0.02}}
+  EFA:   {name: iShares MSCI EAFE, class: etf, sector: europe_equity, beta: 0.9, vol: 0.16, sectors: {europe_equity: 1.0}}
+  VEA:   {name: Vanguard Developed Markets, class: etf, sector: europe_equity, beta: 0.9, vol: 0.16, sectors: {europe_equity: 1.0}}
+  VGK:   {name: Vanguard FTSE Europe, class: etf, sector: europe_equity, beta: 0.9, vol: 0.17, sectors: {europe_equity: 1.0}}
+  EEM:   {name: iShares MSCI Emerging Markets, class: etf, sector: em_equity, beta: 1.0, vol: 0.19, sectors: {em_equity: 0.75, china_equity: 0.25}}
+  VWO:   {name: Vanguard Emerging Markets, class: etf, sector: em_equity, beta: 1.0, vol: 0.19, sectors: {em_equity: 0.72, china_equity: 0.28}}
+  FXI:   {name: iShares China Large-Cap, class: etf, sector: china_equity, beta: 1.0, vol: 0.30, aliases: [China], sectors: {china_equity: 1.0}}
+  KWEB:  {name: KraneShares China Internet, class: etf, sector: china_equity, beta: 1.1, vol: 0.40, sectors: {china_equity: 1.0}}
+  TLT:   {name: iShares 20+ Year Treasury, class: etf, sector: bonds_long, beta: -0.1, vol: 0.15, aliases: [Treasury, Treasuries, long bonds], sectors: {bonds_long: 1.0}}
+  IEF:   {name: iShares 7-10 Year Treasury, class: etf, sector: bonds_agg, beta: -0.05, vol: 0.07, sectors: {bonds_agg: 1.0}}
+  SHY:   {name: iShares 1-3 Year Treasury, class: etf, sector: bonds_short, beta: 0.0, vol: 0.02, sectors: {bonds_short: 1.0}}
+  BND:   {name: Vanguard Total Bond, class: etf, sector: bonds_agg, beta: 0.0, vol: 0.06, sectors: {bonds_agg: 1.0}}
+  AGG:   {name: iShares Core US Aggregate Bond, class: etf, sector: bonds_agg, beta: 0.0, vol: 0.06, sectors: {bonds_agg: 1.0}}
+  TIP:   {name: iShares TIPS Bond, class: etf, sector: bonds_agg, beta: 0.0, vol: 0.06, sectors: {bonds_agg: 1.0}}
+  GLD:   {name: SPDR Gold Shares, class: etf, sector: gold, beta: 0.05, vol: 0.16, aliases: [Gold], sectors: {gold: 1.0}}
+  IAU:   {name: iShares Gold Trust, class: etf, sector: gold, beta: 0.05, vol: 0.16, sectors: {gold: 1.0}}
+  SGLN:  {name: iShares Physical Gold, class: etf, sector: gold, beta: 0.05, vol: 0.16, sectors: {gold: 1.0}}
+  SLV:   {name: iShares Silver Trust, class: etf, sector: silver, beta: 0.3, vol: 0.28, aliases: [Silver], sectors: {silver: 1.0}}
+  GDX:   {name: VanEck Gold Miners, class: etf, sector: gold, beta: 0.4, vol: 0.32, sectors: {gold: 1.0}}
+  USO:   {name: United States Oil Fund, class: etf, sector: oil, beta: 0.4, vol: 0.35, aliases: [Oil, WTI, crude], sectors: {oil: 1.0}}
+  XLE:   {name: Energy Select Sector SPDR, class: etf, sector: energy, beta: 0.9, vol: 0.25, sectors: {energy: 1.0}}
+  XLF:   {name: Financial Select Sector SPDR, class: etf, sector: financials, beta: 1.05, vol: 0.20, sectors: {financials: 1.0}}
+  XLK:   {name: Technology Select Sector SPDR, class: etf, sector: tech, beta: 1.2, vol: 0.23, sectors: {tech: 0.70, semis: 0.30}}
+  XLV:   {name: Health Care Select Sector SPDR, class: etf, sector: healthcare, beta: 0.75, vol: 0.15, sectors: {healthcare: 1.0}}
+  XLU:   {name: Utilities Select Sector SPDR, class: etf, sector: utilities, beta: 0.55, vol: 0.17, sectors: {utilities: 1.0}}
+  XLP:   {name: Consumer Staples Select Sector SPDR, class: etf, sector: consumer_staples, beta: 0.6, vol: 0.13, sectors: {consumer_staples: 1.0}}
+  XLY:   {name: Consumer Discretionary Select Sector SPDR, class: etf, sector: consumer_disc, beta: 1.15, vol: 0.22, sectors: {consumer_disc: 1.0}}
+  XLI:   {name: Industrial Select Sector SPDR, class: etf, sector: industrials, beta: 1.0, vol: 0.18, sectors: {industrials: 1.0}}
+  XLRE:  {name: Real Estate Select Sector SPDR, class: etf, sector: real_estate, beta: 0.9, vol: 0.20, sectors: {real_estate: 1.0}}
+  VNQ:   {name: Vanguard Real Estate, class: etf, sector: real_estate, beta: 0.9, vol: 0.20, sectors: {real_estate: 1.0}}
+  ITA:   {name: iShares US Aerospace & Defense, class: etf, sector: defense, beta: 0.85, vol: 0.20, sectors: {defense: 0.7, industrials: 0.3}}
+  ARKK:  {name: ARK Innovation, class: etf, sector: tech, beta: 1.9, vol: 0.50, sectors: {tech: 0.6, crypto_equity: 0.15, healthcare: 0.15, autos: 0.10}}
+  IBIT:  {name: iShares Bitcoin Trust, class: etf, sector: crypto_major, beta: 0.0, crypto_beta: 1.0, vol: 0.52, aliases: [Bitcoin ETF], proxy: BTC}
+  FBTC:  {name: Fidelity Wise Origin Bitcoin, class: etf, sector: crypto_major, beta: 0.0, crypto_beta: 1.0, vol: 0.52, proxy: BTC}
+  ETHA:  {name: iShares Ethereum Trust, class: etf, sector: crypto_l1, beta: 0.0, crypto_beta: 1.3, vol: 0.70, proxy: ETH}
+  # --- crypto
+  BTC:   {name: Bitcoin, class: crypto, sector: crypto_major, crypto_beta: 1.0, vol: 0.52, aliases: [Bitcoin, BTC, sats]}
+  WBTC:  {name: Wrapped Bitcoin, class: crypto, sector: crypto_major, crypto_beta: 1.0, vol: 0.52, proxy: BTC, aliases: [Bitcoin]}
+  CBBTC: {name: Coinbase Wrapped BTC, class: crypto, sector: crypto_major, crypto_beta: 1.0, vol: 0.52, proxy: BTC, aliases: [Bitcoin]}
+  ETH:   {name: Ethereum, class: crypto, sector: crypto_l1, crypto_beta: 1.3, vol: 0.70, aliases: [Ethereum, Ether, ETH, Vitalik]}
+  WETH:  {name: Wrapped Ether, class: crypto, sector: crypto_l1, crypto_beta: 1.3, vol: 0.70, proxy: ETH, aliases: [Ethereum]}
+  STETH: {name: Lido Staked ETH, class: crypto, sector: crypto_l1, crypto_beta: 1.3, vol: 0.70, proxy: ETH, aliases: [Ethereum, Lido]}
+  SOL:   {name: Solana, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, aliases: [Solana, SOL]}
+  JITOSOL: {name: Jito Staked SOL, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, proxy: SOL, aliases: [Solana, Jito]}
+  MSOL:  {name: Marinade Staked SOL, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, proxy: SOL}
+  JUP:   {name: Jupiter, class: crypto, sector: crypto_alt, crypto_beta: 1.8, vol: 1.10, aliases: [Jupiter Exchange]}
+  JTO:   {name: Jito, class: crypto, sector: crypto_alt, crypto_beta: 1.8, vol: 1.10, aliases: [Jito]}
+  PYTH:  {name: Pyth Network, class: crypto, sector: crypto_alt, crypto_beta: 1.8, vol: 1.10, aliases: [Pyth]}
+  RAY:   {name: Raydium, class: crypto, sector: crypto_alt, crypto_beta: 1.9, vol: 1.15, aliases: [Raydium]}
+  RENDER: {name: Render, class: crypto, sector: crypto_alt, crypto_beta: 1.8, vol: 1.10, aliases: [Render Network]}
+  HNT:   {name: Helium, class: crypto, sector: crypto_alt, crypto_beta: 1.7, vol: 1.10, aliases: [Helium]}
+  BONK:  {name: Bonk, class: crypto, sector: crypto_meme, crypto_beta: 2.2, vol: 1.40, aliases: [Bonk]}
+  WIF:   {name: dogwifhat, class: crypto, sector: crypto_meme, crypto_beta: 2.3, vol: 1.50, aliases: [dogwifhat]}
+  PEPE:  {name: Pepe, class: crypto, sector: crypto_meme, crypto_beta: 2.2, vol: 1.40, aliases: [Pepe]}
+  DOGE:  {name: Dogecoin, class: crypto, sector: crypto_meme, crypto_beta: 1.6, vol: 0.95, aliases: [Dogecoin, Doge]}
+  XRP:   {name: XRP, class: crypto, sector: crypto_l1, crypto_beta: 1.3, vol: 0.85, aliases: [XRP, Ripple]}
+  ADA:   {name: Cardano, class: crypto, sector: crypto_l1, crypto_beta: 1.4, vol: 0.85, aliases: [Cardano]}
+  AVAX:  {name: Avalanche, class: crypto, sector: crypto_l1, crypto_beta: 1.6, vol: 0.95, aliases: [Avalanche]}
+  LINK:  {name: Chainlink, class: crypto, sector: crypto_alt, crypto_beta: 1.5, vol: 0.90, aliases: [Chainlink]}
+  DOT:   {name: Polkadot, class: crypto, sector: crypto_l1, crypto_beta: 1.4, vol: 0.90, aliases: [Polkadot]}
+  BNB:   {name: BNB, class: crypto, sector: crypto_l1, crypto_beta: 0.9, vol: 0.55, aliases: [Binance Coin, BNB, Binance]}
+  TRX:   {name: TRON, class: crypto, sector: crypto_l1, crypto_beta: 0.7, vol: 0.55, aliases: [Tron]}
+  LTC:   {name: Litecoin, class: crypto, sector: crypto_l1, crypto_beta: 1.1, vol: 0.75, aliases: [Litecoin]}
+  SUI:   {name: Sui, class: crypto, sector: crypto_l1, crypto_beta: 1.8, vol: 1.10, aliases: [Sui]}
+  TON:   {name: Toncoin, class: crypto, sector: crypto_l1, crypto_beta: 1.1, vol: 0.80, aliases: [Toncoin, Telegram]}
+  HYPE:  {name: Hyperliquid, class: crypto, sector: crypto_alt, crypto_beta: 1.6, vol: 1.00, aliases: [Hyperliquid]}
+  UNI:   {name: Uniswap, class: crypto, sector: crypto_alt, crypto_beta: 1.5, vol: 0.95, aliases: [Uniswap]}
+  AAVE:  {name: Aave, class: crypto, sector: crypto_alt, crypto_beta: 1.5, vol: 0.95, aliases: [Aave]}
+  # --- stablecoins / cash
+  USDC:  {name: USD Coin, class: stablecoin, sector: stablecoin, vol: 0.005, aliases: [USDC]}
+  USDT:  {name: Tether, class: stablecoin, sector: stablecoin, vol: 0.008, aliases: [Tether, USDT]}
+  PYUSD: {name: PayPal USD, class: stablecoin, sector: stablecoin, vol: 0.005, aliases: [PayPal USD]}
+  DAI:   {name: Dai, class: stablecoin, sector: stablecoin, vol: 0.008, aliases: [MakerDAO, Sky]}
+  USDE:  {name: Ethena USDe, class: stablecoin, sector: stablecoin, vol: 0.02, aliases: [Ethena]}
+  USDS:  {name: Sky Dollar, class: stablecoin, sector: stablecoin, vol: 0.008}
+  JUPUSD: {name: Jupiter USD, class: stablecoin, sector: stablecoin, vol: 0.006}
+  USD:   {name: US Dollar, class: cash, sector: cash, vol: 0.0}
+
+# perps we can quote on Phoenix (keyless list is re-checked at runtime); proxies for holdings without their own perp
+phoenix_proxies:
+  broad: SPY
+  tech: QQQ
+  comm: QQQ
+  consumer_disc: QQQ
+  semis: NVDA
+  bonds_long: TLT
+  bonds_agg: TLT
+  gold: GOLD
+  silver: SILVER
+  oil: WTIOIL
+  energy: WTIOIL
+  crypto_major: BTC
+  crypto_l1: ETH
+  crypto_alt: SOL
+  crypto_meme: SOL
+  crypto_equity: COIN
+  europe_equity: SPY
+  em_equity: SPY
+  china_equity: BABA
+  financials: SPY
+  healthcare: SPY
+  industrials: SPY
+  default: SPY
+
+# generic wording lexicon (company factors and fallback direction inference)
+lexicon:
+  positive: [approve, approved, approval, launch, launches, launched, release, released, beat, beats, exceed, record,
+    largest, biggest, "all[- ]time high", ath, rally, surge, soar, above, reach, reaches, hit, rise, gain, pass, passes,
+    passed, sign, signs, signed, win, wins, deal, agreement, partnership, acquire, ipo, upgrade, "market cap above",
+    "top company", deliver, deliveries, profit, growth, "↑"]
+  negative: [ban, banned, hack, hacked, exploit, exploited, breach, recession, crash, collapse, default, bankrupt,
+    bankruptcy, insolvent, delist, delisted, fine, fined, lawsuit, sue, sued, probe, investigation, indict, indicted,
+    antitrust, "break ?up", breakup, recall, miss, misses, below, under, dip, drop, fall, falls, plunge, decline, resign,
+    resigns, "step down", fired, ousted, "out as", shutdown, war, invade, invasion, strike, sanction, sanctions, tariff,
+    tariffs, depeg, downgrade, layoff, layoffs, halt, halted, "↓"]
+  negation: ["\\bnot\\b", "\\bwon'?t\\b", "\\bfails? to\\b", "\\bfailed to\\b", "\\bno longer\\b", "\\bwithout\\b"]
+
+# ---------------------------------------------------------------------------------------------------------------
+# Factors
+# kind: macro (default) | price_level | company
+# keywords: case-insensitive whole-word phrases; regex: raw patterns; tags: venue tags that also detect the factor
+# up / down: wording that means YES = factor up / factor down; default_polarity when neither matches
+# exposures: Delta when factor up resolves YES (market = beta-1 equity, crypto = crypto-beta-1 coin)
+# ---------------------------------------------------------------------------------------------------------------
+factors:
+  fed_rates:
+    label: Fed interest rates
+    up_meaning: tighter Fed policy (hike or hold instead of cut)
+    keywords: [fed, fomc, federal reserve, powell, fed funds, interest rate, interest rates, rate cut, rate cuts,
+      rate hike, rate hikes, basis points, bps, fed chair, warsh, hassett]
+    tags: [fed, fed-rates, fomc, interest-rates]
+    up: [hike, hikes, raise, raises, increase, increases, "no change", hold, holds, pause, unchanged, higher]
+    down: [cut, cuts, lower, lowers, decrease, decreases, reduce, "rate cut", easing]
+    default_polarity: -1
+    exposures:
+      market: -0.02
+      crypto: -0.05
+      sectors: {tech: -0.03, semis: -0.035, comm: -0.025, consumer_disc: -0.03, real_estate: -0.045, utilities: -0.025,
+        bonds_long: -0.045, bonds_agg: -0.02, bonds_short: -0.003, financials: 0.005, gold: -0.02, silver: -0.025,
+        crypto_equity: -0.07, consumer_staples: -0.01}
+      classes: {stablecoin: 0.0, cash: 0.0}
+    mechanism_up: tighter policy raises discount rates, which hits long-duration assets (growth stocks, long bonds, crypto)
+    mechanism_down: rate cuts lower discount rates and loosen liquidity, which lifts growth stocks, long bonds and crypto
+
+  us_10y_yield:
+    label: US Treasury yields
+    up_meaning: higher long-term yields
+    keywords: [10-year yield, 10y yield, treasury yield, treasury yields, bond yields, 30-year yield, 10-year treasury]
+    up: [above, higher, over, exceed, reach, hit, "↑"]
+    down: [below, lower, under, fall, drop, "↓"]
+    default_polarity: 1
+    exposures:
+      market: -0.025
+      crypto: -0.04
+      sectors: {tech: -0.035, semis: -0.035, real_estate: -0.05, utilities: -0.03, bonds_long: -0.07, bonds_agg: -0.03,
+        bonds_short: -0.005, financials: 0.01, gold: -0.02}
+    mechanism_up: higher yields cut the present value of long-dated cash flows, so long bonds and growth stocks fall
+    mechanism_down: falling yields raise bond prices and support growth valuations
+
+  cpi_inflation:
+    label: US inflation (CPI)
+    up_meaning: hotter inflation
+    keywords: [cpi, inflation, consumer price index, pce, core inflation]
+    tags: [inflation, cpi]
+    up: [above, higher, over, exceed, increase, rise, hot, "↑", "greater than", "more than"]
+    down: [below, lower, under, decrease, fall, cool, "↓", "less than"]
+    default_polarity: 1
+    exposures:
+      market: -0.015
+      crypto: -0.03
+      sectors: {bonds_long: -0.035, bonds_agg: -0.015, tech: -0.02, semis: -0.02, real_estate: -0.02, gold: 0.015,
+        silver: 0.015, energy: 0.01, oil: 0.02, consumer_staples: -0.005, consumer_disc: -0.02, crypto_equity: -0.04}
+    mechanism_up: hot inflation delays rate cuts and pushes yields up, hurting bonds and growth stocks
+    mechanism_down: cooling inflation makes rate cuts more likely, helping bonds and growth stocks
+
+  recession:
+    label: US recession
+    up_meaning: a recession or sharp slowdown
+    keywords: [recession, nber, negative gdp, gdp growth, gdp contraction, unemployment rate, jobless, hard landing,
+      economic downturn, depression, layoffs, jobs report, nonfarm payrolls]
+    # this factor is the US cycle: other economies' GDP prints move a US/global portfolio far less
+    exclude: ['\b(japan|japanese|china|chinese|uk|britain|british|euro ?zone|eurozone|euro area|germany|german|canada|canadian|france|french|italy|italian|india|indian|brazil|australia|australian|korea|korean|mexico|mexican|russia|russian|argentina|turkey|spain|spanish)\b']
+    tags: [recession, economy, gdp]
+    up: [recession, negative, contraction, "hard landing", shrink, downturn, depression]
+    down: ["soft landing", "no recession", expansion]
+    up_regex: ["(unemployment|jobless).{0,40}(above|higher|over|exceed|rise|≥|>)", "(gdp).{0,40}(below|under|negative|contract|<)"]
+    down_regex: ["(gdp).{0,40}(above|over|exceed|higher|grow|>)", "(unemployment|jobless).{0,40}(below|under|lower|<)", "(payrolls|jobs).{0,40}(above|over|exceed|>)"]
+    default_polarity: 1
+    exposures:
+      market: -0.14
+      crypto: -0.22
+      sectors: {tech: -0.16, semis: -0.24, comm: -0.14, consumer_disc: -0.20, autos: -0.25, financials: -0.18,
+        industrials: -0.17, energy: -0.18, materials: -0.17, airlines: -0.30, real_estate: -0.14, crypto_equity: -0.38,
+        consumer_staples: -0.04, healthcare: -0.06, utilities: -0.03, defense: -0.05, bonds_long: 0.08, bonds_agg: 0.035,
+        bonds_short: 0.008, gold: 0.04, silver: -0.04, oil: -0.22, europe_equity: -0.14, em_equity: -0.17,
+        china_equity: -0.15}
+    mechanism_up: a recession hits earnings and risk appetite; cyclicals and crypto fall, Treasuries and gold rally
+    mechanism_down: avoiding recession supports earnings and risk appetite
+
+  us_politics_gop:
+    label: US elections (Republican control)
+    up_meaning: Republicans / Trump-aligned candidates win
+    keywords: [election, midterm, midterms, house, senate, congress, presidential, president, republican, republicans,
+      gop, democrat, democrats, democratic, trump, vance, newsom, harris, white house, governor, nominee]
+    tags: [politics, elections, us-politics, midterms]
+    up: [republican, republicans, gop, trump, vance, "red wave", "rubio", "desantis"]
+    down: [democrat, democrats, democratic, harris, newsom, "blue wave", "aoc", "buttigieg", "shapiro", "pritzker"]
+    default_polarity: 0
+    require: ['\b(win|wins|won|election|elected|control|majority|nominee|nomination|seats|flip|flips|primary)\b']
+    narrow:  # a party nomination is a step removed from who governs
+      - {regex: '\b(nominee|nomination|primary|primaries)\b', scale: 0.35}
+    exposures:
+      market: 0.008
+      crypto: 0.03
+      sectors: {energy: 0.03, defense: 0.02, financials: 0.02, crypto_equity: 0.05, healthcare: -0.005,
+        utilities: -0.01, china_equity: -0.03, bonds_long: -0.01}
+    mechanism_up: a Republican win is read as lighter regulation (energy, banks, crypto) but higher tariff risk
+    mechanism_down: a Democratic win is read as tighter regulation for crypto, energy and banks
+
+  gov_shutdown:
+    label: US government shutdown / debt ceiling
+    up_meaning: a shutdown or debt-ceiling breach
+    keywords: [government shutdown, shutdown, debt ceiling, debt limit, default on debt]
+    up: [shutdown, breach, default, "shut down"]
+    down: [avert, avoid, reopen, reopens, "deal reached"]
+    default_polarity: 1
+    exposures:
+      market: -0.012
+      crypto: -0.01
+      sectors: {defense: -0.02, bonds_short: -0.002, gold: 0.01, financials: -0.015}
+    mechanism_up: shutdowns delay data and federal spending and add a small risk premium to stocks
+    mechanism_down: a resolution removes a small risk premium
+
+  tariffs_trade:
+    label: Tariffs and trade war
+    up_meaning: higher or broader tariffs
+    keywords: [tariff, tariffs, trade war, trade deal, import duties, section 232, section 301, reciprocal tariffs,
+      customs duties, de minimis, ieepa]
+    tags: [tariffs, trade, trade-war]
+    narrow:  # one product or one partner is not a trade war
+      - {regex: '\b(aluminum|aluminium|steel|lumber|timber|copper|pharma|pharmaceuticals?|furniture|trucks)\b', scale: 0.3}
+      - {regex: '\b(canada|canadian|mexico|mexican|india|indian|brazil|brazilian|japan|japanese|korea|korean|uk|britain|switzerland|swiss|vietnam)\b', scale: 0.5}
+    up: [impose, imposes, raise, raises, increase, higher, above, new tariffs, announce, "trade war", escalate, upheld]
+    down: [deal, agreement, remove, removes, lift, lifts, lower, reduce, cut, pause, exempt, exemption, "struck down",
+      strike down, below, refund, refunds]
+    default_polarity: 1
+    exposures:
+      market: -0.035
+      crypto: -0.04
+      sectors: {consumer_disc: -0.06, autos: -0.07, tech: -0.04, semis: -0.06, industrials: -0.04, materials: -0.03,
+        china_equity: -0.08, em_equity: -0.05, europe_equity: -0.04, consumer_staples: -0.015, airlines: -0.03,
+        gold: 0.02, bonds_long: 0.005, crypto_equity: -0.06}
+      tickers: {AAPL: -0.07, TSLA: -0.06, NKE: -0.08, AMZN: -0.05}
+    mechanism_up: tariffs raise input costs and hurt importers, retailers, autos and chip supply chains
+    mechanism_down: trade deals or rolled-back tariffs cut costs for importers and supply chains
+
+  china_taiwan:
+    label: China-Taiwan conflict
+    up_meaning: a Chinese blockade, invasion or military action against Taiwan
+    keywords: [taiwan, pla, cross-strait, xi jinping, china invade, invasion of taiwan, south china sea]
+    # Taiwan / Xi headlines without military action (party leadership, travel advisories) are not the conflict factor
+    require: ['\b(invade|invades|invasion|blockade|attack|attacks|war|military|clash|conflict|strike|strikes|troops|missiles?|occupy|annex|annexation)\b']
+    regex: ["\\bchina\\b.*\\b(invade|invasion|blockade|military|attack|strike)", "\\b(invade|invasion|blockade)\\b.*\\btaiwan\\b"]
+    up: [invade, invasion, blockade, attack, strike, war, military, clash, conflict]
+    down: [peace, talks, "de-escalat", agreement, summit]
+    default_polarity: 1
+    exposures:
+      market: -0.12
+      crypto: -0.15
+      sectors: {semis: -0.35, tech: -0.16, comm: -0.10, consumer_disc: -0.13, autos: -0.18, industrials: -0.10,
+        china_equity: -0.30, em_equity: -0.22, europe_equity: -0.12, defense: 0.10, gold: 0.08, bonds_long: 0.04,
+        oil: 0.05, crypto_equity: -0.25}
+      tickers: {TSM: -0.55, AAPL: -0.22, NVDA: -0.38, AMD: -0.35, ASML: -0.30, QCOM: -0.30}
+    mechanism_up: Taiwan makes most advanced chips; conflict would cut supply to Nvidia, Apple and most of tech
+    mechanism_down: lower tension removes a tail risk for the chip supply chain
+
+  ai_chip_export:
+    label: AI chip export controls
+    up_meaning: tighter limits on US AI-chip sales to China
+    keywords: [export controls, export control, export ban, chip ban, chip export, chip exports, entity list,
+      ai diffusion, chips act, gpu export]
+    # a product name alone (an "H200 rental price" index) is AI demand, not export policy: H20/H200 count only with a
+    # China or export context
+    regex: ["\\b(nvidia|amd|chip|chips|gpu|semiconductor|h20|h200)s?\\b.*\\bchina\\b",
+      "\\bchina\\b.*\\b(nvidia|chip|chips|gpu|semiconductor|h20|h200)s?\\b",
+      "\\b(h20|h200)s?\\b.*\\b(export|exports|sell|sales|ship|shipments|license|licenses|ban)\\b",
+      "\\b(export|exports|sell|sales|ship|shipments|license|licenses|ban)\\b.*\\b(h20|h200)s?\\b"]
+    up: [ban, bans, restrict, restricts, restriction, restrictions, block, blocks, limit, tighten, prohibit, curb]
+    down: [allow, allows, approve, approves, lift, lifts, ease, eases, resume, resumes, permit, license, licenses, sell, sales]
+    default_polarity: 1
+    exposures:
+      market: -0.004
+      sectors: {semis: -0.05, tech: -0.01}
+      tickers: {NVDA: -0.08, AMD: -0.065, ASML: -0.05, AVGO: -0.03, MU: -0.04, QCOM: -0.03, TSM: -0.03, INTC: -0.01}
+    mechanism_up: export limits cut US chipmakers' China data-centre revenue (about 10-15% for Nvidia)
+    mechanism_down: allowing sales to China reopens a large market for US chipmakers
+
+  ai_boom:
+    label: AI boom / AI capex
+    up_meaning: AI progress or spending beats expectations
+    keywords: [openai, chatgpt, gpt-5, gpt-6, agi, anthropic, claude, gemini, ai model, artificial intelligence,
+      data center, data centers, stargate, xai, grok, ai capex, superintelligence, ai chip, ai chips,
+      ai stocks, chip stocks, semiconductor stocks, ai trade]
+    tags: [ai, artificial-intelligence]
+    up: [release, released, launch, launches, achieve, achieves, announce, ipo, valuation, above, raise, "best ai",
+      top, reach, hit, "↑"]
+    down: [bubble, burst, crash, below, delay, delays, ban, pause, "↓", cancel]
+    default_polarity: 1
+    exposures:
+      market: 0.008
+      sectors: {semis: 0.04, tech: 0.02, comm: 0.015, utilities: 0.01}
+      tickers: {NVDA: 0.06, AMD: 0.04, AVGO: 0.045, TSM: 0.035, MSFT: 0.025, GOOGL: 0.025, GOOG: 0.025, META: 0.025,
+        ORCL: 0.05, PLTR: 0.05, MU: 0.05}
+    mechanism_up: AI breakthroughs and spending raise demand for chips and cloud capacity
+    mechanism_down: a cooling AI cycle would hit chipmakers and the companies spending on data centres
+
+  ai_bubble:
+    label: AI bubble burst
+    up_meaning: the AI trade unwinds (a crash in AI and chip stocks)
+    keywords: [ai bubble, ai crash, ai bust, ai winter]
+    up: [burst, bursts, pop, pops, crash, crashes, collapse, bust]
+    down: [no bubble, not a bubble]
+    default_polarity: 1
+    # a de-rating of the most crowded trade: AI chips and AI spenders fall hardest, the broad market follows
+    exposures:
+      market: -0.06
+      crypto: -0.08
+      sectors: {semis: -0.28, tech: -0.14, comm: -0.10, consumer_disc: -0.07, utilities: -0.06, industrials: -0.05,
+        financials: -0.05, crypto_equity: -0.18, consumer_staples: -0.01, healthcare: -0.02, bonds_long: 0.03,
+        gold: 0.02}
+      tickers: {NVDA: -0.32, AMD: -0.28, AVGO: -0.26, TSM: -0.20, ARM: -0.30, MU: -0.26, ASML: -0.18, ORCL: -0.26,
+        PLTR: -0.35, MSFT: -0.10, GOOGL: -0.10, GOOG: -0.10, META: -0.12, AMZN: -0.09}
+    mechanism_up: a burst AI bubble would de-rate chipmakers and AI spenders first, then drag the broad market
+    mechanism_down: an AI trade that holds up keeps chip and AI-spender valuations supported
+
+  oil_opec:
+    label: Oil price / OPEC supply
+    up_meaning: higher oil prices
+    keywords: [oil, crude, wti, brent, opec, "opec+", barrel, gasoline, petroleum]
+    tags: [oil, energy, commodities]
+    up: [above, higher, over, exceed, reach, hit, "↑", "cut production", "production cut", cuts, spike, rise]
+    down: [below, lower, under, fall, drop, dip, "↓", "increase production", "output increase", "raise output"]
+    default_polarity: 1
+    exposures:
+      market: -0.01
+      crypto: -0.01
+      sectors: {energy: 0.07, oil: 0.15, airlines: -0.08, consumer_disc: -0.02, autos: -0.02, industrials: -0.01,
+        materials: 0.01, bonds_long: -0.01, europe_equity: -0.01}
+    mechanism_up: higher oil lifts energy producers and squeezes airlines and consumers
+    mechanism_down: cheaper oil helps airlines and consumers, hurts energy producers
+
+  middle_east_conflict:
+    label: Middle East conflict
+    up_meaning: military escalation in the Middle East
+    keywords: [iran, israel, gaza, hezbollah, houthi, houthis, strait of hormuz, hamas, tehran, idf, yemen, saudi]
+    # a place name alone (an Israeli coalition, a Saudi listing) is not the conflict factor: it needs war/peace wording
+    require: ['\b(strikes?|attacks?|war|wars|invade|invades|invasion|bomb\w*|escalat\w*|military|nuclear|missiles?|drones?|troops|close|closes|closure|blockade|airspace|hormuz|ceasefire|cease-fire|peace|truce|deal|agreement|hostages?|sanctions?|regime|clash\w*|conflict|oil)\b']
+    up: [strike, strikes, attack, attacks, war, invade, invasion, bomb, escalat, military, nuclear, close, closure, blockade]
+    down: [ceasefire, "cease-fire", peace, deal, agreement, truce, normaliz, "hostage release", talks, "end of", "ends the", lift, lifts, lifted, reopen, reopens]
+    default_polarity: 1
+    exposures:
+      market: -0.025
+      crypto: -0.04
+      sectors: {energy: 0.05, oil: 0.10, defense: 0.05, airlines: -0.07, gold: 0.035, bonds_long: 0.01,
+        europe_equity: -0.03, consumer_disc: -0.02}
+    mechanism_up: escalation threatens oil supply (Hormuz), lifting oil, gold and defence and hitting risk assets
+    mechanism_down: a ceasefire lowers the oil risk premium and supports risk assets
+
+  russia_ukraine:
+    label: Russia-Ukraine war
+    up_meaning: escalation (no ceasefire)
+    keywords: [russia, ukraine, putin, zelensky, zelenskyy, kremlin, nato, crimea, donbas, kyiv]
+    require: ['\b(invade|invades|invasion|attacks?|escalat\w*|nuclear|mobiliz\w*|strikes?|offensive|capture|ceasefire|cease-fire|peace|truce|war|military|clash\w*|troops|sanctions?|deal|agreement|negotiat\w*|talks|territor\w*|annex\w*|drones?|missiles?|action)\b']
+    up: [invade, attack, escalat, nuclear, mobiliz, strike, offensive, capture]
+    down: [ceasefire, "cease-fire", peace, deal, agreement, truce, negotiat, talks, "end the war", "war end"]
+    default_polarity: 1
+    exposures:
+      market: -0.01
+      crypto: -0.01
+      sectors: {europe_equity: -0.035, defense: 0.04, energy: 0.02, oil: 0.04, gold: 0.015, em_equity: -0.01}
+    mechanism_up: escalation keeps European energy and defence risk premia high
+    mechanism_down: a ceasefire would help European stocks and cut energy and defence premia
+
+  crypto_etf:
+    label: Crypto ETF approvals and flows
+    up_meaning: new crypto ETFs approved or strong inflows
+    keywords: [crypto etf, bitcoin etf, ether etf, ethereum etf, solana etf, xrp etf, sol etf, spot etf, etf approval,
+      etf inflows, staking etf, altcoin etf]
+    regex: ["\\b(etf|etfs)\\b.*\\b(bitcoin|btc|ethereum|eth|solana|sol|xrp|doge|cardano|litecoin|crypto)\\b",
+      "\\b(bitcoin|btc|ethereum|eth|solana|sol|xrp|doge|cardano|litecoin|crypto)\\b.*\\b(etf|etfs)\\b"]
+    up: [approve, approves, approved, approval, launch, launches, list, inflow, inflows, above]
+    down: [reject, rejects, rejected, deny, denies, delay, delays, outflow, outflows, below]
+    default_polarity: 1
+    entity_multiplier: 3.0
+    exposures:
+      crypto: 0.025
+      sectors: {crypto_equity: 0.03}
+      classes: {stablecoin: 0.0}
+    mechanism_up: ETF approvals open the coin to new institutional money
+    mechanism_down: a rejection or outflows remove an expected source of demand
+
+  crypto_regulation:
+    label: US crypto regulation (market structure law, SEC)
+    up_meaning: crypto-friendly rules pass (market structure law, SEC relief)
+    keywords: [clarity act, market structure, crypto bill, crypto legislation, sec, gensler, atkins, crypto regulation,
+      crypto czar, digital asset, cftc, crypto tax]
+    regex: ["\\b(crypto|bitcoin|coinbase|binance)\\b.*\\b(law|bill|regulat|sec|lawsuit|ban)"]
+    up: [pass, passes, passed, sign, signs, signed, approve, enact, law, dismiss, dismissed, drop, drops, relief, exempt]
+    down: [ban, bans, lawsuit, sue, sues, crackdown, reject, rejects, fail, fails, charge, charges, tax]
+    default_polarity: 1
+    entity_multiplier: 2.0
+    exposures:
+      crypto: 0.04
+      sectors: {crypto_equity: 0.07, financials: 0.003}
+      tickers: {COIN: 0.10, HOOD: 0.05, CRCL: 0.06, MSTR: 0.06}
+      classes: {stablecoin: 0.0}
+    mechanism_up: clear US rules lower legal risk for exchanges and invite institutional capital into crypto
+    mechanism_down: enforcement or bans raise legal risk for exchanges and tokens
+
+  stablecoin_law:
+    label: Stablecoin legislation
+    up_meaning: stablecoin law passes or expands
+    keywords: [stablecoin, stablecoins, genius act, stable act, usdc, tether, usdt, circle]
+    up: [pass, passes, passed, sign, signs, signed, law, approve, enact, above, reach, exceed]
+    down: [fail, fails, reject, ban, bans, depeg, depegs, below, collapse]
+    default_polarity: 1
+    exposures:
+      crypto: 0.015
+      sectors: {crypto_equity: 0.03}
+      tickers: {CRCL: 0.15, COIN: 0.05}
+      classes: {stablecoin: 0.0}
+    mechanism_up: a stablecoin law legitimises dollar tokens, helping issuers (Circle) and exchanges
+    mechanism_down: a failed law or a depeg hurts confidence in crypto rails
+
+  exchange_hack:
+    label: Crypto exchange hack / insolvency
+    up_meaning: a major hack, exploit or exchange failure
+    keywords: [hack, hacked, exploit, exploited, drained, insolvency, insolvent, bank run, rug pull, depeg, depegs,
+      exchange collapse, withdrawals halted]
+    up: [hack, hacked, exploit, exploited, drained, insolvent, collapse, halt, halts, depeg, stolen]
+    down: [recover, recovered, refund, refunds]
+    default_polarity: 1
+    entity_multiplier: 2.5
+    exposures:
+      crypto: -0.05
+      sectors: {crypto_equity: -0.06}
+      classes: {stablecoin: -0.003}
+    mechanism_up: a large hack or exchange failure triggers forced selling and outflows across crypto
+    mechanism_down: recovered funds reduce contagion fears
+
+  strategic_btc_reserve:
+    label: Government bitcoin reserves
+    up_meaning: a government (US or state) buys or holds bitcoin as a reserve
+    keywords: [strategic bitcoin reserve, bitcoin reserve, btc reserve, crypto reserve, strategic reserve]
+    up: [create, creates, establish, establishes, buy, buys, purchase, sign, signs, pass, passes, approve]
+    down: [sell, sells, reject, rejects, fail, fails]
+    default_polarity: 1
+    exposures:
+      crypto: 0.05
+      sectors: {crypto_equity: 0.07}
+      tickers: {BTC: 0.10, MSTR: 0.14, IBIT: 0.10, FBTC: 0.10, WBTC: 0.10, CBBTC: 0.10}
+      classes: {stablecoin: 0.0}
+    mechanism_up: sovereign buying adds a large, price-insensitive buyer of bitcoin
+    mechanism_down: government selling or rejected bills remove an expected buyer
+
+  btc_price_levels:
+    label: Bitcoin price level
+    kind: price_level
+    underlying: BTC
+    keywords: [bitcoin, btc]
+    tags: [bitcoin, crypto-prices, hit-price]
+    spill: {crypto: 0.85, crypto_equity: 0.75, equity: 0.25, etf: 0.2}
+    mechanism_up: this market is a bet on bitcoin's price, so it moves almost one-for-one with BTC and crypto beta
+    mechanism_down: this market pays if bitcoin falls, so it moves against BTC holdings
+
+  eth_price_levels:
+    label: Ether price level
+    kind: price_level
+    underlying: ETH
+    keywords: [ethereum, ether, eth]
+    tags: [ethereum]
+    spill: {crypto: 0.8, crypto_equity: 0.6, equity: 0.2, etf: 0.15}
+    mechanism_up: this market is a bet on ether's price, so it tracks ETH and the wider crypto market
+    mechanism_down: this market pays if ether falls, so it moves against ETH and crypto holdings
+
+  sol_price_levels:
+    label: Solana price level
+    kind: price_level
+    underlying: SOL
+    keywords: [solana, sol]
+    tags: [solana]
+    spill: {crypto: 0.75, crypto_equity: 0.5, equity: 0.15, etf: 0.1}
+    mechanism_up: this market is a bet on SOL's price, so it tracks Solana and its ecosystem tokens
+    mechanism_down: this market pays if SOL falls, so it moves against Solana holdings
+
+  solana_ecosystem:
+    label: Solana ecosystem
+    up_meaning: good news for Solana (upgrades, adoption, ETFs)
+    keywords: [solana, firedancer, alpenglow, jupiter exchange, pump.fun, phantom wallet, jito, raydium, saga]
+    up: [launch, launches, release, approve, approved, record, above, reach, flip, flips, mainnet, upgrade]
+    down: [outage, halt, halts, down, hack, exploit, below, delay, delays]
+    default_polarity: 1
+    exposures:
+      crypto: 0.005
+      tickers: {SOL: 0.06, JITOSOL: 0.06, MSOL: 0.06, JUP: 0.08, JTO: 0.08, RAY: 0.08, PYTH: 0.06, BONK: 0.08, WIF: 0.08}
+      classes: {stablecoin: 0.0}
+    mechanism_up: Solana adoption news lifts SOL and Solana-native tokens most
+    mechanism_down: outages or exploits hit SOL and Solana-native tokens most
+
+  spx_level:
+    label: S&P 500 / Nasdaq level
+    kind: price_level
+    underlying: SPY
+    keywords: [s&p 500, s&p, spx, sp500, nasdaq, nasdaq-100, dow jones, dow, stock market, us stocks]
+    regex: ["\\bspy\\b"]
+    tags: [stocks, indices]
+    spill: {equity: 0.75, etf: 0.9, crypto: 0.3}
+    mechanism_up: this market is a bet on the US stock index, so it moves with your equity holdings' beta
+    mechanism_down: this market pays if US stocks fall, so it moves against your equity holdings
+
+  gold_price:
+    label: Gold price
+    kind: price_level
+    underlying: GLD
+    keywords: [gold, xau, bullion]
+    tags: [gold]
+    spill: {gold: 0.9, silver: 0.7}
+    mechanism_up: this market is a bet on gold, so it moves with gold and gold-miner holdings
+    mechanism_down: this market pays if gold falls, so it moves against gold holdings
+
+  fx_usd:
+    label: US dollar strength
+    up_meaning: a stronger US dollar
+    keywords: [dxy, dollar index, us dollar, eur/usd, eurusd, usd/jpy, usdjpy, yuan, sterling, dedollarization]
+    up: [above, stronger, strengthen, higher, rise, "↑", "parity"]
+    down: [below, weaker, weaken, lower, fall, "↓", dedollarization]
+    default_polarity: 1
+    exposures:
+      market: -0.01
+      crypto: -0.025
+      sectors: {gold: -0.03, silver: -0.035, em_equity: -0.04, europe_equity: -0.02, china_equity: -0.03,
+        materials: -0.02, oil: -0.02, tech: -0.01}
+    mechanism_up: a strong dollar weighs on gold, emerging markets and US multinationals' foreign earnings
+    mechanism_down: a weaker dollar lifts gold, emerging markets and crypto
+
+  # --- company-specific factors (kind: company uses the generic lexicon for direction)
+  nvidia:
+    label: Nvidia company news
+    kind: company
+    keywords: [nvidia, nvda, jensen huang, blackwell, rubin]
+    exposures:
+      market: 0.004
+      sectors: {semis: 0.02, tech: 0.004}
+      tickers: {NVDA: 0.08, AMD: 0.015, TSM: 0.025, AVGO: 0.015, MU: 0.02}
+    mechanism_up: a direct read on Nvidia's business; chip suppliers and AI peers move with it
+    mechanism_down: bad Nvidia news drags the whole AI chip complex
+
+  tesla:
+    label: Tesla company news
+    kind: company
+    keywords: [tesla, tsla, robotaxi, cybertruck, cybercab, full self-driving, fsd]
+    exposures:
+      sectors: {autos: 0.01}
+      tickers: {TSLA: 0.10}
+    mechanism_up: Tesla's valuation leans on robotaxi/AI milestones and Musk news
+    mechanism_down: missed milestones or Musk distractions weigh on Tesla's premium
+
+  apple:
+    label: Apple company news
+    kind: company
+    keywords: [apple, iphone, aapl, tim cook, vision pro, app store, wwdc, apple intelligence]
+    exposures:
+      sectors: {tech: 0.005}
+      tickers: {AAPL: 0.06}
+    mechanism_up: product or legal wins support Apple's earnings
+    mechanism_down: antitrust rulings or weak iPhone demand hit Apple
+
+  microsoft:
+    label: Microsoft company news
+    kind: company
+    keywords: [microsoft, msft, azure, satya nadella, copilot]
+    exposures:
+      sectors: {tech: 0.005}
+      tickers: {MSFT: 0.05}
+    mechanism_up: cloud/AI news moves Microsoft directly
+    mechanism_down: cloud/AI setbacks hit Microsoft directly
+
+  meta:
+    label: Meta company news
+    kind: company
+    keywords: [meta platforms, facebook, instagram, zuckerberg, whatsapp, llama]
+    regex: ["\\bmeta\\b"]
+    exposures:
+      sectors: {comm: 0.005}
+      tickers: {META: 0.07}
+    mechanism_up: ad and AI news moves Meta directly
+    mechanism_down: regulatory or AI-spend worries hit Meta
+
+  amazon:
+    label: Amazon company news
+    kind: company
+    keywords: [amazon, amzn, aws, andy jassy, bezos, kuiper]
+    exposures:
+      sectors: {consumer_disc: 0.005}
+      tickers: {AMZN: 0.06}
+    mechanism_up: AWS and retail news moves Amazon directly
+    mechanism_down: antitrust or AWS slowdowns hit Amazon
+
+  alphabet:
+    label: Alphabet / Google company news
+    kind: company
+    keywords: [google, alphabet, googl, waymo, gemini, sundar pichai, youtube, chrome]
+    exposures:
+      sectors: {comm: 0.005}
+      tickers: {GOOGL: 0.06, GOOG: 0.06}
+    mechanism_up: search, cloud and AI wins move Alphabet directly
+    mechanism_down: antitrust remedies (Chrome/search) are Alphabet's main event risk
+
+  coinbase_strategy:
+    label: Coinbase / Strategy company news
+    kind: company
+    keywords: [coinbase, microstrategy, saylor, robinhood, circle ipo]
+    exposures:
+      tickers: {COIN: 0.08, MSTR: 0.08, HOOD: 0.06}
+    mechanism_up: company-specific news for crypto equities
+    mechanism_down: company-specific setbacks for crypto equities

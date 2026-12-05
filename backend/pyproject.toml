@@ -1,0 +1,41 @@
+[project]
+name = "sidereon-backend"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=2.17.0",
+    "base58>=2.1.1",
+    "fastapi>=0.165.1",
+    "httpx>=0.29.0",
+    "mcp[cli]>=2.3.0",
+    "numpy>=2.5.5",
+    "openai>=3.63.0",
+    "orjson>=3.13.0",
+    "pydantic-settings>=2.16.4",
+    "python-multipart>=0.0.34",
+    "pyyaml>=6.0.4",
+    "rank-bm25>=0.2.2",
+    "redis>=8.2.0",
+    "scipy>=1.18.1",
+    "solders>=0.29.0",
+    "sse-starlette>=3.7.1",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[dependency-groups]
+dev = [
+    "maturin>=1.16.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 120
