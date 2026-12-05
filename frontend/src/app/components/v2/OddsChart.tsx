@@ -1,9 +1,9 @@
-import { memo, useEffect, useId, useMemo, useState } from 'react'
+import { memo, useId, useMemo } from 'react'
 import { Area, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { useReducedMotion } from 'motion/react'
 import { prob } from '@/lib/format'
 import type { PricePoint } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { DrawIn } from '../../motion/Chart'
 
 const TONES = { gold: '#E3C79A', up: '#8FBF8A', down: '#D9775C' } as const
 const AXIS = { fill: '#6B6862', fontSize: 10, fontFamily: 'Geist Mono, ui-monospace, monospace' }
@@ -18,6 +18,10 @@ export interface OddsChartProps {
   variant?: 'full' | 'spark'
   tone?: keyof typeof TONES
   className?: string
+  /** replays the draw-in when it changes (e.g. the picked range); data refreshes never replay */
+  replayKey?: unknown
+  /** seconds before the line starts drawing (screen choreography) */
+  drawDelay?: number
 }
 
 function fmtTime(t: number, span: number) {
@@ -26,18 +30,10 @@ function fmtTime(t: number, span: number) {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase()
 }
 
-export const OddsChart = memo(function OddsChart({ data, compare, label = 'Yes', height = 220, variant = 'full', tone = 'gold', className }: OddsChartProps) {
+export const OddsChart = memo(function OddsChart({ data, compare, label = 'Yes', height = 220, variant = 'full', tone = 'gold', className, replayKey, drawDelay = 0 }: OddsChartProps) {
   const id = useId().replace(/:/g, '')
-  const reduce = useReducedMotion()
   const color = TONES[tone]
   const spark = variant === 'spark'
-  // Draw-in once on mount (like ValueChart); later data changes (range, live refresh) update without a 900 ms replay.
-  const [areaIn, setAreaIn] = useState(!reduce)
-  const [lineIn, setLineIn] = useState(!reduce)
-  const compareLabel = compare?.label
-  useEffect(() => {
-    if (compareLabel && !reduce) setLineIn(true)
-  }, [compareLabel, reduce])
 
   const rows = useMemo(() => {
     const map = new Map<number, { t: number; p?: number; c?: number }>()
@@ -64,7 +60,17 @@ export const OddsChart = memo(function OddsChart({ data, compare, label = 'Yes',
   }
 
   return (
-    <div className={cn('w-full', className)} style={{ height }} role="img" aria-label={`${label} probability over time, now ${prob(data[data.length - 1]?.p)}`}>
+    // Draw-in (Pen "App motion v1", row 04): the stroke draws left to right and the fill fades in, once on mount or
+    // when replayKey changes, via WAAPI on the rendered SVG: no recharts animation loop, no React render per frame.
+    <DrawIn
+      replayKey={replayKey}
+      delay={drawDelay}
+      duration={spark ? 0.7 : 0.9}
+      className={cn('w-full', className)}
+      style={{ height }}
+      role="img"
+      aria-label={`${label} probability over time, now ${prob(data[data.length - 1]?.p)}`}
+    >
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={rows} margin={spark ? { top: 4, right: 0, bottom: 4, left: 0 } : { top: 8, right: 0, bottom: 0, left: 0 }}>
           <defs>
@@ -134,12 +140,12 @@ export const OddsChart = memo(function OddsChart({ data, compare, label = 'Yes',
             connectNulls
             dot={false}
             activeDot={spark ? false : { r: 4, fill: color, stroke: '#121110', strokeWidth: 2 }}
-            isAnimationActive={areaIn && !reduce}
-            animationDuration={900}
-            onAnimationEnd={() => setAreaIn(false)}
+            isAnimationActive={false}
           />
           {compare && (
             <Line
+              // the comparison series fades in when it lands after the main line (its own mount, CSS, once)
+              className="m-fade-in"
               type="monotone"
               dataKey="c"
               stroke="#8C8880"
@@ -148,13 +154,12 @@ export const OddsChart = memo(function OddsChart({ data, compare, label = 'Yes',
               connectNulls
               dot={false}
               activeDot={{ r: 3.5, fill: '#8C8880', stroke: '#121110', strokeWidth: 2 }}
-              isAnimationActive={lineIn && !reduce}
-              onAnimationEnd={() => setLineIn(false)}
+              isAnimationActive={false}
             />
           )}
         </ComposedChart>
       </ResponsiveContainer>
-    </div>
+    </DrawIn>
   )
 })
 

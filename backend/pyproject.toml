@@ -15,6 +15,7 @@ dependencies = [
     "numpy>=2.5.5",
     "openai>=3.63.0",
     "orjson>=3.13.0",
+    "pillow>=11.0.0",
     "pydantic-settings>=2.16.4",
     "python-multipart>=0.0.34",
     "pyyaml>=6.0.4",

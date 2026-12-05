@@ -1,9 +1,9 @@
-import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, lazy, memo, startTransition, Suspense, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { ArrowRightIcon, CircleNotchIcon, LightningIcon, MagnifyingGlassIcon } from '@phosphor-icons/react'
+import { motion } from 'motion/react'
+import { ArrowRightIcon, LightningIcon, MagnifyingGlassIcon } from '@phosphor-icons/react'
 import { Switch } from '@/components/ui/switch'
-import { api, useBackend } from '@/lib/api'
+import { api, searchMarketsBatch, useBackend } from '@/lib/api'
 import { compactUsd, pct, prob, VENUE_LABEL } from '@/lib/format'
 import type { EventRisk, ExploreResult, ExploreSort, Market, MarketCategory, PricePoint } from '@/lib/types'
 import { categoryImage } from '@/lib/types'
@@ -26,8 +26,9 @@ import {
   yesPrice,
 } from '../components/v2/MarketThumb'
 import { useExplore } from '../components/v2/TickerTape'
+import { DUR, EASE, iVar, Orbit, Ticker, useFirstVisit } from '../motion'
 import { usePortfolio } from '../store/portfolio'
-import { peekWideRiskEvents, wideRiskEvents } from '../store/risk'
+import { peekWideRiskEvents, useRisk, wideRiskEvents } from '../store/risk'
 
 // recharts only feeds the featured sparkline: load it beside the grid instead of in front of it
 const OddsChart = lazy(() => import('../components/v2/OddsChart'))
@@ -172,8 +173,29 @@ const scanFor = (mode: string) => {
   return scan
 }
 const SEEDS = 12
+type IdleWindow = Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void }
 
-function useCrossVenue(pool: Market[]): { rows: CrossRow[]; scanning: boolean } {
+/** Turns true (and stays true) at the first idle moment after `armed` is true. */
+function useIdleArm(armed: boolean) {
+  const [on, setOn] = useState(false)
+  useEffect(() => {
+    if (on || !armed) return
+    const w = window as IdleWindow
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(() => setOn(true), { timeout: 2500 })
+      return () => w.cancelIdleCallback?.(id)
+    }
+    const id = window.setTimeout(() => setOn(true), 1200)
+    return () => window.clearTimeout(id)
+  }, [on, armed])
+  return on
+}
+
+/**
+ * Cross-venue pairs for the table. The search scan is one batched request (POST /markets/search/batch), started only
+ * when `enabled`: after the grid has settled and the page is idle, so it never competes with the first screen.
+ */
+function useCrossVenue(pool: Market[], enabled: boolean): { rows: CrossRow[]; scanning: boolean } {
   const mode = useBackend((s) => s.mode)
   const [extra, setExtra] = useState<Market[]>(() => scanFor(mode).extra)
   const [scanning, setScanning] = useState(false)
@@ -193,7 +215,7 @@ function useCrossVenue(pool: Market[]): { rows: CrossRow[]; scanning: boolean } 
   const todoKey = todo.map((m) => m.id).join('|')
 
   useEffect(() => {
-    if (!todoKey) return
+    if (!todoKey || !enabled) return
     const t = setTimeout(() => {
       const s = scanFor(mode)
       const batch = todo.filter((m) => !s.ids.has(m.id))
@@ -201,33 +223,39 @@ function useCrossVenue(pool: Market[]): { rows: CrossRow[]; scanning: boolean } 
       for (const m of batch) s.ids.add(m.id)
       inflight.current++
       setScanning(true)
-      void Promise.allSettled(batch.map((m) => api.searchMarkets(m.question, 8))).then((res) => {
-        inflight.current--
-        if (s === scan) {
+      void searchMarketsBatch(batch.map((m) => m.question), 8)
+        .then((res) => {
+          if (s !== scan) return
           const seen = new Set(s.extra.map((x) => x.id))
           const add: Market[] = []
-          res.forEach((r, i) => {
-            if (r.status !== 'fulfilled') return
-            for (const m of r.value) {
+          res.forEach((found, i) => {
+            for (const m of found ?? []) {
               if (isKalshi(m) === isKalshi(batch[i]) || seen.has(m.id)) continue
               seen.add(m.id)
               add.push(m)
             }
           })
           if (add.length) s.extra = [...s.extra, ...add]
-        }
-        if (!mounted.current) return
-        startTransition(() => {
-          if (s === scan) setExtra(s.extra)
-          setScanning(inflight.current > 0)
         })
-      })
+        .catch(() => {
+          // let a later mount retry these seeds
+          for (const m of batch) s.ids.delete(m.id)
+        })
+        .finally(() => {
+          inflight.current--
+          if (!mounted.current) return
+          startTransition(() => {
+            if (s === scan) setExtra(s.extra)
+            setScanning(inflight.current > 0)
+          })
+        })
     }, 350)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [todoKey, mode])
+  }, [todoKey, mode, enabled])
 
   const rows = useMemo(() => {
+    if (!enabled) return []
     const all = new Map<string, Market>()
     for (const m of [...pool, ...extra]) all.set(m.id, m)
     const polys = [...all.values()].filter((m) => !isKalshi(m))
@@ -252,45 +280,104 @@ function useCrossVenue(pool: Market[]): { rows: CrossRow[]; scanning: boolean } 
       }
     }
     return out.sort((a, b) => b.gap - a.gap)
-  }, [pool, extra])
+  }, [pool, extra, enabled])
 
   return { rows, scanning: scanning || todo.length > 0 }
 }
 
+// ------------------------------------------------------------------------------------------- motion
+
+/**
+ * Screen choreography (Pen "App motion v1", rows 02 + 07): header -> chips -> featured + movers -> sort bar -> grid,
+ * CSS only (.m-enter: transform + opacity). `first` = first visit this session; `t0` = screen mount.
+ */
+type Choreo = { first: boolean; t0: number }
+const ChoreoCtx = createContext<Choreo>({ first: false, t0: 0 })
+/** Content that lands this long after the screen mounted (data, a filter switch) rises in at once, without the
+ * screen's choreography delay. */
+const LATE_MS = 300
+type Arrival = { cls: string; delay: number }
+const STATIC: Arrival = { cls: '', delay: 0 }
+
+/**
+ * A block's entrance, decided once when the calling component mounts (mount it when its data lands) and frozen, so a
+ * background refresh or re-render never restarts it. First visit: plays with the choreography `delay` (ms).
+ * Revisit: content already cached at mount paints static; content that lands later still rises in, at once.
+ */
+function useArrival(delay = 0): Arrival {
+  const ch = useContext(ChoreoCtx)
+  const [a] = useState(() => {
+    const late = performance.now() - ch.t0 > LATE_MS
+    return ch.first || late ? { cls: 'm-enter', delay: late ? 0 : delay } : STATIC
+  })
+  return a
+}
+
+/** Style for an arrival: the choreography delay plus the item's stagger index (motion.css caps it at 12). */
+const arrStyle = (a: Arrival, i = 0, style?: CSSProperties) => iVar(i, { ...style, ['--m-delay' as string]: `${a.delay}ms` })
+
+/** One block that enters with the choreography (see useArrival). Key it to replay on a content swap. */
+function Arrive({ as: C = 'div', delay = 0, className, children }: { as?: 'div' | 'header'; delay?: number; className?: string; children: ReactNode }) {
+  const a = useArrival(delay)
+  return (
+    <C className={cn(a.cls, className)} style={arrStyle(a)}>
+      {children}
+    </C>
+  )
+}
+
+/** Indicator slide for the small tab bars (shared layout on one element, never on a list). */
+const PILL = { duration: DUR.ui, ease: EASE }
+
 // ------------------------------------------------------------------------------------------- pieces
+
+/**
+ * Chips sit in a horizontal scroller that clips vertically, so they fade in (opacity only, 40 ms steps, capped)
+ * instead of rising.
+ */
+function chipIn(a: Arrival, i = 0): { cls: string; style?: CSSProperties } {
+  if (!a.cls) return { cls: '' }
+  return { cls: 'm-fade-in', style: { ['--m-delay' as string]: `${a.delay + Math.min(i, 12) * 40}ms` } as CSSProperties }
+}
+
+/** The category chips, mounted when the list lands: they stagger in after "All" (40 ms steps). */
+function CatChips({ cats, active, onPick, chip }: { cats: MarketCategory[]; active: string; onPick: (k: string) => void; chip: (on: boolean) => string }) {
+  const rest = useArrival(60)
+  return cats
+    .filter((c) => c.count > 0)
+    .map((c, i) => (
+      <button key={c.key} className={cn(chip(active === c.key), 'pl-1', chipIn(rest, i + 1).cls)} style={chipIn(rest, i + 1).style} onClick={() => onPick(active === c.key ? '' : c.key)}>
+        <img src={categoryImage(c.key, 'sm')} alt="" width={32} height={32} decoding="async" fetchPriority="low" className="size-8 rounded-md object-cover" />
+        {catLabel(c)}
+        <span className={cn('font-mono text-[10.5px]', active === c.key ? 'text-[#6B6862]' : 'text-text-dim')}>{c.count.toLocaleString('en-US')}</span>
+      </button>
+    ))
+}
 
 function CategoryChips({ cats, active, onPick }: { cats: MarketCategory[] | null; active: string; onPick: (k: string) => void }) {
   const total = cats?.reduce((s, c) => s + c.count, 0) ?? 0
+  const lead = useArrival(60)
   const chip = (on: boolean) =>
     cn(
-      'inline-flex h-10 shrink-0 items-center gap-2 rounded-lg border pr-3 text-[13px] font-medium transition-colors',
+      'm-press inline-flex h-10 shrink-0 items-center gap-2 rounded-lg border pr-3 text-[13px] font-medium transition-colors duration-200',
       on ? 'border-transparent bg-[#F4F2EE] text-[#121110]' : 'border-[#2A2724] bg-[#161514] text-text-light hover:border-[#3A3632] hover:bg-[#1C1B19]',
     )
   return (
     <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0">
-      <button className={cn(chip(active === ''), 'pl-3.5')} onClick={() => onPick('')}>
+      <button className={cn(chip(active === ''), 'pl-3.5', chipIn(lead).cls)} style={chipIn(lead).style} onClick={() => onPick('')}>
         All <span className={cn('font-mono text-[10.5px]', active === '' ? 'text-[#6B6862]' : 'text-text-dim')}>{total ? total.toLocaleString('en-US') : ''}</span>
       </button>
       {cats === null
-        ? Array.from({ length: 6 }, (_, i) => <div key={i} className="h-10 w-28 shrink-0 animate-pulse rounded-lg bg-[#1A1918]" />)
-        : cats
-            .filter((c) => c.count > 0)
-            .map((c) => (
-              <button key={c.key} className={cn(chip(active === c.key), 'pl-1')} onClick={() => onPick(active === c.key ? '' : c.key)}>
-                <img src={categoryImage(c.key)} alt="" width={32} height={32} decoding="async" fetchPriority="low" className="size-8 rounded-md object-cover" />
-                {catLabel(c)}
-                <span className={cn('font-mono text-[10.5px]', active === c.key ? 'text-[#6B6862]' : 'text-text-dim')}>{c.count.toLocaleString('en-US')}</span>
-              </button>
-            ))}
+        ? Array.from({ length: 6 }, (_, i) => <div key={i} className="h-10 w-28 shrink-0 rounded-lg bg-[#1A1918]" />)
+        : <CatChips cats={cats} active={active} onPick={onPick} chip={chip} />}
     </div>
   )
 }
 
-const SparkFallback = () => <div className="h-[64px] animate-pulse rounded bg-white/[0.03]" />
+const SparkFallback = () => <div className="h-[64px] rounded bg-white/[0.03]" />
 
 function Featured({ market: m, exposures }: { market: Market; exposures: ExposureWithLogo[] }) {
   const [hist, setHist] = useState<PricePoint[] | null>(() => peek<PricePoint[]>(`hist|${m.id}`) ?? null)
-  const flash = useFlash(m.prob_yes)
   useEffect(() => {
     let alive = true
     read(`hist|${m.id}`, RISK_TTL, () => api.history(m.id, '1w', m.prob_yes))
@@ -308,7 +395,7 @@ function Featured({ market: m, exposures }: { market: Market; exposures: Exposur
   return (
     <div className="grid overflow-hidden rounded-xl border border-[#2A2724] bg-[#161514] md:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
       <Link to={href} className="relative block h-[200px] md:h-auto">
-        <MarketArt market={m} className="absolute inset-0 transition-transform duration-700 hover:scale-[1.03]" />
+        <MarketArt market={m} priority="high" className="absolute inset-0 transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] hover:scale-[1.03] motion-reduce:transition-none" />
         <div className="absolute inset-0 bg-gradient-to-b from-transparent to-[#161514] md:bg-gradient-to-r md:from-transparent md:from-55%" />
       </Link>
       <div className="flex min-w-0 flex-col gap-4 p-5 md:p-7 md:pl-4">
@@ -323,7 +410,10 @@ function Featured({ market: m, exposures }: { market: Market; exposures: Exposur
         </Link>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
           <div className="shrink-0">
-            <div className={cn('font-display text-[52px] leading-none text-gold-light tabular md:text-[56px]', flashClass(flash))}>{prob(m.prob_yes)}</div>
+            <div className="font-display text-[52px] leading-none text-gold-light md:text-[56px]">
+              {/* counts in once (a revisit starts from the last shown value), tint flash on a live re-price */}
+              <Ticker value={m.prob_yes} format={prob} flash memoryKey={`mk-feat|${m.id}`} />
+            </div>
             <div className="mt-2 font-mono text-[11px] text-text-dim">
               <span className={deltaTone(m.change_24h)}>{deltaLabel(m.change_24h)}</span> today · {compactUsd(m.volume_24h_usd || m.volume_usd)} volume
             </div>
@@ -339,10 +429,10 @@ function Featured({ market: m, exposures }: { market: Market; exposures: Exposur
           </div>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex">
-          <Link to={`${href}?side=yes`} className="grid h-11 place-items-center rounded-lg bg-up/10 px-8 text-[14px] font-medium text-up transition-colors hover:bg-up/18 sm:min-w-[180px]">
+          <Link to={`${href}?side=yes`} className="m-press grid h-11 place-items-center rounded-lg bg-up/10 px-8 text-[14px] font-medium text-up transition-colors hover:bg-up/18 sm:min-w-[180px]">
             Buy Yes {cents(yesPrice(m))}
           </Link>
-          <Link to={`${href}?side=no`} className="grid h-11 place-items-center rounded-lg bg-down/10 px-8 text-[14px] font-medium text-down transition-colors hover:bg-down/18 sm:min-w-[180px]">
+          <Link to={`${href}?side=no`} className="m-press grid h-11 place-items-center rounded-lg bg-down/10 px-8 text-[14px] font-medium text-down transition-colors hover:bg-down/18 sm:min-w-[180px]">
             Buy No {cents(noPrice(m))}
           </Link>
         </div>
@@ -363,13 +453,15 @@ function Featured({ market: m, exposures }: { market: Market; exposures: Exposur
   )
 }
 
-function MoverRow({ m }: { m: Market }) {
+function MoverRow({ m, arrival, i }: { m: Market; arrival: Arrival; i: number }) {
   const flash = useFlash(m.prob_yes)
+  // class + delay frozen at mount: a refresh that reorders the movers never restarts an entrance
+  const [enter] = useState(() => ({ cls: arrival.cls, style: arrStyle(arrival, i) }))
   return (
-    <Link to={marketPath(m.id)} className="group flex items-center gap-3 border-b border-[#2A2724] py-3 last:border-0">
+    <Link to={marketPath(m.id)} className={cn('group flex items-center gap-3 border-b border-[#2A2724] py-3 last:border-0', enter.cls)} style={enter.style}>
       <MarketThumb market={m} size={44} />
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[13.5px] font-medium text-text-light group-hover:text-white">{cleanQuestion(m.question)}</div>
+        <div className="truncate text-[13.5px] font-medium text-text-light transition-colors duration-200 group-hover:text-white">{cleanQuestion(m.question)}</div>
         <div className="mt-1 truncate font-mono text-[10px] tracking-[0.06em] text-text-dim uppercase">
           {VENUE_LABEL[m.venue]} · {compactUsd(m.volume_usd)} vol
         </div>
@@ -382,24 +474,59 @@ function MoverRow({ m }: { m: Market }) {
   )
 }
 
+/** Mounted when the movers land: rows stagger in once. */
+function MoverRows({ movers }: { movers: Market[] }) {
+  const rows = useArrival(220)
+  return movers.map((m, i) => <MoverRow key={m.id} m={m} arrival={rows} i={i} />)
+}
+
+/** Biggest movers: the panel enters with the featured row, its rows stagger in once they land. */
+function MoversPanel({ movers }: { movers: Market[] | null }) {
+  const panel = useArrival(160)
+  return (
+    <section className={cn('rounded-xl border border-[#2A2724] bg-[#161514] px-5 pt-5 pb-2', panel.cls)} style={arrStyle(panel)}>
+      <div className="mb-1 flex items-baseline justify-between">
+        <h2 className="font-display text-[24px] text-text-light">Biggest movers</h2>
+        <span className="font-mono text-[10px] tracking-[0.1em] text-text-dim">24H</span>
+      </div>
+      {movers === null ? (
+        <div className="space-y-3 py-2">
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="h-[56px] rounded-lg bg-white/[0.03]" />
+          ))}
+        </div>
+      ) : movers.length ? (
+        <MoverRows movers={movers} />
+      ) : (
+        <p className="m-fade-in py-6 text-[13px] text-text-dim">Nothing moved much in the last day.</p>
+      )}
+    </section>
+  )
+}
+
 function CardSkeleton() {
   return (
     <div className="overflow-hidden rounded-xl border border-[#2A2724] bg-[#161514]">
-      <div className="h-[120px] animate-pulse bg-[#1C1B19]" />
+      <div className="h-[120px] bg-[#1C1B19]" />
       <div className="space-y-3 p-4">
-        <div className="h-4 w-4/5 animate-pulse rounded bg-[#232220]" />
-        <div className="h-8 w-20 animate-pulse rounded bg-[#232220]" />
-        <div className="h-1 animate-pulse rounded bg-[#232220]" />
+        <div className="h-4 w-4/5 rounded bg-[#232220]" />
+        <div className="h-8 w-20 rounded bg-[#232220]" />
+        <div className="h-1 rounded bg-[#232220]" />
         <div className="grid grid-cols-2 gap-2">
-          <div className="h-[34px] animate-pulse rounded-md bg-[#1E1D1B]" />
-          <div className="h-[34px] animate-pulse rounded-md bg-[#1E1D1B]" />
+          <div className="h-[34px] rounded-md bg-[#1E1D1B]" />
+          <div className="h-[34px] rounded-md bg-[#1E1D1B]" />
         </div>
       </div>
     </div>
   )
 }
 
-function CrossVenueTable({ rows, scanning }: { rows: CrossRow[]; scanning: boolean }) {
+/** `armed` once the grid above has settled (first page in, all slices mounted). */
+function CrossVenueTable({ pool, armed }: { pool: Market[]; armed: boolean }) {
+  const enabled = useIdleArm(armed)
+  // pairing every Polymarket x Kalshi question is O(n^2): keep it out of the commit that appends a page
+  const deferredPool = useDeferredValue(pool)
+  const { rows, scanning } = useCrossVenue(deferredPool, enabled)
   const [all, setAll] = useState(false)
   const shown = all ? rows : rows.slice(0, 5)
   return (
@@ -417,7 +544,7 @@ function CrossVenueTable({ rows, scanning }: { rows: CrossRow[]; scanning: boole
       </div>
       {rows.length === 0 ? (
         <div className="flex items-center gap-3 border-t border-[#2A2724] pt-4 text-[13px] text-text-dim">
-          {scanning ? <CircleNotchIcon className="size-4 animate-spin text-gold" /> : <MagnifyingGlassIcon className="size-4 text-gold" />}
+          {scanning ? <Orbit size={16} label="Matching questions across venues" /> : <MagnifyingGlassIcon className="size-4 text-gold" />}
           {scanning ? 'Matching the same questions across venues…' : 'Every question on screen trades on one venue only right now. Load more markets or switch category to widen the scan.'}
         </div>
       ) : (
@@ -436,7 +563,7 @@ function CrossVenueTable({ rows, scanning }: { rows: CrossRow[]; scanning: boole
               {shown.map((r) => {
                 const cheapYes = r.poly.prob_yes < r.kalshi.prob_yes ? 'poly' : 'kalshi'
                 return (
-                  <tr key={r.key} className="group border-b border-[#232120] last:border-0">
+                  <tr key={r.key} className="m-fade-in group border-b border-[#232120] last:border-0">
                     <td className="py-2.5 pr-4">
                       <Link to={marketPath(r.poly.id)} className="flex items-center gap-3 text-text-light group-hover:text-white">
                         <MarketThumb market={r.poly} size={28} />
@@ -467,25 +594,50 @@ function CrossVenueTable({ rows, scanning }: { rows: CrossRow[]; scanning: boole
   )
 }
 
-const EASE = [0.16, 1, 0.3, 1] as const
+/** Grid filter keys whose entrance already played this session: a revisit (or a filter you come back to) paints static. */
+const playedGrids = new Set<string>()
 
 /**
- * Grid cell: fade-and-rise on enter, fade on exit. No layout projection: with up to 100 cards, motion's `layout`
- * measured every card (forced sync layout) on each page append, live re-price and filter click.
+ * Grid cell. Entrance is CSS only (.m-enter on the first 12 cells, 40 ms steps): no motion component per card, no
+ * exit animation and no layout projection (with 300+ cards those measured every card on each append / re-price).
+ * Whether it plays is frozen at mount, so a re-render or a re-index never restarts it.
  */
-const GridItem = memo(function GridItem({ m, impact, i, reduce }: { m: Market; impact?: CardImpact; i: number; reduce: boolean }) {
+const GridItem = memo(function GridItem({ m, impact, i, play }: { m: Market; impact?: CardImpact; i: number; play: boolean }) {
+  const ch = useContext(ChoreoCtx)
+  const [enter] = useState(() => {
+    if (!play || i >= 12) return null
+    // on the screen's first paint the cards wait for the blocks above (240 ms); later (data, a filter) they go at once
+    const delay = performance.now() - ch.t0 < LATE_MS ? 240 : 0
+    return { cls: 'm-enter', style: iVar(i, { ['--m-delay' as string]: `${delay}ms` }) }
+  })
   return (
-    <motion.div
+    <div
       data-mid={m.id}
-      initial={reduce ? false : { opacity: 0, y: 18 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={reduce ? undefined : { opacity: 0, scale: 0.98, transition: { duration: 0.15 } }}
-      transition={{ duration: 0.45, ease: EASE, delay: reduce ? 0 : (i % PAGE) * 0.06 }}
+      // offscreen cards skip style, layout and paint; 2px of padding keeps the card's hover lift inside the clip
+      className={cn('-mt-0.5 pt-0.5 [contain-intrinsic-size:auto_330px] [content-visibility:auto]', enter?.cls)}
+      style={enter?.style}
     >
-      <MarketCard market={m} impact={impact} />
-    </motion.div>
+      <MarketCard market={m} impact={impact} artPriority={i < 8 ? 'auto' : 'low'} grow={!!enter} />
+    </div>
   )
 })
+
+/**
+ * The grid container for one filter set. Its entrance plays once per set per session: the set counts as seen once
+ * its grid has stayed up for a moment (a one-commit stale render during a switch does not count).
+ */
+function CardGrid({ listKey, gridRef, children }: { listKey: string; gridRef: RefObject<HTMLDivElement | null>; children: (play: boolean) => ReactNode }) {
+  const [play] = useState(() => !playedGrids.has(listKey))
+  useEffect(() => {
+    const t = setTimeout(() => playedGrids.add(listKey), 800)
+    return () => clearTimeout(t)
+  }, [listKey])
+  return (
+    <div ref={gridRef} className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {children(play)}
+    </div>
+  )
+}
 
 /** Price-tick pub/sub so only the tiny live dot re-renders when a poll lands. */
 const tickListeners = new Set<() => void>()
@@ -510,6 +662,29 @@ if (typeof window !== 'undefined') {
   for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll'] as const) window.addEventListener(ev, mark, { passive: true, capture: true })
 }
 
+/** Cards mounted per commit: a loaded page (or a filter switch over 100+ loaded cards) mounts over a few frames. */
+const SLICE = 12
+
+/**
+ * `list` rendered progressively: the first 2 slices at once, then one more slice per frame in a transition, so
+ * appending a page or switching filters never mounts every card in one long frame. Restarts when `resetKey` changes.
+ */
+function useProgressive<T>(list: T[], resetKey: string): { shown: T[]; filling: boolean } {
+  const [st, setSt] = useState({ key: resetKey, n: SLICE * 2 })
+  let n = st.n
+  if (st.key !== resetKey) {
+    n = SLICE * 2
+    setSt({ key: resetKey, n })
+  }
+  const filling = n < list.length
+  useEffect(() => {
+    if (!filling) return
+    const id = requestAnimationFrame(() => startTransition(() => setSt((x) => ({ ...x, n: x.n + SLICE }))))
+    return () => cancelAnimationFrame(id)
+  }, [filling, n])
+  return { shown: filling ? list.slice(0, n) : list, filling }
+}
+
 // ------------------------------------------------------------------------------------------- screen
 
 export default function Markets() {
@@ -518,7 +693,9 @@ export default function Markets() {
   const tab = (params.get('sort') as Tab | null) ?? 'trending'
   const [venue, setVenue] = useState<VenueFilter>('all')
   const [tradable, setTradable] = useState(false)
-  const reduce = useReducedMotion()
+  const first = useFirstVisit('markets')
+  const [t0] = useState(() => performance.now())
+  const choreo = useMemo(() => ({ first, t0 }), [first, t0])
   const mode = useBackend((s) => s.mode)
   const portfolio = usePortfolio((s) => s.portfolio)
   const loadDemo = usePortfolio((s) => s.loadDemo)
@@ -556,7 +733,16 @@ export default function Markets() {
       .catch(() => setCats((c) => c ?? []))
   }, [catsKey])
 
+  // The wide (top 30) event list waits for the store's own top-12 request when that one is in flight: both read the
+  // same per-session analysis, so the second answers from it instead of the two racing. No holdings: no request.
+  const storeEventsLoading = useRisk((s) => s.eventsStatus === 'loading')
+  const portfolioLoaded = portfolio !== null
   useEffect(() => {
+    if (portfolioLoaded && !holdingsCount) {
+      setRisks((r) => r ?? [])
+      return
+    }
+    if (storeEventsLoading) return
     let alive = true
     wideRiskEvents()
       .then((r) => alive && setRisks(r))
@@ -564,7 +750,7 @@ export default function Markets() {
     return () => {
       alive = false
     }
-  }, [risksKey])
+  }, [risksKey, storeEventsLoading, portfolioLoaded, holdingsCount])
 
   // first page whenever the query changes: cached page at once, network only when it is stale or missing
   useEffect(() => {
@@ -607,8 +793,23 @@ export default function Markets() {
     }
   }, [category, mode])
 
+  const holdingMarkets = useMemo(
+    () =>
+      (risks ?? [])
+        .filter((r) => r.swing_usd > 0 || r.exposures.some((x) => Math.abs(x.impact_yes_usd) + Math.abs(x.impact_no_usd) > 0))
+        .filter((r) => !category || r.market.category === category)
+        .map((r) => r.market),
+    [risks, category],
+  )
+
+  const source = tab === 'holdings' ? holdingMarkets : items
+  const visible = useMemo(() => source.filter((m) => isVenue(m, venue) && (!tradable || m.solana?.tradable)), [source, venue, tradable])
+  const listKey = `${category}|${tab}|${venue}|${tradable}`
+  const { shown, filling } = useProgressive(visible, listKey)
+
+
   const loadMore = useCallback(() => {
-    if (loadingMore || status !== 'ready' || items.length >= total || tab === 'holdings') return
+    if (loadingMore || filling || status !== 'ready' || items.length >= total || tab === 'holdings') return
     const my = reqSeq.current
     setLoadingMore(true)
     api
@@ -620,7 +821,7 @@ export default function Markets() {
       })
       .catch(() => undefined)
       .finally(() => setLoadingMore(false))
-  }, [loadingMore, status, items.length, total, tab, category, exploreSort])
+  }, [loadingMore, filling, status, items.length, total, tab, category, exploreSort])
 
   useEffect(() => {
     const el = sentinel.current
@@ -680,15 +881,6 @@ export default function Markets() {
     return map
   }, [risks])
 
-  const holdingMarkets = useMemo(
-    () =>
-      (risks ?? [])
-        .filter((r) => r.swing_usd > 0 || r.exposures.some((x) => Math.abs(x.impact_yes_usd) + Math.abs(x.impact_no_usd) > 0))
-        .filter((r) => !category || r.market.category === category)
-        .map((r) => r.market),
-    [risks, category],
-  )
-
   const featured = useMemo(() => {
     if (!featPool?.length) return null
     const touches = new Set((risks ?? []).filter((r) => r.swing_usd > 0).map((r) => r.market.id))
@@ -701,8 +893,6 @@ export default function Markets() {
       featPool[0]
     )
   }, [featPool, risks, category])
-  const source = tab === 'holdings' ? holdingMarkets : items
-  const visible = useMemo(() => source.filter((m) => isVenue(m, venue) && (!tradable || m.solana?.tradable)), [source, venue, tradable])
   useEffect(() => {
     const grid = gridRef.current
     onScreen.current.clear()
@@ -720,17 +910,17 @@ export default function Markets() {
     )
     grid.querySelectorAll<HTMLElement>('[data-mid]').forEach((el) => io.observe(el))
     return () => io.disconnect()
-  }, [visible])
+  }, [shown])
   const featuredExposures = useMemo(() => ((risks ?? []).find((r) => r.market.id === featured?.id)?.exposures ?? []) as ExposureWithLogo[], [risks, featured])
-  const { rows: crossRows, scanning } = useCrossVenue(items)
   const tradableCount = items.filter((m) => m.solana?.tradable).length
   const allTotal = cats?.reduce((s, c) => s + c.count, 0) ?? total
   const hasMore = tab !== 'holdings' && items.length < total
   const loading = tab === 'holdings' ? risks === null : status === 'loading'
 
   return (
+    <ChoreoCtx.Provider value={choreo}>
     <div className="space-y-6 pb-10 md:space-y-8">
-      <header className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+      <Arrive as="header" className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div className="space-y-2">
           <h1 className="font-display text-[36px] leading-none text-text-light md:text-[40px]">Markets</h1>
           <p className="flex flex-wrap items-center gap-x-2 text-[13.5px] text-text-dim">
@@ -749,38 +939,23 @@ export default function Markets() {
           <Switch checked={tradable} onCheckedChange={setTradable} aria-label="Tradable on Solana only" />
           Tradable on Solana
         </label>
-      </header>
+      </Arrive>
 
       <CategoryChips cats={cats} active={category} onPick={(k) => setParam('category', k)} />
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_440px]">
         {featured && risks !== null ? (
-          <motion.div initial={reduce ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
+          // keyed: a new featured market (category switch) rises in instead of swapping in place
+          <Arrive key={featured.id} delay={120}>
             <Featured market={featured} exposures={featuredExposures} />
-          </motion.div>
+          </Arrive>
         ) : (
-          <div className="h-[340px] animate-pulse rounded-xl border border-[#2A2724] bg-[#161514]" />
+          <div className="h-[340px] rounded-xl border border-[#2A2724] bg-[#161514]" />
         )}
-        <section className="rounded-xl border border-[#2A2724] bg-[#161514] px-5 pt-5 pb-2">
-          <div className="mb-1 flex items-baseline justify-between">
-            <h2 className="font-display text-[24px] text-text-light">Biggest movers</h2>
-            <span className="font-mono text-[10px] tracking-[0.1em] text-text-dim">24H</span>
-          </div>
-          {movers === null ? (
-            <div className="space-y-3 py-2">
-              {Array.from({ length: 4 }, (_, i) => (
-                <div key={i} className="h-[56px] animate-pulse rounded-lg bg-white/[0.03]" />
-              ))}
-            </div>
-          ) : movers.length ? (
-            movers.map((m) => <MoverRow key={m.id} m={m} />)
-          ) : (
-            <p className="py-6 text-[13px] text-text-dim">Nothing moved much in the last day.</p>
-          )}
-        </section>
+        <MoversPanel movers={movers} />
       </div>
 
-      <div className="sticky top-0 z-20 -mx-4 flex flex-col gap-3 border-b border-[#2A2724] bg-[#121110]/97 px-4 pt-2 md:static md:mx-0 md:flex-row md:items-center md:justify-between md:bg-transparent md:px-0">
+      <Arrive delay={200} className="sticky top-0 z-20 -mx-4 flex flex-col gap-3 border-b border-[#2A2724] bg-[#121110]/97 px-4 pt-2 md:static md:mx-0 md:flex-row md:items-center md:justify-between md:bg-transparent md:px-0">
         <nav className="-mb-px flex gap-1 overflow-x-auto [scrollbar-width:none]" aria-label="Sort markets">
           {[...SORTS, { key: 'holdings' as const, label: 'For your holdings' }].map((s) => {
             const on = tab === s.key
@@ -788,12 +963,12 @@ export default function Markets() {
               <button
                 key={s.key}
                 onClick={() => setParam('sort', s.key === 'trending' ? '' : s.key)}
-                className={cn('relative shrink-0 px-3 pt-1 pb-3 text-[14px] transition-colors', on ? 'text-text-light' : 'text-text-dim hover:text-text-light')}
+                className={cn('relative shrink-0 px-3 pt-1 pb-3 text-[14px] transition-colors duration-200', on ? 'text-text-light' : 'text-text-dim hover:text-text-light')}
               >
                 {s.key === 'holdings' && <LightningIcon weight="fill" className="mr-1 inline size-3.5 text-gold" />}
                 {s.label}
                 {s.key === 'holdings' && risks && holdingMarkets.length > 0 && <span className="text-text-dim"> · {holdingMarkets.length}</span>}
-                {on && <motion.span layoutId="mk-tab" layoutDependency={tab} className="absolute inset-x-3 bottom-0 h-0.5 rounded bg-gold-light" />}
+                {on && <motion.span layoutId="mk-tab" layoutDependency={tab} transition={PILL} className="absolute inset-x-3 bottom-0 h-0.5 rounded bg-gold-light" />}
               </button>
             )
           })}
@@ -803,23 +978,24 @@ export default function Markets() {
             <button
               key={v}
               onClick={() => setVenue(v)}
-              className={cn('inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] transition-colors', venue === v ? 'bg-[#2A2724] text-text-light' : 'text-text-dim hover:text-text-light')}
+              className={cn('m-press relative inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] transition-colors duration-200', venue === v ? 'text-text-light' : 'text-text-dim hover:text-text-light')}
             >
-              {v !== 'all' && <VenueMark venue={v} size={16} />}
-              {v === 'all' ? 'All venues' : VENUE_LABEL[v]}
+              {venue === v && <motion.span layoutId="mk-venue" layoutDependency={venue} transition={PILL} className="absolute inset-0 rounded-lg bg-[#2A2724]" />}
+              {v !== 'all' && <VenueMark venue={v} size={16} className="relative" />}
+              <span className="relative">{v === 'all' ? 'All venues' : VENUE_LABEL[v]}</span>
             </button>
           ))}
         </div>
-      </div>
+      </Arrive>
 
       {tab === 'holdings' && !holdingsCount ? (
-        <div className="flex flex-col items-center gap-4 rounded-xl border border-[#2A2724] bg-[#161514] px-6 py-14 text-center">
+        <div className="m-enter flex flex-col items-center gap-4 rounded-xl border border-[#2A2724] bg-[#161514] px-6 py-14 text-center">
           <img src="/assets/objects/compass.webp" alt="" width={96} height={96} loading="lazy" decoding="async" className="h-24 w-24 object-contain" />
           <div className="font-display text-[26px] text-text-light">See the markets that move your money</div>
           <p className="max-w-md text-[13.5px] text-text-dim">Connect an account, or load the demo portfolio, and this tab lists every market with a dollar impact on what you hold.</p>
           <div className="flex gap-2">
             <button className="btn btn-md btn-primary" onClick={() => void loadDemo()} disabled={demoLoading}>
-              {demoLoading && <CircleNotchIcon className="animate-spin" />} Load the demo portfolio
+              {demoLoading && <Orbit className="text-current" label="Loading the demo portfolio" />} Load the demo portfolio
             </button>
             <Link to="/app/accounts" className="btn btn-md btn-secondary">
               Connect accounts
@@ -833,14 +1009,14 @@ export default function Markets() {
           ))}
         </div>
       ) : status === 'error' && tab !== 'holdings' ? (
-        <div className="rounded-xl border border-[#2A2724] bg-[#161514] px-6 py-12 text-center text-[13.5px] text-text-dim">
+        <div className="m-fade-in rounded-xl border border-[#2A2724] bg-[#161514] px-6 py-12 text-center text-[13.5px] text-text-dim">
           Markets did not load.{' '}
           <button className="text-gold-light hover:underline" onClick={() => setParam('category', category)}>
             Try again
           </button>
         </div>
       ) : visible.length === 0 ? (
-        <div className="rounded-xl border border-[#2A2724] bg-[#161514] px-6 py-12 text-center text-[13.5px] text-text-dim">
+        <div className="m-fade-in rounded-xl border border-[#2A2724] bg-[#161514] px-6 py-12 text-center text-[13.5px] text-text-dim">
           No markets match these filters{hasMore ? ' in what is loaded yet' : ''}.{' '}
           {hasMore ? (
             <button className="text-gold-light hover:underline" onClick={loadMore}>
@@ -859,26 +1035,25 @@ export default function Markets() {
           )}
         </div>
       ) : (
-        <div ref={gridRef} className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          <AnimatePresence initial={!reduce}>
-            {visible.map((m, i) => (
-              <GridItem key={m.id} m={m} impact={impactById.get(m.id)} i={i} reduce={!!reduce} />
-            ))}
-          </AnimatePresence>
-        </div>
+        // keyed by the filter set: a switch remounts the cells so the new set rises in together (no mix of moved and
+        // new cards); a background refresh keeps the key and never replays
+        <CardGrid key={listKey} listKey={listKey} gridRef={gridRef}>
+          {(play) => shown.map((m, i) => <GridItem key={m.id} m={m} impact={impactById.get(m.id)} i={i} play={play} />)}
+        </CardGrid>
       )}
 
       {hasMore && status === 'ready' && (
         <div ref={sentinel} className="flex justify-center pt-2">
-          <button className="btn btn-md btn-secondary" onClick={loadMore} disabled={loadingMore}>
-            {loadingMore ? <CircleNotchIcon className="animate-spin" /> : null}
+          <button className="btn btn-md btn-secondary m-press" onClick={loadMore} disabled={loadingMore}>
+            {loadingMore ? <Orbit className="text-current" label="Loading more markets" /> : null}
             {loadingMore ? 'Loading' : `Load more · ${(total - items.length).toLocaleString('en-US')} left`}
           </button>
         </div>
       )}
 
-      <CrossVenueTable rows={crossRows} scanning={scanning} />
+      <CrossVenueTable pool={items} armed={status === 'ready' && !filling && !loadingMore} />
 
     </div>
+    </ChoreoCtx.Provider>
   )
 }

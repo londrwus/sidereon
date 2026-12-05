@@ -1,11 +1,12 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
-import { useInView, useReducedMotion } from 'motion/react'
+import { useReducedMotion } from 'motion/react'
 import { api, useBackend } from '@/lib/api'
 import { prob } from '@/lib/format'
 import type { ExploreResult, ExploreSort } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { deltaLabel, deltaTone, marketPath, MarketThumb } from './MarketThumb'
+import { usePauseOffscreen } from '../../motion/Loader'
 
 // ------------------------------------------------------------------------------------------------ cached explore
 
@@ -82,13 +83,18 @@ function shortTitle(q: string, max = 34) {
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t
 }
 
-/** Scrolling strip of the biggest 24h movers. Pauses on hover; static (scrollable) under reduced motion. */
+/**
+ * Scrolling strip of the biggest 24h movers (CSS .m-tape: composited transform, paused on hover, offscreen and on a
+ * hidden tab). Static, scrollable row under reduced motion. The first data fades in over the static placeholder.
+ */
 export const TickerTape = memo(function TickerTape({ className }: { className?: string }) {
   const { data } = useExplore({ sort: 'movers', limit: 16 })
   const reduce = useReducedMotion()
   const ref = useRef<HTMLDivElement>(null)
-  const visible = useInView(ref)
+  usePauseOffscreen(ref)
   const items = data?.markets ?? []
+  // Fade only when the placeholder was on screen first; a cached tape renders straight away.
+  const [placeholderShown] = useState(() => items.length === 0)
   const row = (dup: boolean) => (
     <ul className="flex shrink-0 items-center gap-8 pr-8" aria-hidden={dup || undefined}>
       {items.map((m) => (
@@ -112,24 +118,21 @@ export const TickerTape = memo(function TickerTape({ className }: { className?: 
       {items.length === 0 ? (
         <div className="flex h-full items-center gap-8 px-6">
           {Array.from({ length: 6 }, (_, i) => (
-            <span key={i} className="h-2.5 w-40 animate-pulse rounded bg-[#1C1B19] motion-reduce:animate-none" />
+            <span key={i} className="h-2.5 w-40 rounded bg-[#1C1B19]" />
           ))}
         </div>
       ) : reduce ? (
         <div className="flex h-full items-center overflow-x-auto px-6 [scrollbar-width:none]">{row(false)}</div>
       ) : (
-        <div className="ticker-track flex h-full w-max items-center hover:[animation-play-state:paused]" style={{
-            animation: `sidereon-ticker ${Math.max(40, items.length * 6)}s linear infinite`,
-            animationPlayState: visible ? undefined : 'paused',
-            willChange: 'transform',
-          }}>
-          {row(false)}
-          {row(true)}
+        <div className={cn('h-full', placeholderShown && 'm-fade-in')}>
+          <div className="m-tape flex h-full items-center" style={{ ['--m-tape-dur' as string]: `${Math.max(40, items.length * 6)}s` } as CSSProperties}>
+            {row(false)}
+            {row(true)}
+          </div>
         </div>
       )}
       <div className="pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-[#0B0A09] to-transparent" />
       <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#0B0A09] to-transparent" />
-      <style>{'@keyframes sidereon-ticker{from{transform:translateX(0)}to{transform:translateX(-50%)}}'}</style>
     </div>
   )
 })

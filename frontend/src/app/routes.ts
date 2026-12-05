@@ -1,21 +1,25 @@
+import { loader } from '@/lib/lazy'
+import { hasKnownHoldings } from '@/lib/mirror'
+
 // Screen chunk loaders, shared by the lazy() route elements and the hover/idle prefetchers so both hit one import().
+// Each remembers its module once loaded, so a route element for an already-loaded screen renders without suspending.
 export const screens = {
-  onboarding: () => import('./screens/Onboarding'),
-  portfolio: () => import('./screens/Portfolio'),
-  markets: () => import('./screens/Markets'),
-  marketDetail: () => import('./screens/MarketDetail'),
-  risk: () => import('./screens/Risk'),
-  ask: () => import('./screens/Ask'),
-  hedges: () => import('./screens/Hedges'),
-  accounts: () => import('./screens/Accounts'),
-  developers: () => import('./screens/Developers'),
+  onboarding: loader(() => import('./screens/Onboarding')),
+  portfolio: loader(() => import('./screens/Portfolio')),
+  markets: loader(() => import('./screens/Markets')),
+  marketDetail: loader(() => import('./screens/MarketDetail')),
+  risk: loader(() => import('./screens/Risk')),
+  ask: loader(() => import('./screens/Ask')),
+  hedges: loader(() => import('./screens/Hedges')),
+  accounts: loader(() => import('./screens/Accounts')),
+  developers: loader(() => import('./screens/Developers')),
 }
 
 export const overlays = {
-  palette: () => import('./components/CommandPalette'),
-  chat: () => import('./components/Chat'),
-  hedge: () => import('./components/HedgeTicket'),
-  attest: () => import('./components/AttestDialog'),
+  palette: loader(() => import('./components/CommandPalette')),
+  chat: loader(() => import('./components/Chat')),
+  hedge: loader(() => import('./components/HedgeTicket')),
+  attest: loader(() => import('./components/AttestDialog')),
 }
 
 const loaded = new Set<() => Promise<unknown>>()
@@ -38,6 +42,17 @@ export function loaderFor(pathname: string): (() => Promise<unknown>) | null {
   if (p === '/app/accounts') return screens.accounts
   if (p === '/app/developers') return screens.developers
   return null
+}
+
+/**
+ * Settles when the current /app path's screen module is in (or failed). main.tsx waits for it before the first
+ * render, so the route element renders synchronously instead of suspending a second time behind AppRoot's own.
+ */
+export function screenReady(pathname: string): Promise<unknown> {
+  const loads = [loaderFor(pathname)]
+  // /app shows onboarding instead of the portfolio when this browser has no holdings yet
+  if (/^\/app\/?$/.test(pathname) && !hasKnownHoldings()) loads.push(screens.onboarding)
+  return Promise.all(loads.map((load) => load?.().catch(() => undefined)))
 }
 
 /** Start downloading a route's chunk (nav hover/focus). */

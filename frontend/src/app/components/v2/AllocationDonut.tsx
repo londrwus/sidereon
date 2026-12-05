@@ -1,23 +1,22 @@
-import { memo, useMemo, useState } from 'react'
-import { useReducedMotion } from 'motion/react'
+import { memo, useMemo, useState, type CSSProperties } from 'react'
 import { Cell, Pie, PieChart } from 'recharts'
 import { usd } from '@/lib/format'
 import type { Holding } from '@/lib/types'
 import { allocation } from './alloc'
 import { cn } from '@/lib/utils'
+import { DrawIn, iVar } from '../../motion'
 
 export { ALLOC_GROUPS, allocation, groupOf, type AllocKey } from './alloc'
 
 /** Allocation donut with its legend (label + share); hover a slice or a legend row to focus it. */
 export const AllocationDonut = memo(function AllocationDonut({ holdings, size = 128, className }: { holdings: Holding[]; size?: number; className?: string }) {
   const rows = useMemo(() => allocation(holdings), [holdings])
-  const reduce = useReducedMotion()
   const [hover, setHover] = useState<string | null>(null)
-  const [animateIn, setAnimateIn] = useState(!reduce)
   const focus = rows.find((r) => r.key === hover)
   return (
     <div className={cn('flex items-center gap-6', className)}>
-      <div className="relative shrink-0" style={{ width: size, height: size }}>
+      {/* ring sweeps in and sectors fade in sequence (WAAPI, once per mount); legend rows follow */}
+      <DrawIn className="relative shrink-0" style={{ width: size, height: size }}>
         <PieChart width={size} height={size}>
           <Pie
             data={rows}
@@ -32,9 +31,7 @@ export const AllocationDonut = memo(function AllocationDonut({ holdings, size = 
             strokeWidth={2}
             startAngle={90}
             endAngle={-270}
-            isAnimationActive={animateIn}
-            onAnimationEnd={() => setAnimateIn(false)}
-            animationDuration={800}
+            isAnimationActive={false}
             onMouseEnter={(_, i) => setHover(rows[i]?.key ?? null)}
             onMouseLeave={() => setHover(null)}
           >
@@ -43,7 +40,7 @@ export const AllocationDonut = memo(function AllocationDonut({ holdings, size = 
             ))}
           </Pie>
         </PieChart>
-        <div className="pointer-events-none absolute inset-0 grid place-items-center text-center">
+        <div className="m-fade-in pointer-events-none absolute inset-0 grid place-items-center text-center" style={{ ['--m-delay' as string]: '360ms' } as CSSProperties}>
           {focus ? (
             <div>
               <div className="font-mono text-[13px] text-text-light tabular">{Math.round(focus.share * 100)}%</div>
@@ -55,14 +52,15 @@ export const AllocationDonut = memo(function AllocationDonut({ holdings, size = 
             </div>
           )}
         </div>
-      </div>
+      </DrawIn>
       <ul className="flex min-w-0 flex-1 flex-col gap-2.5">
-        {rows.map((r) => (
+        {rows.map((r, i) => (
           <li
             key={r.key}
+            style={iVar(i, { ['--m-delay' as string]: '160ms' } as CSSProperties)}
             onMouseEnter={() => setHover(r.key)}
             onMouseLeave={() => setHover(null)}
-            className={cn('flex items-center gap-2.5 text-[13px] transition-opacity', hover && hover !== r.key && 'opacity-50')}
+            className={cn('m-enter flex items-center gap-2.5 text-[13px] transition-opacity', hover && hover !== r.key && 'opacity-50')}
           >
             <span className="size-2 shrink-0 rounded-full" style={{ background: r.color }} />
             <span className="flex-1 truncate text-[#D6D1C9]">{r.label}</span>

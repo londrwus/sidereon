@@ -307,3 +307,21 @@ def test_markets_routes_with_colon_ids():
     assert client.get("/api/markets/kalshi:KXFED-26DEC-T4.25").status_code == 404
     assert client.get("/api/markets/polymarket:123/history", params={"interval": "1d"}).json() == [{"t": 1, "p": 0.5}]
     assert client.get("/api/markets/polymarket:123/history").json() == [{"t": 2, "p": 0.6}]
+
+
+def test_markets_search_batch_keeps_query_order_and_limits_size():
+    from app.api import markets
+    from app.deps import get_container
+
+    class C:
+        market_index = _StubIndex()
+
+    app = FastAPI()
+    app.include_router(markets.router, prefix="/api")
+    app.dependency_overrides[get_container] = lambda: C()
+    client = TestClient(app)
+    r = client.post("/api/markets/search/batch", json={"queries": ["fed cut", "bitcoin"], "limit": 8})
+    assert r.status_code == 200
+    assert [rows[0]["question"] for rows in r.json()] == ["hit for fed cut", "hit for bitcoin"]
+    assert client.post("/api/markets/search/batch", json={"queries": ["x"] * 17}).status_code == 422
+    assert client.post("/api/markets/search/batch", json={"queries": [""]}).status_code == 422

@@ -1,18 +1,18 @@
 // Small v2 building blocks shared by the Risk, Ask and Hedges screens (Pen App v2: o0fIEm / Hfqdq / RvbSV).
-import { useEffect, useRef, type ComponentProps, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import { animate, motion, useMotionValue, useReducedMotion, useTransform, type Variants } from 'motion/react'
 import { useNavigate } from 'react-router-dom'
-import { CircleNotchIcon } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
+import { DUR, EASE, Orbit, Reveal, STAGGER, useFlash } from '../motion'
 import { usePortfolio } from '../store/portfolio'
 
-export const EASE = [0.16, 1, 0.3, 1] as const
+export { EASE }
 
-/** Container + item variants: children enter 60 ms apart. */
-export const stagger: Variants = { hidden: {}, show: { transition: { staggerChildren: 0.06 } } }
+/** Container + item variants: children enter 40 ms apart (Pen "App motion v1", row 02). */
+export const stagger: Variants = { hidden: {}, show: { transition: { staggerChildren: STAGGER } } }
 export const rise: Variants = {
-  hidden: { opacity: 0, y: 10 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.45, ease: EASE } },
+  hidden: { opacity: 0, y: 12 },
+  show: { opacity: 1, y: 0, transition: { duration: DUR.enter, ease: EASE } },
 }
 
 export function Card({ className, children, ...rest }: ComponentProps<typeof motion.section>) {
@@ -39,25 +39,65 @@ export function CardTitle({ title, sub, right, className }: { title: ReactNode; 
   )
 }
 
+const lastShown = new Map<string, number>()
+
 /**
- * Animated number: tweens from the previous value whenever `value` changes. Driven by a motion value that
- * writes the span's text directly, so a tween costs zero React renders per frame.
+ * Animated number: counts in on mount, then tweens to every new `value`. A motion value writes the span's text
+ * directly, so a tween costs zero React renders per frame. `duration={0}` = follow instantly (slider drags).
  */
-export function Tween({ value, format, className, duration = 0.8 }: { value: number; format: (v: number) => string; className?: string; duration?: number }) {
+export function Tween({
+  value,
+  format,
+  className,
+  duration = 0.8,
+  enter,
+  delay = 0,
+  flash = false,
+  memoryKey,
+}: {
+  value: number
+  format: (v: number) => string
+  className?: string
+  /** seconds for changes after mount; 0 = jump */
+  duration?: number
+  /** seconds for the count-in on mount (default: `duration`, at least 0.6) */
+  enter?: number
+  /** seconds; staggers sibling tweens so they don't all write text in the same frames */
+  delay?: number
+  /** 600 ms up/down tint on live changes after mount */
+  flash?: boolean
+  /** remember the last shown value: a revisit counts from it (or not at all when unchanged) */
+  memoryKey?: string
+}) {
   const reduce = useReducedMotion()
-  const mv = useMotionValue(reduce ? value : value * 0.9)
+  const ref = useRef<HTMLSpanElement>(null)
+  const remembered = memoryKey !== undefined ? lastShown.get(memoryKey) : undefined
+  const mv = useMotionValue(reduce || !Number.isFinite(value) ? value : (remembered ?? value * 0.92))
+  const mounted = useRef(false)
   const fmt = useRef(format)
-  fmt.current = format
+  useLayoutEffect(() => {
+    fmt.current = format
+  })
   const text = useTransform(mv, (v) => fmt.current(v))
   useEffect(() => {
-    if (reduce || mv.get() === value) {
+    const first = !mounted.current
+    mounted.current = true
+    if (memoryKey !== undefined) lastShown.set(memoryKey, value)
+    const d = first ? (enter ?? Math.max(0.6, duration)) : duration
+    if (reduce || !Number.isFinite(value) || mv.get() === value || d <= 0) {
       mv.jump(value)
       return
     }
-    const c = animate(mv, value, { duration, ease: EASE })
+    const c = animate(mv, value, { duration: Math.min(d, DUR.data), delay: first ? delay : 0, ease: EASE })
     return () => c.stop()
-  }, [value, duration, reduce, mv])
-  return <motion.span className={cn('tabular', className)}>{text}</motion.span>
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, reduce, mv, memoryKey])
+  useFlash(ref, value, flash)
+  return (
+    <motion.span ref={ref} className={cn('tabular', className)}>
+      {text}
+    </motion.span>
+  )
 }
 
 export function Kpi({ label, value, sub, tone = 'light', loading, className }: { label: ReactNode; value: ReactNode; sub?: ReactNode; tone?: 'light' | 'gold' | 'down' | 'up' | 'dim'; loading?: boolean; className?: string }) {
@@ -65,20 +105,44 @@ export function Kpi({ label, value, sub, tone = 'light', loading, className }: {
   return (
     <Card className={cn('flex min-w-0 flex-col gap-2 p-4', className)}>
       <Label className="truncate">{label}</Label>
-      {loading ? <Skel className="h-[30px] w-28" /> : <div className={cn('truncate font-display text-[30px] leading-none', color)}>{value}</div>}
+      <Reveal ready={!loading} skeleton={<Skel className="h-[30px] w-28" />}>
+        <div className={cn('truncate font-display text-[30px] leading-none transition-colors duration-[240ms]', color)}>{value}</div>
+      </Reveal>
       {sub && <div className="truncate text-[11.5px] text-[#8C8880]">{sub}</div>}
     </Card>
   )
 }
 
-export function Skel({ className }: { className?: string }) {
-  return <div className={cn('animate-pulse rounded-md bg-[#1F1D1B]', className)} />
+/** Static skeleton block (no pulse loop); content crossfades in over it with <Reveal>. */
+export function Skel({ className, style }: { className?: string; style?: CSSProperties }) {
+  return <div className={cn('rounded-md bg-[#1F1D1B]', className)} style={style} />
 }
+
+/**
+ * The active segment's background in a small tab bar / segmented control: one shared-layout element per group that
+ * slides (transform only) to the selected option. Render it inside the selected `relative` option of an `isolate`
+ * container; the label paints above it.
+ */
+export function SegIndicator({ group, className, radius = 7 }: { group: string; className?: string; radius?: number }) {
+  return (
+    <motion.span
+      layoutId={group}
+      aria-hidden
+      className={cn('absolute inset-0 -z-10 bg-[#2A2826] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]', className)}
+      style={{ borderRadius: radius }}
+      transition={{ duration: DUR.ui, ease: EASE }}
+    />
+  )
+}
+
+/** A stable layoutId for one SegIndicator group. */
+export const useSegGroup = () => `seg-${useId()}`
 
 /** Mono segmented control (30D / 90D / 1Y, 25% / 50% / 100%). Radius 8, never pills. */
 export function Segmented<T extends string | number>({ value, options, onChange, label, className }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label?: string; className?: string }) {
+  const group = useSegGroup()
   return (
-    <div role="radiogroup" aria-label={label} className={cn('inline-flex items-center gap-1 rounded-[10px] border border-[#2A2724] bg-[#121110] p-1', className)}>
+    <div role="radiogroup" aria-label={label} className={cn('isolate inline-flex items-center gap-1 rounded-[10px] border border-[#2A2724] bg-[#121110] p-1', className)}>
       {label && <span className="px-2 font-mono text-[10px] tracking-[0.08em] text-[#6B6862] uppercase">{label}</span>}
       {options.map((o) => (
         <button
@@ -86,8 +150,9 @@ export function Segmented<T extends string | number>({ value, options, onChange,
           role="radio"
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
-          className={cn('h-7 rounded-[7px] px-2.5 font-mono text-[11.5px] transition-colors', value === o.value ? 'bg-[#2A2826] text-text-light shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]' : 'text-[#8C8880] hover:text-text-light')}
+          className={cn('relative h-7 rounded-[7px] px-2.5 font-mono text-[11.5px] transition-colors', value === o.value ? 'text-text-light' : 'text-[#8C8880] hover:text-text-light')}
         >
+          {value === o.value && <SegIndicator group={group} />}
           {o.label}
         </button>
       ))}
@@ -95,8 +160,9 @@ export function Segmented<T extends string | number>({ value, options, onChange,
   )
 }
 
-export function Spinner({ className }: { className?: string }) {
-  return <CircleNotchIcon className={cn('size-4 animate-spin', className)} />
+/** Loading mark (the astrolabe Orbit). Mount it only while loading. `size` in px or a CSS length (default 1em). */
+export function Spinner({ className, size, label }: { className?: string; size?: number | string; label?: string }) {
+  return <Orbit size={size} label={label} className={className} />
 }
 
 /** Shown instead of a screen's analytics when there is nothing to analyse yet. */

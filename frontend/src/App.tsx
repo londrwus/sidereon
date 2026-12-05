@@ -1,14 +1,14 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { Suspense, useEffect } from 'react'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { lazyFrom } from '@/lib/lazy'
+import { isAppPath, loadApp, loadLanding } from './routeLoaders'
 
-const loadLanding = () => import('@/landing/LandingPage')
-const loadApp = () => import('@/app/AppRoot')
-const LandingPage = lazy(loadLanding)
-const AppRoot = lazy(loadApp)
+const LandingPage = lazyFrom(loadLanding, (m) => m.default)
+const AppRoot = lazyFrom(loadApp, (m) => m.default)
 
 // On /app, start /health + /portfolio as soon as the (small) api chunk is in, instead of after the AppRoot chunk
 // graph has downloaded and evaluated. prefetchBoot() is idempotent and AppRoot's boot() reuses its request.
-if (typeof window !== 'undefined' && /^\/app(\/|$)/.test(window.location.pathname)) {
+if (typeof window !== 'undefined' && isAppPath(window.location.pathname)) {
   void import('@/lib/api').then((m) => m.prefetchBoot()).catch(() => undefined)
   void loadApp().catch(() => undefined)
 }

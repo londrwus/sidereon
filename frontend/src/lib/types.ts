@@ -1,7 +1,9 @@
 // Mirror of docs/ARCHITECTURE.md "Domain shapes". Keep in sync with backend/app/domain/models.py.
 
 export type AssetClass = 'equity' | 'etf' | 'crypto' | 'stablecoin' | 'cash' | 'prediction' | 'other'
-export type Provider = 'solana' | 'trading212' | 'ibkr' | 'csv' | 'coingecko' | 'evm' | 'manual' | 'demo' | 'polymarket'
+export type Provider =
+  | 'solana' | 'trading212' | 'ibkr' | 'csv' | 'coingecko' | 'evm' | 'manual' | 'demo' | 'polymarket'
+  | 'alpaca' | 'tradier' | 'etoro' | 'bitcoin' | 'binance' | 'coinbase' | 'kraken' | 'okx' | 'bybit'
 export type Venue = 'polymarket' | 'kalshi' | 'dflow' | 'jupiter' | 'phoenix'
 export type Severity = 'low' | 'moderate' | 'high'
 
@@ -129,7 +131,7 @@ export interface Simulation {
   prob_loss_10pct: number
   prob_gain: number
   event_contributions: { market_id: string; question: string; cvar_share: number }[]
-  engine: 'rust' | 'numpy' | 'browser'
+  engine: 'rust' | 'numpy' | 'browser' | 'wasm'
   elapsed_ms: number
 }
 
@@ -269,9 +271,63 @@ export interface ValuePoint {
   value_usd: number
 }
 
+/** Category art variants: 'sm' 256 px wide (chips, thumbs), 'md' 480 px (cards), 'full' 1200 px (large heroes). */
+export type CategoryImageSize = 'sm' | 'md' | 'full'
+
 /** Category fallback art (public-domain paintings) for markets without an image. */
-export function categoryImage(category?: string | null): string {
+export function categoryImage(category?: string | null, size: CategoryImageSize = 'full'): string {
   const keys: CategoryKey[] = ['politics', 'economy', 'crypto', 'tech', 'geopolitics', 'sports', 'culture', 'other']
   const k = keys.includes(category as CategoryKey) ? (category as CategoryKey) : 'other'
-  return `/assets/categories/${k}.webp`
+  return size === 'full' ? `/assets/categories/${k}.webp` : `/assets/categories/${size}/${k}.webp`
+}
+
+// ------------------------------------------------------------------------------------------- connectors gallery
+// GET /api/accounts/providers (backend/app/providers/portfolio/connectors.py ConnectorSpec.as_dict)
+
+/** Declaration merge: last sync's summary of what was hidden ("4 dust, 120 spam tokens hidden"). */
+export interface Account {
+  note?: string | null
+}
+
+/** Declaration merge: the generic connect shape, the connector's form fields by name (never echoed back). */
+export interface ConnectRequest {
+  credentials?: Record<string, string>
+}
+
+export type ConnectorKind = 'broker' | 'wallet' | 'exchange'
+export type ConnectorFieldType = 'text' | 'password' | 'textarea' | 'select'
+
+export interface ConnectorField {
+  name: string
+  label: string
+  type: ConnectorFieldType
+  secret: boolean
+  help: string
+  required: boolean
+  options?: string[]
+  placeholder?: string
+  default?: string
+}
+
+export interface ConnectorSpec {
+  key: Provider
+  kind: ConnectorKind
+  label: string
+  /** remote logo URL from the backend; the UI uses local assets / monograms instead */
+  logo?: string | null
+  fields: ConnectorField[]
+  instructions: string
+  docs_url?: string | null
+  free: boolean
+}
+
+// ------------------------------------------------------------------------------------------- first paint
+/** GET /api/overview: portfolio, top events, the simulation and the value history in one round trip. */
+export interface Overview {
+  portfolio: Portfolio
+  events: EventRisk[]
+  simulation: Simulation | null
+  /** may be empty when the price series was slow: fetch /portfolio/history then */
+  history: ValuePoint[]
+  elapsed_ms: number
 }

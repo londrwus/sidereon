@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { NavLink, Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   BellIcon,
@@ -36,6 +37,10 @@ import { WalletButton } from './WalletButton'
 import { useNarrow } from './kit'
 import { prefetchRoute } from '../routes'
 import { TickerTape, useLiveCount } from './v2/TickerTape'
+import { NavInk } from '../motion/Route'
+import { LivePulse } from '../motion/Loader'
+import { useFlash } from '../motion/Ticker'
+import { iVar } from '../motion/tokens'
 import { deltaLabel, deltaTone, marketPath, MarketThumb } from './v2/MarketThumb'
 
 export const NAV = [
@@ -57,7 +62,7 @@ export function DataSourceBadge({ className }: { className?: string }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span className={cn('eyebrow inline-flex cursor-default items-center gap-1.5 rounded-md border border-[#4A3A22] bg-[#1C1915] px-2 py-1 text-[9.5px] text-gold-light', className)}>
+        <span className={cn('m-fade-in eyebrow inline-flex cursor-default items-center gap-1.5 rounded-md border border-[#4A3A22] bg-[#1C1915] px-2 py-1 text-[9.5px] text-gold-light', className)}>
           <span className="size-1.5 rounded-full bg-gold" />
           {offline ? 'Offline demo data' : 'Partial demo data'}
         </span>
@@ -71,14 +76,26 @@ export function DataSourceBadge({ className }: { className?: string }) {
   )
 }
 
+/** The index size; a live change gets the 600 ms up/down tint (never on mount). */
+function LiveNumber({ n }: { n: number }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  useFlash(ref, n)
+  return (
+    <span ref={ref} className="tabular">
+      {num(n)}
+    </span>
+  )
+}
+
 function LiveCount({ className }: { className?: string }) {
   const n = useLiveCount()
   const offline = useBackend((s) => s.mode === 'offline')
   if (!n) return null
   return (
-    <Link to="/app/markets" className={cn('inline-flex items-center gap-1.5 font-mono text-[11px] text-text-dim transition-colors hover:text-text-light', className)}>
-      <span className={cn('size-1.5 rounded-full', offline ? 'bg-gold' : 'bg-up')} />
-      <span className="tabular">{num(n)}</span> {offline ? 'demo' : 'live'}
+    <Link to="/app/markets" className={cn('m-fade-in inline-flex items-center gap-1.5 font-mono text-[11px] text-text-dim transition-colors hover:text-text-light', className)}>
+      {offline ? <span className="size-1.5 rounded-full bg-gold" /> : <LivePulse label={null} className="text-up" dotClassName="size-1.5" />}
+      <LiveNumber n={n} />{' '}
+      {offline ? 'demo' : 'live'}
     </Link>
   )
 }
@@ -89,9 +106,9 @@ function Bell() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button aria-label="Alerts" className="relative grid size-9 place-items-center rounded-lg border border-[#2A2724] bg-[#161514] text-[#BDB8AF] transition-colors hover:text-text-light">
+        <button aria-label="Alerts" className="m-press m-tint relative grid size-9 place-items-center rounded-lg border border-[#2A2724] bg-[#161514] text-[#BDB8AF] hover:text-text-light">
           <BellIcon className="size-4" />
-          {moved.length > 0 && <span className="absolute top-2 right-2 size-1.5 rounded-full bg-gold" />}
+          {moved.length > 0 && <span className="m-fade-in absolute top-2 right-2 size-1.5 rounded-full bg-gold" />}
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[340px] border-[#2A2724] bg-[#161514] p-0">
@@ -101,8 +118,8 @@ function Bell() {
         </div>
         {moved.length ? (
           <ul className="max-h-80 overflow-y-auto py-1">
-            {moved.map((e) => (
-              <li key={e.market.id}>
+            {moved.map((e, i) => (
+              <li key={e.market.id} className="m-enter" style={iVar(i, { ['--m-delay' as string]: '60ms' })}>
                 <Link to={marketPath(e.market.id)} className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-white/[0.03]">
                   <MarketThumb market={e.market} size={30} />
                   <span className="min-w-0 flex-1 truncate text-[12.5px] text-[#D6D1C9]">{e.market.question}</span>
@@ -115,7 +132,7 @@ function Bell() {
             ))}
           </ul>
         ) : (
-          <div className="px-4 py-6 text-center text-[12.5px] text-text-dim">Quiet day. Nothing that touches your holdings moved more than a point.</div>
+          <div className="m-fade-in px-4 py-6 text-center text-[12.5px] text-text-dim">Quiet day. Nothing that touches your holdings moved more than a point.</div>
         )}
       </PopoverContent>
     </Popover>
@@ -133,7 +150,7 @@ function AvatarMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button aria-label="Account menu" className="size-9 shrink-0 overflow-hidden rounded-full ring-1 ring-[#E3C79A]/35 transition-shadow hover:ring-[#E3C79A]/70">
+        <button aria-label="Account menu" className="m-press size-9 shrink-0 overflow-hidden rounded-full ring-1 ring-[#E3C79A]/35 hover:ring-[#E3C79A]/70">
           <img src="/assets/app/avatar.webp" alt="" className="size-full object-cover" />
         </button>
       </DropdownMenuTrigger>
@@ -182,6 +199,7 @@ function AvatarMenu() {
 
 function TopBar() {
   const setPalette = useUi((s) => s.setPalette)
+  const { pathname } = useLocation()
   return (
     <header className="sticky top-0 z-40 bg-[#0E0D0C]">
       <div className="border-b border-[#2A2724]">
@@ -189,7 +207,7 @@ function TopBar() {
           <Link to="/app" className="text-text-light" aria-label="Sidereon home">
             <Logo size={20} markClassName="text-gold" className="text-[15px]" />
           </Link>
-          <nav className="ml-4 hidden h-full items-stretch gap-1 md:flex lg:ml-10">
+          <nav className="relative ml-4 hidden h-full items-stretch gap-1 md:flex lg:ml-10">
             {NAV.map((n) => (
               <NavLink
                 key={n.to}
@@ -200,19 +218,20 @@ function TopBar() {
                 className={({ isActive }) =>
                   cn(
                     'relative flex items-center px-3 text-[14px] transition-colors lg:px-4',
-                    isActive ? 'font-medium text-text-light after:absolute after:inset-x-2 after:bottom-0 after:h-[2px] after:rounded-full after:bg-gold-light' : 'text-text-dim hover:text-text-light',
+                    isActive ? 'font-medium text-text-light' : 'text-text-dim hover:text-text-light',
                   )
                 }
               >
                 {n.label}
               </NavLink>
             ))}
+            <NavInk activeKey={pathname} />
           </nav>
           <div className="ml-auto flex items-center gap-2 sm:gap-3">
             <DataSourceBadge className="hidden xl:inline-flex" />
             <button
               onClick={() => setPalette(true)}
-              className="hidden h-9 w-[240px] items-center gap-2.5 rounded-lg border border-[#2A2724] bg-[#161514] px-3 text-left transition-colors hover:border-[#3A3835] lg:flex xl:w-[320px]"
+              className="m-press hidden h-9 w-[240px] items-center gap-2.5 rounded-lg border border-[#2A2724] bg-[#161514] px-3 text-left hover:border-[#3A3835] lg:flex xl:w-[320px]"
             >
               <MagnifyingGlassIcon className="size-[15px] text-text-dim" />
               <span className="flex-1 truncate text-[13px] text-[#6B6862]">Search markets, tickers, events</span>
@@ -221,7 +240,7 @@ function TopBar() {
             <button
               onClick={() => setPalette(true)}
               aria-label="Search"
-              className="grid size-9 place-items-center rounded-lg border border-[#2A2724] bg-[#161514] text-[#BDB8AF] lg:hidden"
+              className="m-press m-tint grid size-9 place-items-center rounded-lg border border-[#2A2724] bg-[#161514] text-[#BDB8AF] lg:hidden"
             >
               <MagnifyingGlassIcon className="size-4" />
             </button>
@@ -239,9 +258,10 @@ function TopBar() {
 }
 
 function MobileNav() {
+  const { pathname } = useLocation()
   return (
     <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-[#2A2724] bg-[#0E0D0C] pb-[env(safe-area-inset-bottom)] md:hidden">
-      <div className="grid grid-cols-5">
+      <div className="relative grid grid-cols-5">
         {NAV.map((n) => (
           <NavLink
             key={n.to}
@@ -249,28 +269,33 @@ function MobileNav() {
             end={'end' in n ? n.end : false}
             onPointerDown={() => prefetchRoute(n.to)}
             onFocus={() => prefetchRoute(n.to)}
-            className={({ isActive }) => cn('flex flex-col items-center gap-1 pt-2.5 pb-2 text-[10.5px] transition-colors', isActive ? 'text-text-light' : 'text-text-dim')}
+            className={({ isActive }) => cn('m-press flex flex-col items-center gap-1 pt-2.5 pb-2 text-[10.5px]', isActive ? 'text-text-light' : 'text-text-dim')}
           >
             {({ isActive }) => (
               <>
-                <n.icon className="size-[20px]" weight={isActive ? 'fill' : 'regular'} />
+                <n.icon
+                  className={cn('size-[20px] transition-[translate,color] duration-[240ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none', isActive && '-translate-y-px text-gold-light')}
+                  weight={isActive ? 'fill' : 'regular'}
+                />
                 {n.label}
               </>
             )}
           </NavLink>
         ))}
+        <NavInk activeKey={pathname} inset={24} className="top-0 bottom-auto" />
       </div>
     </nav>
   )
 }
 
-export function Shell() {
+/** `enter`: the app fades in over the splash it replaces (Gate sets it once a splash was on screen). */
+export function Shell({ enter = false }: { enter?: boolean }) {
   const { pathname } = useLocation()
   // Mounted only at md+ (not just CSS-hidden): on phones it would still poll, fetch thumbnails and animate.
   const desktop = !useNarrow(767)
   const tape = desktop && !/^\/app\/(ask|developers|accounts)/.test(pathname)
   return (
-    <div className="min-h-dvh bg-[#0E0D0C] pb-20 md:pb-0">
+    <div className={cn('min-h-dvh bg-[#0E0D0C] pb-20 md:pb-0', enter && 'm-fade-in')} style={enter ? { animationDuration: '360ms' } : undefined}>
       <TopBar />
       {tape && <TickerTape className="hidden md:block" />}
       <div className="flex justify-center pt-3 sm:hidden">

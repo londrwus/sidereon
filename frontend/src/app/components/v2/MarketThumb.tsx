@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react'
 import type { Market, Venue } from '@/lib/types'
-import { categoryImage } from '@/lib/types'
+import { categoryImage, type CategoryImageSize } from '@/lib/types'
 import { sizedImage } from '@/lib/img'
 import { cn } from '@/lib/utils'
 
@@ -33,12 +33,35 @@ const ALIASES: [RegExp, string][] = [
 ]
 
 /** Category painting for a market, mapping legacy/free-form categories onto the eight art keys. */
-export function categoryArt(category?: string | null): string {
-  const direct = categoryImage(category)
+export function categoryArt(category?: string | null, size: CategoryImageSize = 'full'): string {
+  const direct = categoryImage(category, size)
   if (!category || !direct.endsWith('/other.webp') || category === 'other') return direct
   const hit = ALIASES.find(([re]) => re.test(category))
-  return categoryImage(hit ? hit[1] : 'other')
+  return categoryImage(hit ? hit[1] : 'other', size)
 }
+
+/**
+ * The image src and its fallback chain: the resized copy (/api/img), then the original URL (backend down or mock
+ * mode), then the category painting.
+ */
+function useArtSrc(market: ThumbMarket, cssPx: number, artSize: CategoryImageSize) {
+  const fallback = categoryArt(market.category, artSize)
+  const primary = market.image ? sizedImage(market.image, cssPx) : fallback
+  const [src, setSrc] = useState(primary)
+  useEffect(() => setSrc(primary), [primary])
+  const onError = () => {
+    if (market.image && src !== market.image && src !== fallback) setSrc(market.image)
+    else if (src !== fallback) setSrc(fallback)
+  }
+  return { src, fallback, onError }
+}
+
+/**
+ * Images fade in once decoded (opacity only). The flag is a DOM attribute written in onLoad, so loading 300 card
+ * images never re-renders a card; a later src swap (fallback chain) keeps it, so nothing blinks.
+ */
+const IMG_FADE = 'opacity-0 transition-opacity duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] data-[loaded]:opacity-100 motion-reduce:transition-none'
+const markLoaded = (e: SyntheticEvent<HTMLImageElement>) => e.currentTarget.setAttribute('data-loaded', '')
 
 /** Kalshi questions sometimes carry markdown bold markers. */
 export function cleanQuestion(q: string) {
@@ -60,10 +83,7 @@ export function MarketThumb({
   /** 'low' for decorative copies (e.g. the ticker's duplicated row) so they never compete with content images */
   priority?: 'low' | 'auto' | 'high'
 }) {
-  const fallback = categoryArt(market.category)
-  const primary = market.image ? sizedImage(market.image, size) : fallback
-  const [src, setSrc] = useState(primary)
-  useEffect(() => setSrc(primary), [primary])
+  const { src, fallback, onError } = useArtSrc(market, size, size <= 72 ? 'sm' : 'md')
   return (
     <span
       className={cn('relative inline-block shrink-0 overflow-hidden bg-[#1C1B19] ring-1 ring-white/8', className)}
@@ -77,29 +97,44 @@ export function MarketThumb({
         loading="lazy"
         decoding="async"
         fetchPriority={priority}
-        onError={() => src !== fallback && setSrc(fallback)}
-        className="size-full object-cover"
+        onError={onError}
+        onLoad={markLoaded}
+        className={cn('size-full object-cover', IMG_FADE)}
         style={artStyle(market, src === fallback, 0.6)}
       />
     </span>
   )
 }
 
-/** Header art for a market: its image, else the category painting; falls back on load errors. */
-export function MarketArt({ market, className, imgClassName, width = 480 }: { market: ThumbMarket; className?: string; imgClassName?: string; width?: number }) {
-  const fallback = categoryArt(market.category)
-  const primary = market.image ? sizedImage(market.image, width) : fallback
-  const [src, setSrc] = useState(primary)
-  useEffect(() => setSrc(primary), [primary])
+/**
+ * Header art for a market: its image, else the category painting; falls back on load errors. `width` is the CSS width
+ * it is shown at (picks the resized copy). `priority="high"` loads it eagerly (above-the-fold hero art).
+ */
+export function MarketArt({
+  market,
+  className,
+  imgClassName,
+  width = 480,
+  priority = 'auto',
+}: {
+  market: ThumbMarket
+  className?: string
+  imgClassName?: string
+  width?: number
+  priority?: 'low' | 'auto' | 'high'
+}) {
+  const { src, fallback, onError } = useArtSrc(market, width, width <= 400 ? 'md' : 'full')
   return (
     <div className={cn('relative overflow-hidden bg-[#1C1B19]', className)}>
       <img
         src={src}
         alt=""
-        loading="lazy"
+        loading={priority === 'high' ? 'eager' : 'lazy'}
         decoding="async"
-        onError={() => src !== fallback && setSrc(fallback)}
-        className={cn('size-full object-cover', imgClassName)}
+        fetchPriority={priority}
+        onError={onError}
+        onLoad={markLoaded}
+        className={cn('size-full object-cover', IMG_FADE, imgClassName)}
         style={artStyle(market, src === fallback, 0.35)}
       />
     </div>
@@ -151,7 +186,7 @@ export function DeltaChip({ pts, className }: { pts: number | null | undefined; 
   )
 }
 
-/** Returns 'up' | 'down' for ~1.4s after the value changes (live flash), else null. */
+/** Returns 'up' | 'down' for one flash (~600 ms) after the value changes live, else null. Never on mount. */
 export function useFlash(value: number | null | undefined): 'up' | 'down' | null {
   const prev = useRef(value)
   const [flash, setFlash] = useState<'up' | 'down' | null>(null)
@@ -160,14 +195,18 @@ export function useFlash(value: number | null | undefined): 'up' | 'down' | null
     prev.current = value
     if (p == null || value == null || Math.abs(value - p) < 0.0005) return
     setFlash(value > p ? 'up' : 'down')
-    const t = setTimeout(() => setFlash(null), 1400)
+    const t = setTimeout(() => setFlash(null), 650)
     return () => clearTimeout(t)
   }, [value])
   return flash
 }
 
+/**
+ * Live tick on a number: a 600 ms up/down tint behind it (motion.css .m-flash, opacity of a pseudo-element only) and
+ * the text tinted while it plays, then eased back. Nothing animates on mount or when the value is unchanged.
+ */
 export function flashClass(f: 'up' | 'down' | null) {
-  return f === 'up' ? 'text-up! transition-none' : f === 'down' ? 'text-down! transition-none' : 'transition-colors duration-1000'
+  return f === 'up' ? 'm-flash m-flash-up text-up! transition-none' : f === 'down' ? 'm-flash m-flash-down text-down! transition-none' : 'transition-colors duration-500'
 }
 
 export function marketPath(id: string) {

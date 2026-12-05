@@ -1,8 +1,10 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { api, useBackend } from '@/lib/api'
+import { api, fetchOverview, useBackend } from '@/lib/api'
+import { engineReadyFor, useEngine } from '@/lib/engine'
+import { portfolioKeyNow } from '../hooks/useWhatIf'
 import { usePortfolio } from './portfolio'
-import type { AllocationSuggestion, Brief, EventRisk, Simulation } from '@/lib/types'
+import type { AllocationSuggestion, Brief, EventRisk, Simulation, ValuePoint } from '@/lib/types'
 
 type Status = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -43,15 +45,19 @@ interface RiskState {
   briefStatus: Status
   hedges: PlacedHedge[]
   receipts: Receipt[]
-  scenario: Record<string, Forced>
-  scenarioSim: Simulation | null
-  scenarioStatus: Status
+  /** Risk screen scenario: market id -> probability of YES (1 = forced YES, 0 = forced NO) */
+  scenario: Record<string, number>
   refresh: () => Promise<void>
+  /** events + simulation (+ the 1M value history) from GET /overview in one request */
+  loadOverview: () => Promise<void>
   loadEvents: () => Promise<void>
   simulate: (horizon?: number) => Promise<void>
+  /** switch horizon: computed in the browser when the what-if engine is ready, from the server otherwise */
+  setHorizon: (horizon: number) => void
+  /** a simulation computed in the browser (WebAssembly) for the current portfolio and `horizon` */
+  adoptSimulation: (sim: Simulation) => void
   prefetchHorizons: () => void
-  setScenario: (marketId: string, v: Forced | null) => void
-  runScenario: () => Promise<void>
+  setScenario: (marketId: string, p: number | null) => void
   loadAllocation: () => Promise<void>
   loadBrief: () => Promise<void>
   addHedge: (h: PlacedHedge) => void
@@ -61,7 +67,7 @@ interface RiskState {
 
 /** One path count for every simulation, so the portfolio and event screens quote the same futures. */
 export const SIM_PATHS = 20000
-export const HORIZONS = [30, 90, 365] as const
+export const HORIZONS = [30, 90, 180, 365] as const
 
 let simSeq = 0
 /** horizons with a prefetch in flight or queued, so repeated prefetchHorizons() calls don't duplicate sims */
@@ -81,9 +87,6 @@ function whenIdle(fn: () => void) {
   if (w.requestIdleCallback) w.requestIdleCallback(fn, { timeout: 2500 })
   else setTimeout(fn, 400)
 }
-let scenarioSeq = 0
-let scenarioCtrl: AbortController | null = null
-let scenarioTimer: ReturnType<typeof setTimeout> | null = null
 
 export const useRisk = create<RiskState>()(
   persist(
@@ -101,15 +104,34 @@ export const useRisk = create<RiskState>()(
       hedges: [],
       receipts: [],
       scenario: {},
-      scenarioSim: null,
-      scenarioStatus: 'idle',
 
       refresh: async () => {
         const key = holdingsKey()
         if (key === null || key !== simsKey) set({ sims: {} })
         simsKey = key
-        await Promise.all([get().loadEvents(), get().simulate(), get().loadAllocation(), get().loadBrief()])
-        if (Object.keys(get().scenario).length) void get().runScenario()
+        await Promise.all([get().loadOverview(), get().loadAllocation(), get().loadBrief()])
+      },
+
+      loadOverview: async () => {
+        const h = get().horizon
+        const seq = ++simSeq
+        set({ eventsStatus: get().events.length ? 'ready' : 'loading', simStatus: 'loading' })
+        // Registered before the first await, so the portfolio store's own 1M history request reuses this one.
+        let gotHistory: (pts: ValuePoint[] | null) => void = () => undefined
+        usePortfolio.getState().adoptHistory('1M', new Promise<ValuePoint[] | null>((r) => (gotHistory = r)))
+        try {
+          const o = await fetchOverview({ events: 12, horizon_days: h, range: '1M' })
+          gotHistory(o.history)
+          usePortfolio.getState().adoptPortfolio(o.portfolio)
+          set({ events: o.events, eventsStatus: 'ready' })
+          const sim = o.simulation
+          if (sim) set((s) => ({ sims: { ...s.sims, [h]: sim } }))
+          if (seq === simSeq) set(sim && get().horizon === h ? { simulation: sim, simStatus: 'ready' } : { simStatus: get().simulation ? 'ready' : 'idle' })
+        } catch {
+          gotHistory(null)
+          // Older backend without /overview: the separate calls.
+          await Promise.all([get().loadEvents(), seq === simSeq ? get().simulate() : undefined])
+        }
       },
 
       loadEvents: async () => {
@@ -136,8 +158,28 @@ export const useRisk = create<RiskState>()(
         }
       },
 
+      setHorizon: (h) => {
+        if (h === get().horizon) return
+        const cached = get().sims[h]
+        if (engineReadyFor(portfolioKeyNow())) {
+          ++simSeq // a server answer for the old horizon must not land on top
+          set({ horizon: h, simStatus: 'ready', ...(cached ? { simulation: cached } : {}) })
+          return
+        }
+        void get().simulate(h)
+      },
+
+      adoptSimulation: (sim) => {
+        if (sim.horizon_days !== get().horizon) return
+        const prev = get().sims[sim.horizon_days]
+        if (prev === sim) return
+        set((s) => ({ simulation: sim, simStatus: 'ready', sims: { ...s.sims, [sim.horizon_days]: sim } }))
+      },
+
       prefetchHorizons: () => {
-        // Other horizons are a nicety: fetch them when the main thread is idle, not alongside first paint.
+        // Other horizons are a nicety: fetch them when the main thread is idle, not alongside first paint. Not
+        // needed at all when the in-browser engine runs (every horizon is a ~10 ms local simulation then).
+        if (useBackend.getState().mode === 'live' && useEngine.getState().status !== 'failed') return
         for (const h of HORIZONS) {
           if (get().sims[h] || h === get().horizon || prefetching.has(h)) continue
           prefetching.add(h)
@@ -155,32 +197,11 @@ export const useRisk = create<RiskState>()(
         }
       },
 
-      setScenario: (marketId, v) => {
+      setScenario: (marketId, p) => {
         const next = { ...get().scenario }
-        if (v) next[marketId] = v
-        else delete next[marketId]
+        if (p == null) delete next[marketId]
+        else next[marketId] = Math.min(1, Math.max(0, p))
         set({ scenario: next })
-        if (scenarioTimer) clearTimeout(scenarioTimer)
-        scenarioTimer = setTimeout(() => void get().runScenario(), 140)
-      },
-
-      runScenario: async () => {
-        const forced = get().scenario
-        const seq = ++scenarioSeq
-        scenarioCtrl?.abort()
-        if (!Object.keys(forced).length) {
-          set({ scenarioSim: null, scenarioStatus: 'idle' })
-          return
-        }
-        scenarioCtrl = new AbortController()
-        set({ scenarioStatus: 'loading' })
-        const prob_overrides = Object.fromEntries(Object.entries(forced).map(([id, v]) => [id, v === 'yes' ? 1 : 0]))
-        try {
-          const sim = await api.simulate({ horizon_days: get().horizon, paths: 8000, prob_overrides }, scenarioCtrl.signal)
-          if (seq === scenarioSeq) set({ scenarioSim: sim, scenarioStatus: 'ready' })
-        } catch {
-          if (seq === scenarioSeq) set({ scenarioStatus: get().scenarioSim ? 'ready' : 'error' })
-        }
       },
 
       loadAllocation: async () => {
@@ -214,12 +235,10 @@ export const useRisk = create<RiskState>()(
           allocation: [],
           brief: null,
           scenario: {},
-          scenarioSim: null,
           eventsStatus: 'idle',
           simStatus: 'idle',
           allocStatus: 'idle',
           briefStatus: 'idle',
-          scenarioStatus: 'idle',
         })
       },
     }),

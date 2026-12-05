@@ -1,6 +1,5 @@
 import { memo } from 'react'
 import { Link } from 'react-router-dom'
-import { motion, useReducedMotion } from 'motion/react'
 import { compactUsd, prob, usd, VENUE_LABEL } from '@/lib/format'
 import type { Market } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -14,21 +13,35 @@ export interface CardImpact {
   outcome?: 'YES' | 'NO'
 }
 
-export const MarketCard = memo(function MarketCard({ market: m, impact, className }: { market: Market; impact?: CardImpact | null; className?: string }) {
+export const MarketCard = memo(function MarketCard({
+  market: m,
+  impact,
+  className,
+  artPriority = 'auto',
+  grow = false,
+}: {
+  market: Market
+  impact?: CardImpact | null
+  className?: string
+  /** 'low' for cards that start below the fold, so they never compete with the first screen's images */
+  artPriority?: 'low' | 'auto' | 'high'
+  /** grow the odds bar in on mount (cards that play the grid entrance); others render it static */
+  grow?: boolean
+}) {
   const flash = useFlash(m.prob_yes)
-  const reduce = useReducedMotion()
   const href = marketPath(m.id)
   const ends = endsLabel(m.end_date)
   const label = m.category ? (m.category === 'tech' ? 'TECH & AI' : m.category.toUpperCase()) : null
   return (
     <div
       className={cn(
-        'group relative flex h-full flex-col overflow-hidden rounded-xl border border-[#2A2724] bg-[#161514] transition-[border-color,transform] duration-300 hover:-translate-y-0.5 hover:border-[#3A3632]',
+        // hover: 3px lift + bronze border tint, press: .98 (motion.css; translate/scale props, no shadow or glow)
+        'm-lift m-tint m-press group relative flex h-full flex-col overflow-hidden rounded-xl border border-[#2A2724] bg-[#161514]',
         className,
       )}
     >
       <div className="relative h-[120px] shrink-0 overflow-hidden">
-        <MarketArt market={m} className="absolute inset-0 transition-transform duration-700 ease-out group-hover:scale-[1.05]" />
+        <MarketArt market={m} width={360} priority={artPriority} className="absolute inset-0 transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.04] motion-reduce:transition-none" />
         <div className="absolute inset-0 bg-gradient-to-b from-[#161514]/0 from-35% to-[#161514]" />
         {label && (
           <span className="absolute top-3 left-3 inline-flex h-[22px] items-center rounded-[5px] bg-[#0E0D0C]/90 px-2 font-mono text-[10px] tracking-[0.06em] text-gold-light">
@@ -50,19 +63,17 @@ export const MarketCard = memo(function MarketCard({ market: m, impact, classNam
           <DeltaChip pts={m.change_24h} />
         </div>
         <div className="h-1 overflow-hidden rounded-sm bg-[#2A2724]">
-          {/* scaleX, not width: a transform animation skips layout for every card on every frame */}
-          <motion.div
-            className="h-full w-full origin-left rounded-sm bg-gradient-to-r from-[#7A5230] to-[#E3C79A]"
-            initial={reduce ? false : { scaleX: 0 }}
-            animate={{ scaleX: Math.max(0.01, Math.min(1, m.prob_yes)) }}
-            transition={{ type: 'spring', stiffness: 120, damping: 24 }}
+          {/* CSS scale from the left (motion.css .m-grow-x): no motion component per card, live re-prices ease */}
+          <div
+            className="m-grow-x h-full w-full rounded-sm bg-gradient-to-r from-[#7A5230] to-[#E3C79A]"
+            style={{ scale: `${Math.max(0.01, Math.min(1, m.prob_yes))} 1`, animationName: grow ? undefined : 'none', ['--m-delay' as string]: '180ms' }}
           />
         </div>
         <div className="relative z-10 grid grid-cols-2 gap-2">
-          <Link to={`${href}?side=yes`} className="grid h-[34px] place-items-center rounded-md bg-up/8 text-[13px] font-medium text-up transition-colors hover:bg-up/16">
+          <Link to={`${href}?side=yes`} className="grid h-[34px] place-items-center rounded-md bg-up/8 text-[13px] font-medium text-up transition-colors duration-200 hover:bg-up/16">
             Yes {cents(yesPrice(m))}
           </Link>
-          <Link to={`${href}?side=no`} className="grid h-[34px] place-items-center rounded-md bg-down/8 text-[13px] font-medium text-down transition-colors hover:bg-down/16">
+          <Link to={`${href}?side=no`} className="grid h-[34px] place-items-center rounded-md bg-down/8 text-[13px] font-medium text-down transition-colors duration-200 hover:bg-down/16">
             No {cents(noPrice(m))}
           </Link>
         </div>

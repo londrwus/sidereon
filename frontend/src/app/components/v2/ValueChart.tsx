@@ -1,9 +1,9 @@
-import { memo, useId, useMemo, useState } from 'react'
-import { useReducedMotion } from 'motion/react'
+import { memo, useId, useMemo } from 'react'
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { usd } from '@/lib/format'
 import type { HistoryRange, ValuePoint } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { DrawIn, Reveal } from '../../motion'
 import { Skeleton } from './Skeleton'
 
 const LINE = '#D9B97F'
@@ -52,9 +52,6 @@ export const ValueChart = memo(function ValueChart({
   axis?: boolean
 }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, '')
-  const reduce = useReducedMotion()
-  // animate the first draw only; range switches swap instantly
-  const [animateIn, setAnimateIn] = useState(!reduce)
   const { domain, ticks, start } = useMemo(() => {
     if (!data.length) return { domain: [0, 1] as [number, number], ticks: [] as number[], start: 0 }
     const vals = data.map((d) => d.value_usd)
@@ -66,78 +63,79 @@ export const ValueChart = memo(function ValueChart({
     return { domain: [lo - pad, hi + pad * 0.6] as [number, number], ticks, start: data[0].value_usd }
   }, [data])
 
-  if (loading && !data.length) return <Skeleton className={cn('w-full', className)} style={{ height }} />
-  if (!data.length)
-    return (
-      <div className={cn('grid place-items-center text-[13px] text-text-dim', className)} style={{ height }}>
-        No history for this range yet.
-      </div>
-    )
-
+  // skeleton -> chart crossfade (none when the range is cached); the line then draws in, on mount and on a range
+  // switch only (replayKey), never on a background refresh of the same range
+  const pending = !!loading && !data.length
   const last = data[data.length - 1]
   return (
-    <div
-      className={cn('relative w-full transition-opacity', loading && 'opacity-60', className)}
-      style={{ height }}
-      role="img"
-      aria-label={`Portfolio value over ${range}: from ${usd(start)} to ${usd(last.value_usd)}`}
-    >
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 8, right: 6, bottom: 0, left: 0 }}>
-          <defs>
-            <linearGradient id={`vc${id}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#C69A5B" stopOpacity={0.26} />
-              <stop offset="100%" stopColor="#C69A5B" stopOpacity={0} />
-            </linearGradient>
-          </defs>
-          <YAxis hide domain={domain} />
-          <XAxis
-            dataKey="t"
-            type="number"
-            scale="time"
-            domain={['dataMin', 'dataMax']}
-            ticks={ticks}
-            hide={!axis}
-            tick={(props: { x?: number | string; y?: number | string; payload: { value: number }; index: number }) => (
-              <text
-                x={props.x}
-                y={props.y}
-                dy={10}
-                textAnchor={props.index === 0 ? 'start' : props.index === ticks.length - 1 ? 'end' : 'middle'}
-                fill="#6B6862"
-                fontSize={10}
-                fontFamily="Geist Mono, monospace"
-                letterSpacing={0.6}
-              >
-                {fmtTick(props.payload.value, range).toUpperCase()}
-              </text>
-            )}
-            tickLine={false}
-            axisLine={false}
-            tickMargin={10}
-            interval={0}
-          />
-          <Tooltip
-            content={({ active, payload }) => <Tip active={active} point={payload?.[0]?.payload as ValuePoint | undefined} range={range} start={start} />}
-            cursor={{ stroke: '#5E5A54', strokeWidth: 1, strokeDasharray: '3 3' }}
-            isAnimationActive={false}
-          />
-          <Area
-            type="monotone"
-            dataKey="value_usd"
-            stroke={LINE}
-            strokeWidth={2}
-            fill={`url(#vc${id})`}
-            isAnimationActive={animateIn}
-            onAnimationEnd={() => setAnimateIn(false)}
-            animationDuration={700}
-            animationEasing="ease-out"
-            dot={false}
-            activeDot={{ r: 4, fill: LINE, stroke: '#161514', strokeWidth: 2 }}
-          />
-        </AreaChart>
-      </ResponsiveContainer>
-    </div>
+    <Reveal ready={!pending} skeleton={<Skeleton className="w-full" style={{ height }} />} className={className}>
+      {!data.length ? (
+        <div className="grid place-items-center text-[13px] text-text-dim" style={{ height }}>
+          No history for this range yet.
+        </div>
+      ) : (
+        <DrawIn
+          replayKey={range}
+          className={cn('relative w-full transition-opacity duration-[240ms]', loading && 'opacity-60')}
+          style={{ height }}
+          role="img"
+          aria-label={`Portfolio value over ${range}: from ${usd(start)} to ${usd(last.value_usd)}`}
+        >
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={data} margin={{ top: 8, right: 6, bottom: 0, left: 0 }}>
+              <defs>
+                <linearGradient id={`vc${id}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#C69A5B" stopOpacity={0.26} />
+                  <stop offset="100%" stopColor="#C69A5B" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <YAxis hide domain={domain} />
+              <XAxis
+                dataKey="t"
+                type="number"
+                scale="time"
+                domain={['dataMin', 'dataMax']}
+                ticks={ticks}
+                hide={!axis}
+                tick={(props: { x?: number | string; y?: number | string; payload: { value: number }; index: number }) => (
+                  <text
+                    x={props.x}
+                    y={props.y}
+                    dy={10}
+                    textAnchor={props.index === 0 ? 'start' : props.index === ticks.length - 1 ? 'end' : 'middle'}
+                    fill="#6B6862"
+                    fontSize={10}
+                    fontFamily="Geist Mono, monospace"
+                    letterSpacing={0.6}
+                  >
+                    {fmtTick(props.payload.value, range).toUpperCase()}
+                  </text>
+                )}
+                tickLine={false}
+                axisLine={false}
+                tickMargin={10}
+                interval={0}
+              />
+              <Tooltip
+                content={({ active, payload }) => <Tip active={active} point={payload?.[0]?.payload as ValuePoint | undefined} range={range} start={start} />}
+                cursor={{ stroke: '#5E5A54', strokeWidth: 1, strokeDasharray: '3 3' }}
+                isAnimationActive={false}
+              />
+              <Area
+                type="monotone"
+                dataKey="value_usd"
+                stroke={LINE}
+                strokeWidth={2}
+                fill={`url(#vc${id})`}
+                isAnimationActive={false}
+                dot={false}
+                activeDot={{ r: 4, fill: LINE, stroke: '#161514', strokeWidth: 2 }}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </DrawIn>
+      )}
+    </Reveal>
   )
 })
 

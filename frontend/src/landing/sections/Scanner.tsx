@@ -169,7 +169,7 @@ const Row = memo(function Row({ m, i, selected, flash, order, onSelect }: RowPro
       )}
       <div className="relative flex min-w-0 items-center gap-3">
         <img
-          src={`/assets/categories/${m.thumb}.webp`}
+          src={`/assets/categories/sm/${m.thumb}.webp`}
           alt=""
           aria-hidden
           width={60}

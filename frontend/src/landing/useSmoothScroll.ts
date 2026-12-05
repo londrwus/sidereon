@@ -32,6 +32,7 @@ export function smoothScrollTo(el: HTMLElement, { immediate = false } = {}) {
   withRealHeights(() => {
     if (lenis) {
       lenis.scrollTo(el, { offset: offsetFor(el), immediate })
+      wake()
       return
     }
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -61,8 +62,46 @@ function whenPresent(id: string, cb: (el: HTMLElement) => void, timeout = 6000) 
   return stop
 }
 
-// Lenis runs inside motion's frame loop: one rAF loop for scroll and the scroll-linked transforms.
-const tick = ({ timestamp }: FrameData) => lenis?.raf(timestamp)
+// Lenis runs inside motion's frame loop (one rAF loop for scroll and the scroll-linked transforms), but only while
+// it has a smooth scroll to animate: an idle page schedules no frames at all. Lenis starts every smooth scroll
+// through scrollTo() -> startRaf() (a no-op with autoRaf off), which is routed to wake() below; a wheel listener
+// covers the same moment in case that internal ever changes.
+const IDLE_FRAMES = 3
+let running = false
+let idle = 0
+let primed = false
+
+function tick({ timestamp }: FrameData) {
+  running = false
+  const l = lenis
+  if (!l) return
+  // first frame after a pause: one frame of elapsed time, not the whole pause (which would jump to the target)
+  if (!primed) {
+    l.time = timestamp - 1000 / 60
+    primed = true
+  }
+  l.raf(timestamp)
+  if (l.isScrolling === 'smooth') idle = 0
+  else if (++idle >= IDLE_FRAMES) {
+    primed = false
+    return
+  }
+  running = true
+  frame.update(tick)
+}
+
+function wake() {
+  idle = 0
+  if (running || !lenis) return
+  running = true
+  frame.update(tick)
+}
+
+function sleep() {
+  if (running) cancelFrame(tick)
+  running = false
+  primed = false
+}
 
 /** Light wheel smoothing for the landing page only; off for touch and reduced motion. */
 export function useSmoothScroll() {
@@ -78,10 +117,12 @@ export function useSmoothScroll() {
         syncTouch: false,
         autoRaf: false,
       })
-      frame.update(tick, true)
+      ;(lenis as unknown as { startRaf: () => void }).startRaf = wake
+      window.addEventListener('wheel', wake, { passive: true })
     }
     const stop = () => {
-      cancelFrame(tick)
+      window.removeEventListener('wheel', wake)
+      sleep()
       lenis?.destroy()
       lenis = null
     }

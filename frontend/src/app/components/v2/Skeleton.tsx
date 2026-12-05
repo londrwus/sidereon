@@ -1,9 +1,9 @@
 import type { CSSProperties } from 'react'
 import { cn } from '@/lib/utils'
 
-/** Loading placeholder block (pulses; static under reduced motion). */
+/** Static loading block (no pulse loop: an idle skeleton costs no frames). Pair with <Reveal> from ../../motion. */
 export function Skeleton({ className, style }: { className?: string; style?: CSSProperties }) {
-  return <div aria-hidden className={cn('animate-pulse rounded-md bg-[#201E1C] motion-reduce:animate-none', className)} style={style} />
+  return <div aria-hidden className={cn('rounded-md bg-[#201E1C]', className)} style={style} />
 }
 
 /** A few lines of text-shaped skeleton. */

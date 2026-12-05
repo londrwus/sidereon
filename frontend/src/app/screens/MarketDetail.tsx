@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { animate, AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { ArrowRightIcon, ArrowUpRightIcon, CaretRightIcon, CheckCircleIcon, CircleNotchIcon, InfoIcon, ShieldCheckIcon } from '@phosphor-icons/react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { ArrowRightIcon, ArrowUpRightIcon, CaretRightIcon, InfoIcon, ShieldCheckIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { Slider } from '@/components/ui/slider'
 import { api } from '@/lib/api'
@@ -9,14 +9,17 @@ import { compactUsd, num, pct, prob, shortAddress, usd, VENUE_LABEL } from '@/li
 import { explorerTx } from '@/lib/solana-lite'
 import { useWallet } from '@/lib/wallet'
 import type { Connection, Transaction, VersionedTransaction } from '@solana/web3.js'
-import type { EventRisk, HedgeQuote, Market, PricePoint, Simulation } from '@/lib/types'
+import { FULL_PATHS } from '@/lib/engine'
+import type { EventRisk, HedgeQuote, Market, PricePoint } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useConnectWallet } from '../components/WalletButton'
+import { DUR, EASE, GrowBar, iVar, Orbit, Reveal, Stagger, StaggerItem, staggerDelay, SuccessBurst, Ticker } from '../motion'
 import { AssetLogo } from '../components/v2/AssetLogo'
 import { cents, cleanQuestion, deltaLabel, deltaTone, endsLabel, flashClass, marketPath, MarketArt, MarketThumb, noPrice, useFlash, VenueMark, yesPrice } from '../components/v2/MarketThumb'
 import { OddsChart } from '../components/v2/OddsChart'
 import { usePortfolio } from '../store/portfolio'
-import { peekWideRiskEvents, SIM_PATHS, useRisk, wideRiskEvents } from '../store/risk'
+import { useDragFlag, useWhatIf } from '../hooks/useWhatIf'
+import { peekWideRiskEvents, useRisk, wideRiskEvents } from '../store/risk'
 import { useUi } from '../store/ui'
 
 type ExposureWithLogo = EventRisk['exposures'][number] & { logo_url?: string | null }
@@ -69,24 +72,6 @@ function H2({ children, sub, right }: { children: ReactNode; sub?: ReactNode; ri
   )
 }
 
-function useAnimated(value: number | null | undefined) {
-  const reduce = useReducedMotion()
-  const [v, setV] = useState(value ?? 0)
-  const prev = useRef<number | null>(null)
-  useEffect(() => {
-    if (value == null) return
-    const from = prev.current ?? value
-    prev.current = value
-    if (reduce || from === value) {
-      setV(value)
-      return
-    }
-    const c = animate(from, value, { duration: 0.7, ease: [0.16, 1, 0.3, 1], onUpdate: setV })
-    return () => c.stop()
-  }, [value, reduce])
-  return v
-}
-
 function Tag({ children, gold }: { children: ReactNode; gold?: boolean }) {
   return (
     <span
@@ -99,6 +84,13 @@ function Tag({ children, gold }: { children: ReactNode; gold?: boolean }) {
     </span>
   )
 }
+
+/** Selected-segment pill that slides between options (shared layout on one small element). */
+function SegPill({ id, dep }: { id: string; dep: unknown }) {
+  return <motion.span layoutId={id} layoutDependency={dep} transition={{ duration: DUR.ui, ease: EASE }} className="absolute inset-0 rounded-md bg-[#2A2724]" />
+}
+
+const fmtSignedUsd = (v: number) => usd(v, { sign: true })
 
 // ------------------------------------------------------------------------------------------- odds chart
 
@@ -152,23 +144,32 @@ function OddsPanel({ market, twin }: { market: Market; twin: Market | null }) {
               role="tab"
               aria-selected={range.k === r.k}
               onClick={() => setRange(r)}
-              className={cn('h-7 rounded-md px-2.5 font-mono text-[10.5px] transition-colors', range.k === r.k ? 'bg-[#2A2724] text-text-light' : 'text-text-dim hover:text-text-light')}
+              className={cn('m-press relative h-7 rounded-md px-2.5 font-mono text-[10.5px] transition-colors duration-200', range.k === r.k ? 'text-text-light' : 'text-text-dim hover:text-text-light')}
             >
-              {r.k}
+              {range.k === r.k && <SegPill id="md-range" dep={range.k} />}
+              <span className="relative">{r.k}</span>
             </button>
           ))}
         </div>
       </div>
       {move != null && Math.abs(move) >= 0.005 && (
-        <p className="mb-2 font-mono text-[11px] text-text-dim">
+        <p key={range.k} className="m-fade-in mb-2 font-mono text-[11px] text-text-dim">
           {prob(first)} → {prob(market.prob_yes)} <span className={deltaTone(move * 100)}>({deltaLabel(move * 100)})</span> over {range.k === 'ALL' ? 'its life' : range.k}
         </p>
       )}
-      {data === null ? (
-        <div className="h-[240px] animate-pulse rounded-lg bg-white/[0.03]" />
-      ) : (
-        <OddsChart data={data} compare={twin && twinData ? { label: VENUE_LABEL[twin.venue], data: twinData } : null} label={VENUE_LABEL[market.venue]} height={240} />
-      )}
+      {/* skeleton -> chart crossfade in one grid cell, then the line draws in (again on each range switch) */}
+      <Reveal ready={data !== null} skeleton={<div className="h-[240px] rounded-lg bg-white/[0.03]" />}>
+        {data !== null && (
+          <OddsChart
+            data={data}
+            compare={twin && twinData ? { label: VENUE_LABEL[twin.venue], data: twinData } : null}
+            label={VENUE_LABEL[market.venue]}
+            height={240}
+            replayKey={range.k}
+            drawDelay={0.1}
+          />
+        )}
+      </Reveal>
     </Panel>
   )
 }
@@ -190,32 +191,31 @@ function MeaningPanel({ risk, hasPortfolio }: { risk: EventRisk | null | undefin
       {risk === undefined ? (
         <div className="space-y-3">
           {[0, 1, 2].map((i) => (
-            <div key={i} className="h-11 animate-pulse rounded-lg bg-white/[0.03]" />
+            <div key={i} className="h-11 rounded-lg bg-white/[0.03]" />
           ))}
         </div>
       ) : !hasPortfolio ? (
-        <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-[#2E2B28] p-5 sm:flex-row sm:items-center">
+        <div className="m-fade-in flex flex-col items-start gap-3 rounded-lg border border-dashed border-[#2E2B28] p-5 sm:flex-row sm:items-center">
           <img src="/assets/objects/astrolabe.webp" alt="" className="size-14 object-contain" />
           <p className="flex-1 text-[13.5px] text-text-dim">Connect your accounts or load the demo portfolio to see what this outcome does to each holding, in dollars.</p>
           <button className="btn btn-sm btn-primary" onClick={() => void loadDemo()} disabled={demoLoading}>
-            {demoLoading && <CircleNotchIcon className="animate-spin" />} Load demo
+            {demoLoading && <Orbit className="text-current" label="Loading the demo portfolio" />} Load demo
           </button>
         </div>
       ) : !rows.length ? (
-        <p className="rounded-lg border border-[#2A2724] px-4 py-5 text-[13.5px] text-text-dim">None of your holdings moves with this market in a way we can measure. Trade it on its own merits.</p>
+        <p className="m-fade-in rounded-lg border border-[#2A2724] px-4 py-5 text-[13.5px] text-text-dim">None of your holdings moves with this market in a way we can measure. Trade it on its own merits.</p>
       ) : (
-        <div>
+        // rows stagger in once when the impacts land (40 ms steps, capped); a refresh with the same holdings never replays
+        <Stagger className="m-fade-in">
           <div className="grid grid-cols-[minmax(0,1fr)_76px_76px] gap-3 border-b border-[#2A2724] pb-2 font-mono text-[10px] tracking-[0.1em] text-text-dim sm:grid-cols-[minmax(0,1fr)_110px_110px]">
             <span />
             <span className="text-right">IF YES</span>
             <span className="text-right">IF NO</span>
           </div>
           {rows.map((x, i) => (
-            <motion.div
+            <StaggerItem
               key={x.holding_id}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.06 }}
+              i={i}
               className="grid grid-cols-[minmax(0,1fr)_76px_76px] items-center gap-3 border-b border-[#232120] py-3 sm:grid-cols-[minmax(0,1fr)_110px_110px]"
             >
               <div className="flex min-w-0 items-center gap-3">
@@ -229,16 +229,28 @@ function MeaningPanel({ risk, hasPortfolio }: { risk: EventRisk | null | undefin
               </div>
               <span className={cn('text-right font-mono text-[13px] tabular', x.impact_yes_usd < 0 ? 'text-down' : 'text-up')}>{usd(x.impact_yes_usd, { sign: true })}</span>
               <span className={cn('text-right font-mono text-[13px] tabular', x.impact_no_usd < 0 ? 'text-down' : 'text-up')}>{usd(x.impact_no_usd, { sign: true })}</span>
-            </motion.div>
+            </StaggerItem>
           ))}
           {risk && (
-            <div className="grid grid-cols-[minmax(0,1fr)_76px_76px] items-center gap-3 pt-3 sm:grid-cols-[minmax(0,1fr)_110px_110px]">
+            <StaggerItem i={rows.length} className="grid grid-cols-[minmax(0,1fr)_76px_76px] items-center gap-3 pt-3 sm:grid-cols-[minmax(0,1fr)_110px_110px]">
               <span className="font-mono text-[10px] tracking-[0.1em] text-text-dim">WHOLE PORTFOLIO</span>
-              <span className={cn('text-right font-mono text-[14px] font-medium tabular', risk.portfolio_impact_yes_usd < 0 ? 'text-down' : 'text-up')}>{usd(risk.portfolio_impact_yes_usd, { sign: true })}</span>
-              <span className={cn('text-right font-mono text-[14px] font-medium tabular', risk.portfolio_impact_no_usd < 0 ? 'text-down' : 'text-up')}>{usd(risk.portfolio_impact_no_usd, { sign: true })}</span>
-            </div>
+              <Ticker
+                value={risk.portfolio_impact_yes_usd}
+                format={fmtSignedUsd}
+                from={0}
+                delay={staggerDelay(rows.length)}
+                className={cn('text-right font-mono text-[14px] font-medium', risk.portfolio_impact_yes_usd < 0 ? 'text-down' : 'text-up')}
+              />
+              <Ticker
+                value={risk.portfolio_impact_no_usd}
+                format={fmtSignedUsd}
+                from={0}
+                delay={staggerDelay(rows.length)}
+                className={cn('text-right font-mono text-[14px] font-medium', risk.portfolio_impact_no_usd < 0 ? 'text-down' : 'text-up')}
+              />
+            </StaggerItem>
           )}
-        </div>
+        </Stagger>
       )}
     </Panel>
   )
@@ -246,108 +258,116 @@ function MeaningPanel({ risk, hasPortfolio }: { risk: EventRisk | null | undefin
 
 // ------------------------------------------------------------------------------------------- what-if
 
-function Kpi({ label, base, cur, fmt, goodWhenUp }: { label: string; base: number | null; cur: number | null; fmt: (v: number) => string; goodWhenUp: boolean }) {
-  const v = useAnimated(cur)
+function Kpi({ label, base, cur, fmt, goodWhenUp, live, sub, signTone }: { label: string; base: number | null; cur: number | null; fmt: (v: number) => string; goodWhenUp: boolean; live?: boolean; sub?: ReactNode; signTone?: boolean }) {
   const changed = base != null && cur != null && Math.abs(cur - base) > Math.max(1e-4, Math.abs(base) * 0.002)
   const better = changed && (cur! > base! ? goodWhenUp : !goodWhenUp)
+  const tone = signTone && cur != null ? (cur > 0.5 ? 'text-up' : cur < -0.5 ? 'text-down' : 'text-text-light') : !changed ? 'text-text-light' : better ? 'text-up' : 'text-down'
   return (
     <div className="rounded-lg border border-[#2A2724] bg-[#121110] p-4">
       <div className="font-mono text-[10px] tracking-[0.1em] text-text-dim">{label}</div>
       <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        {changed && <span className="font-mono text-[12px] text-[#6B6862] tabular line-through decoration-[#4A4844]">{fmt(base!)}</span>}
+        {changed && <span className="m-fade-in font-mono text-[12px] text-[#6B6862] tabular line-through decoration-[#4A4844]">{fmt(base!)}</span>}
         {cur == null ? (
-          <span className="h-7 w-24 animate-pulse rounded bg-white/[0.04]" />
+          <span className="h-7 w-24 rounded bg-white/[0.04]" />
         ) : (
-          <span className={cn('font-display text-[26px] leading-none tabular', !changed ? 'text-text-light' : better ? 'text-up' : 'text-down')}>{fmt(v)}</span>
+          // motion-value text: follows the slider (short tween while dragging), zero React renders per frame
+          <Ticker value={cur} format={fmt} from={false} duration={live ? 0.18 : 0.7} className={cn('m-fade-in font-display text-[26px] leading-none transition-colors duration-300', tone)} />
         )}
       </div>
+      {sub && <div className="mt-1.5 truncate text-[11.5px] text-[#6B6862]">{sub}</div>}
     </div>
   )
 }
 
+const horizonTag = (h: number) => (h >= 365 ? '1Y' : h % 30 === 0 ? `${h / 30}M` : `${h}D`)
+
+/**
+ * "What if this resolves YES / the odds were x%": the portfolio's futures re-run in the browser (WebAssembly on the
+ * cached risk model) on every slider step, no server round trip. Markets outside the portfolio's top events are
+ * modelled as an extra event (one GET /risk/model?market_ids= per market, cached).
+ */
 function WhatIf({ market }: { market: Market }) {
   const [q, setQ] = useState(market.prob_yes)
-  const [base, setBase] = useState<Simulation | null>(null)
-  const [cur, setCur] = useState<Simulation | null>(null)
-  const [pending, setPending] = useState(false)
+  const [dragging, startDrag] = useDragFlag()
+  const horizon = useRisk((s) => s.horizon)
   useEffect(() => setQ(market.prob_yes), [market.id]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    let alive = true
-    api
-      .simulate({ horizon_days: 90, paths: SIM_PATHS })
-      .then((s) => alive && (setBase(s), setCur((c) => c ?? s)))
-      .catch(() => undefined)
-    return () => {
-      alive = false
-    }
-  }, [market.id])
-
-  useEffect(() => {
-    if (!base) return
-    if (Math.abs(q - market.prob_yes) < 0.005) {
-      setCur(base)
-      setPending(false)
-      return
-    }
-    const c = new AbortController()
-    setPending(true)
-    const t = setTimeout(() => {
-      api
-        .simulate({ horizon_days: 90, paths: SIM_PATHS, prob_overrides: { [market.id]: q } }, c.signal)
-        .then((s) => !c.signal.aborted && setCur(s))
-        .catch(() => undefined)
-        .finally(() => !c.signal.aborted && setPending(false))
-    }, 220)
-    return () => {
-      clearTimeout(t)
-      c.abort()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, base, market.id])
+  const atMarket = Math.abs(q - market.prob_yes) < 0.005
+  const overrides = useMemo(() => (atMarket ? undefined : { [market.id]: q }), [atMarket, market.id, q])
+  const wi = useWhatIf({ horizon, overrides, marketId: market.id, preview: dragging })
+  const base = wi.base
+  const cur = atMarket ? base : wi.sim
+  const pnl = cur && base ? cur.expected_usd - base.expected_usd : null
+  const tag = horizonTag(horizon)
+  const resolved = q >= 0.995 ? 'YES' : q <= 0.005 ? 'NO' : null
 
   const presets = [
-    { label: 'Never', v: 0.01 },
+    { label: 'Resolves NO', v: 0 },
     { label: '1 in 4', v: 0.25 },
     { label: `Market · ${prob(market.prob_yes)}`, v: market.prob_yes },
     { label: 'Likely', v: 0.75 },
-    { label: 'Certain', v: 0.99 },
+    { label: 'Resolves YES', v: 1 },
   ]
   const marketPos = Math.round(market.prob_yes * 100)
   return (
     <Panel className="p-5 md:p-6">
       <H2
-        sub={`Drag to re-run ${num(SIM_PATHS)} futures of your portfolio at any probability`}
+        sub={
+          wi.source === 'wasm'
+            ? `Drag: ${num(FULL_PATHS)} futures of your portfolio re-run on this device at every step`
+            : `Drag to re-run ${num(FULL_PATHS)} futures of your portfolio at any probability`
+        }
         right={
           <div className="flex items-center gap-3">
-            {pending && <CircleNotchIcon className="size-4 animate-spin text-gold" />}
+            {wi.pending && <Orbit size={16} label="Re-running your futures" />}
             <span className="font-display text-[26px] text-text-dim tabular">{prob(market.prob_yes)}</span>
             <ArrowRightIcon className="size-4 text-text-dim" />
-            <span className="font-display text-[34px] leading-none text-gold-light tabular">{prob(q)}</span>
+            <span className="font-display text-[34px] leading-none text-gold-light tabular" data-testid="whatif-prob">
+              {resolved ?? prob(q)}
+            </span>
           </div>
         }
       >
-        What if the odds were different?
+        {resolved ? `What if this resolves ${resolved}?` : 'What if the odds were different?'}
       </H2>
       <div className="relative py-3">
-        <Slider className="gold-slider" min={1} max={99} step={1} value={[Math.round(q * 100)]} onValueChange={(v) => setQ(v[0] / 100)} aria-label="What-if probability" />
-        <span className="pointer-events-none absolute top-1/2 h-4 w-px -translate-y-1/2 bg-[#8C8880]" style={{ left: `${((marketPos - 1) / 98) * 100}%` }} title="Market odds" />
+        <Slider
+          className="gold-slider"
+          min={0}
+          max={100}
+          step={1}
+          value={[Math.round(q * 100)]}
+          onPointerDown={startDrag}
+          onValueChange={(v) => setQ(v[0] / 100)}
+          aria-label="What-if probability"
+        />
+        <span className="pointer-events-none absolute top-1/2 h-4 w-px -translate-y-1/2 bg-[#8C8880]" style={{ left: `${marketPos}%` }} title="Market odds" />
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {presets.map((p) => {
           const on = Math.abs(q - p.v) < 0.005
           return (
-            <button key={p.label} onClick={() => setQ(p.v)} className={cn('h-8 rounded-lg border px-3 text-[12.5px] transition-colors', on ? 'border-transparent bg-[#2A2724] text-text-light' : 'border-[#2A2724] text-text-dim hover:text-text-light')}>
+            <button key={p.label} onClick={() => setQ(p.v)} className={cn('m-press h-8 rounded-lg border px-3 text-[12.5px] transition-colors duration-200', on ? 'border-transparent bg-[#2A2724] text-text-light' : 'border-[#2A2724] text-text-dim hover:text-text-light')}>
               {p.label}
             </button>
           )
         })}
       </div>
-      <div className="mt-5 grid gap-3 sm:grid-cols-3">
-        <Kpi label="90D VALUE AT RISK" base={base ? -base.var95_usd : null} cur={cur ? -cur.var95_usd : null} fmt={(v) => usd(v)} goodWhenUp />
-        <Kpi label="CHANCE OF −10%" base={base?.prob_loss_10pct ?? null} cur={cur?.prob_loss_10pct ?? null} fmt={(v) => pct(v, { digits: 0 })} goodWhenUp={false} />
-        <Kpi label="MOST LIKELY IN 90D" base={base?.percentiles.p50 ?? null} cur={cur?.percentiles.p50 ?? null} fmt={(v) => usd(v)} goodWhenUp />
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="whatif-kpis" data-var95={cur?.var95_usd} data-pnl={pnl ?? undefined}>
+        <Kpi
+          label={`EXPECTED P&L · ${tag}`}
+          base={null}
+          cur={pnl}
+          fmt={(v) => usd(Math.abs(v) < 0.5 ? 0 : v, { sign: true })}
+          goodWhenUp
+          signTone
+          live={dragging}
+          sub={atMarket ? 'At today’s odds' : base && pnl != null ? pct(pnl / base.start_value_usd, { sign: true }) + ' of your portfolio' : undefined}
+        />
+        <Kpi label={`${tag} VALUE AT RISK`} base={base ? -base.var95_usd : null} cur={cur ? -cur.var95_usd : null} fmt={(v) => usd(v)} goodWhenUp live={dragging} />
+        <Kpi label="CHANCE OF −10%" base={base?.prob_loss_10pct ?? null} cur={cur?.prob_loss_10pct ?? null} fmt={(v) => pct(v, { digits: 0 })} goodWhenUp={false} live={dragging} />
+        <Kpi label={`MOST LIKELY IN ${tag}`} base={base?.percentiles.p50 ?? null} cur={cur?.percentiles.p50 ?? null} fmt={(v) => usd(v)} goodWhenUp live={dragging} />
       </div>
+      {!wi.covered && !wi.pending && <p className="m-fade-in mt-3 text-[12px] text-[#6B6862]">This market barely moves your holdings in our model, so its odds hardly change your futures.</p>}
     </Panel>
   )
 }
@@ -452,9 +472,10 @@ function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventR
             role="tab"
             aria-selected={tab === k}
             onClick={() => setTab(k)}
-            className={cn('h-9 rounded-md text-[13.5px] transition-colors', tab === k ? 'bg-[#2A2724] font-medium text-text-light' : 'text-text-dim hover:text-text-light')}
+            className={cn('m-press relative h-9 rounded-md text-[13.5px] transition-colors duration-200', tab === k ? 'font-medium text-text-light' : 'text-text-dim hover:text-text-light')}
           >
-            {k === 'trade' ? 'Trade' : 'Protect my portfolio'}
+            {tab === k && <SegPill id="md-ticket-tab" dep={tab} />}
+            <span className="relative">{k === 'trade' ? 'Trade' : 'Protect my portfolio'}</span>
           </button>
         ))}
       </div>
@@ -476,13 +497,13 @@ function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventR
       </div>
 
       {tab === 'trade' ? (
-        <div className="mt-4 grid grid-cols-2 gap-2">
+        <div key="trade" className="m-fade-in mt-4 grid grid-cols-2 gap-2">
           {(['yes', 'no'] as const).map((s) => (
             <button
               key={s}
               onClick={() => setSide(s)}
               className={cn(
-                'h-12 rounded-lg border text-[15px] font-medium transition-colors',
+                'm-press h-12 rounded-lg border text-[15px] font-medium transition-colors duration-200',
                 s === 'yes' ? 'text-up' : 'text-down',
                 side === s ? (s === 'yes' ? 'border-up/60 bg-up/12' : 'border-down/60 bg-down/12') : 'border-transparent bg-white/[0.03] hover:bg-white/[0.06]',
               )}
@@ -492,7 +513,7 @@ function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventR
           ))}
         </div>
       ) : (
-        <p className="mt-4 text-[13px] text-text-dim">
+        <p key="protect" className="m-fade-in mt-4 text-[13px] text-text-dim">
           {risk && Math.min(gainYes, gainNo) < 0 ? (
             <>
               Your holdings lose <span className="text-down">{usd(Math.abs(Math.min(gainYes, gainNo)))}</span> if {gainYes < gainNo ? 'YES' : 'NO'}. Sidereon sizes a position that pays in exactly that outcome.
@@ -520,7 +541,7 @@ function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventR
         </label>
         <div className="mt-2 grid grid-cols-4 gap-1.5">
           {['50', '100', '250', '1000'].map((v) => (
-            <button key={v} onClick={() => setAmount(v)} className={cn('h-8 rounded-md font-mono text-[11px] transition-colors', amount === v ? 'bg-[#2A2724] text-text-light' : 'bg-white/[0.03] text-text-dim hover:text-text-light')}>
+            <button key={v} onClick={() => setAmount(v)} className={cn('m-press h-8 rounded-md font-mono text-[11px] transition-colors duration-200', amount === v ? 'bg-[#2A2724] text-text-light' : 'bg-white/[0.03] text-text-dim hover:text-text-light')}>
               ${num(Number(v))}
             </button>
           ))}
@@ -529,22 +550,23 @@ function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventR
 
       <div className="mt-4 border-t border-[#2A2724] pt-3">
         {tab === 'trade' ? (
-          <>
+          <div key="trade" className="m-fade-in">
             <TicketRow k="Shares" v={`${num(shares, 1)} ${side.toUpperCase()}`} />
             <TicketRow k="Avg price" v={`${(price * 100).toFixed(1)}¢`} />
             <TicketRow k={`Pays if ${side.toUpperCase()}`} v={usd(shares, { cents: true })} tone="up" />
             <TicketRow k="Max profit" v={`${usd(shares - usdAmt, { sign: true, cents: true })}${usdAmt > 0 ? ` (${pct((shares - usdAmt) / usdAmt, { sign: true, digits: 0 })})` : ''}`} tone="up" />
-          </>
+          </div>
         ) : quoteErr ? (
-          <p className="py-2 text-[13px] text-down">{quoteErr}</p>
+          <p className="m-fade-in py-2 text-[13px] text-down">{quoteErr}</p>
         ) : !quote ? (
           <div className="space-y-2 py-1">
             {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="h-5 animate-pulse rounded bg-white/[0.04]" />
+              <div key={i} className="h-5 rounded bg-white/[0.04]" />
             ))}
           </div>
         ) : (
-          <div className={cn('transition-opacity', quoting && 'opacity-60')}>
+          // fades in when the first quote lands; a re-quote dims it instead of swapping in a skeleton
+          <div className={cn('m-fade-in transition-opacity duration-200', quoting && 'opacity-60')}>
             <TicketRow k="Buys" v={`${num(quote.shares, 1)} ${quote.side.toUpperCase()} @ ${(quote.price * 100).toFixed(1)}¢`} />
             <TicketRow k="Cost" v={usd(quote.cost_usd, { cents: true })} />
             <TicketRow k={`Pays if ${quote.side.toUpperCase()}`} v={usd(quote.payout_usd, { cents: true })} tone="up" />
@@ -555,23 +577,31 @@ function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventR
       </div>
 
       {nudge && (
-        <div className="mt-3 flex gap-2.5 rounded-lg bg-white/[0.03] px-3.5 py-3 text-[12.5px] text-[#D8D4CC]">
+        <div className="m-fade-in mt-3 flex gap-2.5 rounded-lg bg-white/[0.03] px-3.5 py-3 text-[12.5px] text-[#D8D4CC]">
           <InfoIcon className="mt-0.5 size-4 shrink-0 text-gold" /> {nudge}
         </div>
       )}
 
       <AnimatePresence>
         {result && (
-          <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className={cn('mt-3 rounded-lg border p-3.5 text-[12.5px]', result.signature ? 'border-[#3E5A3B] bg-[#151B14]' : 'border-[#2E2B28] bg-white/[0.02]')}>
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0, transition: { duration: DUR.ui, ease: EASE } }}
+            exit={{ opacity: 0, transition: { duration: DUR.fast } }}
+            className={cn('mt-3 rounded-lg border p-3.5 text-[12.5px]', result.signature ? 'border-[#3E5A3B] bg-[#151B14]' : 'border-[#2E2B28] bg-white/[0.02]')}
+          >
             {result.signature ? (
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2 text-up">
-                  <CheckCircleIcon weight="fill" className="size-4" /> Order sent to Solana
-                </div>
-                <a href={explorerTx(result.signature, 'mainnet-beta')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-[11px] text-gold-light hover:underline">
-                  {shortAddress(result.signature, 10)} <ArrowUpRightIcon className="size-3" />
-                </a>
-              </div>
+              // success moment: the check draws, one ring expands once, then the text rises (CSS, plays once)
+              <SuccessBurst
+                size={44}
+                className="py-1 [&>div:first-of-type]:text-[19px]"
+                title="Order sent to Solana"
+                detail={
+                  <a href={explorerTx(result.signature, 'mainnet-beta')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-[11px] text-gold-light hover:underline">
+                    {shortAddress(result.signature, 10)} <ArrowUpRightIcon className="size-3" />
+                  </a>
+                }
+              />
             ) : (
               <div className="flex gap-2 text-[#D8D4CC]">
                 <InfoIcon className="mt-0.5 size-4 shrink-0 text-gold" /> {result.note}
@@ -584,7 +614,7 @@ function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventR
       <div className="mt-4">
         {tradable ? (
           <button className="btn btn-lg btn-accent w-full" disabled={signing || !minOk || (tab === 'protect' && !quote)} onClick={() => void buy()}>
-            {signing && <CircleNotchIcon className="animate-spin" />}
+            {signing && <Orbit className="text-current" label="Waiting for your signature" />}
             {!connected ? (
               'Connect wallet to buy'
             ) : (
@@ -628,7 +658,8 @@ function PerpAlternative({ market, risk }: { market: Market; risk: EventRisk | n
   const sym = (q.perp_symbol ?? '').replace(/-PERP$/i, '')
   const bad = q.unhedged.yes_usd < q.unhedged.no_usd ? { k: 'YES', v: q.unhedged.yes_usd } : { k: 'NO', v: q.unhedged.no_usd }
   return (
-    <Panel className="p-5">
+    // lands after its quote: rises in once (CSS)
+    <Panel className="m-enter p-5">
       <div className="flex items-start gap-3">
         <img src="/assets/marks/phoenix.webp" alt="" className="size-8 rounded-md object-cover" />
         <div className="min-w-0">
@@ -651,12 +682,13 @@ function Related({ items }: { items: Market[] | null }) {
     <Panel className="px-5 pt-5 pb-2">
       <h2 className="mb-1 font-display text-[22px] text-text-light">Related markets</h2>
       {items === null
-        ? [0, 1, 2].map((i) => <div key={i} className="my-3 h-11 animate-pulse rounded-lg bg-white/[0.03]" />)
-        : items.map((r) => (
-            <Link key={r.id} to={marketPath(r.id)} className="group flex items-center gap-3 border-b border-[#2A2724] py-3 last:border-0">
+        ? [0, 1, 2].map((i) => <div key={i} className="my-3 h-11 rounded-lg bg-white/[0.03]" />)
+        : items.map((r, i) => (
+            // rows rise in as they land (CSS, once per row; the class never toggles)
+            <Link key={r.id} to={marketPath(r.id)} className="m-enter group flex items-center gap-3 border-b border-[#2A2724] py-3 last:border-0" style={iVar(i)}>
               <MarketThumb market={r} size={40} />
               <div className="min-w-0 flex-1">
-                <div className="line-clamp-2 text-[13px] font-medium text-text-light group-hover:text-white">{cleanQuestion(r.question)}</div>
+                <div className="line-clamp-2 text-[13px] font-medium text-text-light transition-colors duration-200 group-hover:text-white">{cleanQuestion(r.question)}</div>
                 <div className="mt-0.5 font-mono text-[10px] tracking-[0.06em] text-text-dim uppercase">
                   {VENUE_LABEL[r.venue]} · {compactUsd(r.volume_usd)} vol
                 </div>
@@ -789,7 +821,7 @@ export default function MarketDetail() {
 
   if (error) {
     return (
-      <div className="mx-auto flex max-w-md flex-col items-center gap-4 py-24 text-center">
+      <div className="m-enter mx-auto flex max-w-md flex-col items-center gap-4 py-24 text-center">
         <img src="/assets/objects/telescope.webp" alt="" className="h-28 w-28 object-contain" />
         <div className="font-display text-3xl text-text-light">We could not find that market.</div>
         <p className="text-sm text-text-dim">It may have resolved or been delisted. {error}</p>
@@ -803,11 +835,11 @@ export default function MarketDetail() {
   if (!market) {
     return (
       <div className="space-y-6">
-        <div className="h-4 w-56 animate-pulse rounded bg-white/[0.04]" />
-        <div className="h-[200px] animate-pulse rounded-xl border border-[#2A2724] bg-[#161514]" />
+        <div className="h-4 w-56 rounded bg-white/[0.04]" />
+        <div className="h-[200px] rounded-xl border border-[#2A2724] bg-[#161514]" />
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_420px]">
-          <div className="h-[340px] animate-pulse rounded-xl border border-[#2A2724] bg-[#161514]" />
-          <div className="h-[520px] animate-pulse rounded-xl border border-[#2A2724] bg-[#161514]" />
+          <div className="h-[340px] rounded-xl border border-[#2A2724] bg-[#161514]" />
+          <div className="h-[520px] rounded-xl border border-[#2A2724] bg-[#161514]" />
         </div>
       </div>
     )
@@ -818,11 +850,13 @@ export default function MarketDetail() {
   const venues = twin ? `${VENUE_LABEL[m.venue]} + ${VENUE_LABEL[twin.venue]}` : VENUE_LABEL[m.venue]
   const conf = m.confidence >= 0.8 ? 'high' : m.confidence >= 0.5 ? 'medium' : 'low'
   const outcomeRows = siblings.length > 0 && m.mutually_exclusive ? [m, ...siblings].sort((a, b) => b.prob_yes - a.prob_yes).slice(0, 6) : null
-  const enter = (i: number) => (reduce ? {} : { initial: { opacity: 0, y: 14 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.5, delay: i * 0.06, ease: [0.16, 1, 0.3, 1] as const } })
+  // screen entrance (Pen "App motion v1", row 02): header -> chart + ticket -> panels, 40 ms steps. Plays when the
+  // market lands (skeleton -> content) and never on the 15 s re-price (same elements, no remount).
+  const enter = (i: number) => (reduce ? {} : { initial: { opacity: 0, y: 12 }, animate: { opacity: 1, y: 0 }, transition: { duration: DUR.enter, delay: staggerDelay(i), ease: EASE } })
 
   return (
     <div className="space-y-5 pb-28 md:space-y-6 lg:pb-10">
-      <nav className="flex min-w-0 items-center gap-1.5 text-[13px] text-text-dim" aria-label="Breadcrumb">
+      <nav className="m-fade-in flex min-w-0 items-center gap-1.5 text-[13px] text-text-dim" aria-label="Breadcrumb">
         <Link to="/app/markets" className="hover:text-text-light">
           Markets
         </Link>
@@ -860,7 +894,8 @@ export default function MarketDetail() {
             </p>
           </div>
           <div className="flex shrink-0 items-end justify-between gap-4 md:flex-col md:items-end md:gap-2">
-            <span className={cn('font-display text-[56px] leading-none text-gold-light tabular md:text-[72px]', flashClass(flash))}>{prob(m.prob_yes)}</span>
+            {/* counts in once per market (a revisit starts from the last shown value), tint flash on a live re-price */}
+            <Ticker value={m.prob_yes} format={prob} flash memoryKey={`md-prob|${m.id}`} delay={0.1} className="font-display text-[56px] leading-none text-gold-light md:text-[72px]" />
             <span className={cn('font-mono text-[12px]', deltaTone(m.change_24h))}>{deltaLabel(m.change_24h)} today</span>
           </div>
         </div>
@@ -879,16 +914,16 @@ export default function MarketDetail() {
                 {(outcomeRows ?? [
                   { ...m, id: `${m.id}#yes`, outcome_label: 'Yes', prob_yes: yesPrice(m) },
                   { ...m, id: `${m.id}#no`, outcome_label: 'No', prob_yes: noPrice(m) },
-                ]).map((o) => {
+                ]).map((o, oi) => {
                   const self = o.id === m.id || o.id.startsWith(`${m.id}#`)
                   const inner = (
                     <>
-                      <motion.div
-                        // scaleX (compositor) instead of width (layout every frame), like MarketCard's bars
-                        className={cn('absolute inset-0 origin-left rounded-lg', o.outcome_label === 'No' && !outcomeRows ? 'bg-down/10' : 'bg-gold/12')}
-                        initial={reduce ? false : { scaleX: 0 }}
-                        animate={{ scaleX: Math.max(0.01, o.prob_yes) }}
-                        transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
+                      {/* CSS scaleX from the left, staggered after the panel's rise; a re-price eases to the new width */}
+                      <GrowBar
+                        value={Math.max(0.01, o.prob_yes)}
+                        i={oi}
+                        delay={260}
+                        className={cn('absolute inset-0 rounded-lg', o.outcome_label === 'No' && !outcomeRows ? 'bg-down/10' : 'bg-gold/12')}
                       />
                       <span className={cn('relative truncate text-[14px]', self && outcomeRows ? 'font-medium text-text-light' : 'text-[#D8D4CC]')}>{o.outcome_label ?? cleanQuestion(o.question)}</span>
                       <span className="relative font-mono text-[13px] text-text-light tabular">{outcomeRows ? prob(o.prob_yes) : cents(o.prob_yes)}</span>
@@ -896,7 +931,7 @@ export default function MarketDetail() {
                   )
                   const cls = 'relative flex h-11 items-center justify-between gap-3 overflow-hidden rounded-lg border border-[#2A2724] px-4'
                   return outcomeRows && o.id !== m.id ? (
-                    <Link key={o.id} to={marketPath(o.id)} className={cn(cls, 'hover:border-[#3A3632]')}>
+                    <Link key={o.id} to={marketPath(o.id)} className={cn(cls, 'm-tint m-press')}>
                       {inner}
                     </Link>
                   ) : (
@@ -920,6 +955,7 @@ export default function MarketDetail() {
           )}
 
           {m.description && (
+            <motion.div {...enter(5)}>
             <Panel className="p-5 md:p-6">
               <div className="mb-2 font-mono text-[10px] tracking-[0.1em] text-text-dim">HOW IT RESOLVES</div>
               <p className="line-clamp-6 text-[13.5px] leading-relaxed whitespace-pre-line text-[#C9C3B8]">{m.description}</p>
@@ -927,6 +963,7 @@ export default function MarketDetail() {
                 Read the full rules on {VENUE_LABEL[m.venue]} <ArrowUpRightIcon className="size-3.5" />
               </a>
             </Panel>
+            </motion.div>
           )}
         </div>
 
@@ -939,17 +976,23 @@ export default function MarketDetail() {
         </aside>
       </div>
 
-      <div className="fixed inset-x-0 bottom-[calc(57px+env(safe-area-inset-bottom))] z-30 border-t border-[#2A2724] bg-[#121110]/97 px-4 py-2.5 md:bottom-0 lg:hidden">
+      <motion.div
+        // mobile buy bar slides up once the market is on screen (transform only)
+        initial={reduce ? false : { y: '100%' }}
+        animate={{ y: 0 }}
+        transition={{ duration: DUR.sheet, ease: EASE, delay: 0.25 }}
+        className="fixed inset-x-0 bottom-[calc(57px+env(safe-area-inset-bottom))] z-30 border-t border-[#2A2724] bg-[#121110]/97 px-4 py-2.5 md:bottom-0 lg:hidden"
+      >
         <div className="mx-auto flex max-w-xl items-center gap-2">
           <span className={cn('mr-1 font-display text-[26px] leading-none text-gold-light tabular', flashClass(flash))}>{prob(m.prob_yes)}</span>
-          <button onClick={() => jumpToTicket('yes')} className="h-10 flex-1 rounded-lg bg-up/12 text-[14px] font-medium text-up">
+          <button onClick={() => jumpToTicket('yes')} className="m-press h-10 flex-1 rounded-lg bg-up/12 text-[14px] font-medium text-up">
             Buy Yes {cents(yesPrice(m))}
           </button>
-          <button onClick={() => jumpToTicket('no')} className="h-10 flex-1 rounded-lg bg-down/12 text-[14px] font-medium text-down">
+          <button onClick={() => jumpToTicket('no')} className="m-press h-10 flex-1 rounded-lg bg-down/12 text-[14px] font-medium text-down">
             Buy No {cents(noPrice(m))}
           </button>
         </div>
-      </div>
+      </motion.div>
     </div>
   )
 }

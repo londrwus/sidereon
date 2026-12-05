@@ -1,87 +1,28 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { CheckIcon, CircleNotchIcon, EyeIcon, KeyIcon, PlusIcon, TrashIcon, UploadSimpleIcon, XIcon } from '@phosphor-icons/react'
-import type { WalletName } from '@solana/wallet-adapter-base'
+import { CheckIcon, EyeIcon, FileCsvIcon, PencilSimpleLineIcon, PlusIcon, TrashIcon, UploadSimpleIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
-import type { Account } from '@/lib/types'
-import { isSolanaAddress } from '@/lib/solana-lite'
-import { requestWalletRuntime, useWallet, whenWalletReady } from '@/lib/wallet'
+import type { Account, ConnectorKind, ConnectorSpec } from '@/lib/types'
+import { requestWalletRuntime } from '@/lib/wallet'
 import { cn } from '@/lib/utils'
 import { usePortfolio } from '../store/portfolio'
 import { useUi } from '../store/ui'
+import { ConnectDialog } from './ConnectDialog'
+import { ConnectorLogo, FreeBadge, KINDS, addressKind, blurb, connectAccount, splitAddresses, useConnectorCatalog } from './connectorMeta'
+import { DUR, EASE, enterCls, iVar, Orbit } from '../motion'
 import { GhostButton } from './kit'
+import { SegIndicator, useSegGroup } from './RiskKit'
 
 const input =
   'h-10 w-full rounded-lg border border-[#2A2724] bg-[#121110] px-3 text-[13.5px] text-text-light outline-none transition-colors placeholder:text-[#5E5B56] focus:border-[#5A4128]'
 
 const NO_ACCOUNTS: Account[] = []
-const EVM = /^0x[0-9a-fA-F]{40}$/
-
-type Panel = 'trading212' | 'csv' | 'polymarket' | 'manual'
-
-function Logo({ src, alt }: { src: string; alt: string }) {
-  return <img src={src} alt={alt} className="size-8 shrink-0 rounded-lg object-cover ring-1 ring-white/8" loading="lazy" />
-}
-
-function Tile({
-  logo,
-  title,
-  sub,
-  action,
-  onClick,
-  active,
-  done,
-  busy,
-  disabled,
-}: {
-  logo: ReactNode
-  title: string
-  sub: string
-  action: string
-  onClick?: () => void
-  active?: boolean
-  done?: boolean
-  busy?: boolean
-  disabled?: boolean
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled || busy}
-      aria-pressed={active}
-      className={cn(
-        'group flex min-h-14 w-full items-center gap-3 rounded-[10px] border px-3 py-3 text-left transition-colors',
-        active ? 'border-[#8A6A3E] bg-[#1C1915]' : 'border-[#2A2724] bg-[#161514] hover:border-[#3A3835] hover:bg-[#1A1917]',
-        disabled && 'opacity-55',
-      )}
-    >
-      {logo}
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[14px] font-medium text-text-light">{title}</span>
-        <span className="block truncate text-[11.5px] text-text-dim">{sub}</span>
-      </span>
-      <span className={cn('shrink-0 text-[12.5px] font-medium', disabled ? 'text-[#5E5A54]' : done ? 'text-up' : 'text-gold-light group-hover:text-[#F3DDB5]')}>
-        {busy ? <CircleNotchIcon className="size-4 animate-spin" /> : done ? <CheckIcon className="size-4" weight="bold" /> : action}
-      </span>
-    </button>
-  )
-}
-
-function Group({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
-  return (
-    <div className="flex flex-col gap-2.5">
-      <div className="eyebrow text-[10px] text-text-dim">{label}</div>
-      <div className={cn('grid grid-cols-1 gap-2.5', className)}>{children}</div>
-    </div>
-  )
-}
 
 function Expand({ open, children }: { open: boolean; children: ReactNode }) {
   return (
     <AnimatePresence initial={false}>
       {open && (
-        <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }} className="overflow-hidden">
+        <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0, transition: { duration: DUR.ui, ease: EASE } }} exit={{ opacity: 0, transition: { duration: DUR.fast } }}>
           <div className="rounded-[10px] border border-[#2A2724] bg-[#121110] p-4">{children}</div>
         </motion.div>
       )}
@@ -89,40 +30,11 @@ function Expand({ open, children }: { open: boolean; children: ReactNode }) {
   )
 }
 
-// ------------------------------------------------------------------------------------------------ forms
-
-function T212Form({ onDone }: { onDone: () => void }) {
-  const connect = usePortfolio((s) => s.connect)
-  const busy = usePortfolio((s) => !!s.busy['connect:trading212'])
-  const [key, setKey] = useState('')
-  const [secret, setSecret] = useState('')
-  return (
-    <form
-      className="flex flex-col gap-2.5"
-      onSubmit={async (e) => {
-        e.preventDefault()
-        if (!key.trim()) return
-        const acc = await connect({ provider: 'trading212', api_key: key.trim(), api_secret: secret.trim() || undefined, label: 'Trading 212' })
-        if (acc) onDone()
-      }}
-    >
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <input className={input} value={key} onChange={(e) => setKey(e.target.value)} placeholder="API key" autoComplete="off" spellCheck={false} autoFocus />
-        <input className={input} value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="API secret (if your key has one)" type="password" autoComplete="off" />
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[12px] text-[#6B6862]">Trading 212 → Settings → API. Tick only “Portfolio” and “Account data”.</p>
-        <GhostButton type="submit" size="sm" loading={busy} disabled={!key.trim()}>
-          <KeyIcon /> Connect
-        </GhostButton>
-      </div>
-    </form>
-  )
-}
+// ------------------------------------------------------------------------------------------------ csv / manual
 
 const SAMPLE = 'symbol,quantity,price\nAAPL,12,228.10\nMSFT,6,432.00\nBTC,0.15,\nVWRL,40,120.00\n'
 
-function CsvForm({ source, onDone }: { source: string; onDone: () => void }) {
+function CsvForm({ onDone }: { onDone: () => void }) {
   const importCsv = usePortfolio((s) => s.importCsv)
   const busy = usePortfolio((s) => !!s.busy.csv)
   const [drag, setDrag] = useState(false)
@@ -130,7 +42,7 @@ function CsvForm({ source, onDone }: { source: string; onDone: () => void }) {
   const take = async (f?: File | null) => {
     if (!f) return
     if (!/\.(csv|tsv|txt)$/i.test(f.name)) return void toast.error('Please choose a .csv file.')
-    const acc = await importCsv(f, source)
+    const acc = await importCsv(f)
     if (acc) onDone()
   }
   return (
@@ -149,13 +61,13 @@ function CsvForm({ source, onDone }: { source: string; onDone: () => void }) {
           void take(e.dataTransfer.files?.[0])
         }}
         className={cn(
-          'flex w-full flex-col items-center gap-1.5 rounded-lg border border-dashed px-6 py-6 text-center transition-colors',
+          'm-press flex w-full flex-col items-center gap-1.5 rounded-lg border border-dashed px-6 py-5 text-center transition-colors',
           drag ? 'border-gold bg-[#1C1915]' : 'border-[#3A3835] hover:border-[#5A4128]',
         )}
       >
-        <UploadSimpleIcon className={cn('size-5', busy ? 'animate-bounce text-gold' : 'text-gold-light')} />
-        <span className="text-[13.5px] text-text-light">{busy ? 'Reading your file…' : `Drop your ${source} export here, or click to choose`}</span>
-        <span className="text-[12px] text-[#6B6862]">Columns are detected automatically: symbol, quantity, optional price</span>
+        {busy ? <Orbit size={20} label="Reading your file" /> : <UploadSimpleIcon className="size-5 text-gold-light" />}
+        <span className="text-[13.5px] text-text-light">{busy ? 'Reading your file…' : 'Drop a CSV export, or click to choose'}</span>
+        <span className="text-[12px] text-[#6B6862]">symbol, quantity, optional price</span>
       </button>
       <input ref={ref} type="file" accept=".csv,.tsv,.txt,text/csv" className="hidden" onChange={(e) => void take(e.target.files?.[0])} />
       <button
@@ -176,29 +88,6 @@ function CsvForm({ source, onDone }: { source: string; onDone: () => void }) {
   )
 }
 
-function PolymarketForm({ onDone }: { onDone: () => void }) {
-  const connect = usePortfolio((s) => s.connect)
-  const busy = usePortfolio((s) => !!s.busy['connect:polymarket'])
-  const [addr, setAddr] = useState('')
-  const submit = async () => {
-    const a = addr.trim()
-    if (!EVM.test(a)) return void toast.error('A Polymarket address is 0x followed by 40 hex characters (Profile → copy address).')
-    const acc = await connect({ provider: 'polymarket', address: a })
-    if (acc) onDone()
-  }
-  return (
-    <div className="flex flex-col gap-2.5">
-      <div className="flex gap-2">
-        <input className={cn(input, 'font-mono text-[12.5px]')} value={addr} onChange={(e) => setAddr(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void submit()} placeholder="0x… your Polymarket profile address" spellCheck={false} autoFocus />
-        <GhostButton size="sm" className="h-10" loading={busy} disabled={!addr.trim()} onClick={() => void submit()}>
-          Add
-        </GhostButton>
-      </div>
-      <p className="text-[12px] text-[#6B6862]">Open positions are read from Polymarket’s public data API. No signature, no keys.</p>
-    </div>
-  )
-}
-
 function ManualForm({ onDone }: { onDone: () => void }) {
   const manual = usePortfolio((s) => s.manual)
   const busy = usePortfolio((s) => !!s.busy.manual)
@@ -208,11 +97,11 @@ function ManualForm({ onDone }: { onDone: () => void }) {
   return (
     <div className="flex flex-col gap-2.5">
       {rows.map((r, i) => (
-        <div key={i} className="flex gap-2">
+        <div key={i} className={cn('flex gap-2', i > 0 && 'm-enter')}>
           <input className={cn(input, 'uppercase')} value={r.symbol} onChange={(e) => set(i, 'symbol', e.target.value)} placeholder="Ticker (e.g. NVDA)" spellCheck={false} autoFocus={i === 0} />
           <input className={cn(input, 'w-32 shrink-0')} value={r.quantity} onChange={(e) => set(i, 'quantity', e.target.value)} placeholder="Amount" inputMode="decimal" />
           {rows.length > 1 && (
-            <button onClick={() => setRows((x) => x.filter((_, j) => j !== i))} className="grid size-10 shrink-0 place-items-center rounded-lg text-text-dim hover:bg-white/5 hover:text-down" aria-label="Remove row">
+            <button onClick={() => setRows((x) => x.filter((_, j) => j !== i))} className="grid size-10 shrink-0 place-items-center rounded-lg text-text-dim transition-colors hover:bg-white/5 hover:text-down" aria-label="Remove row">
               <TrashIcon className="size-4" />
             </button>
           )}
@@ -238,194 +127,189 @@ function ManualForm({ onDone }: { onDone: () => void }) {
   )
 }
 
-// ------------------------------------------------------------------------------------------------ wallets
+// ------------------------------------------------------------------------------------------------ gallery
 
-const WALLETS = [
-  { name: 'Phantom', logo: '/assets/venues/phantom.webp' },
-  { name: 'Solflare', logo: '/assets/venues/solflare.webp' },
-  { name: 'Backpack', logo: '/assets/venues/backpack.webp' },
-] as const
-
-/** Connect a specific Solana wallet extension, then add it as a read-only account. */
-function useWalletLink(onDone: () => void) {
-  const { wallet, connect: connectAdapter, connected, connecting, publicKey } = useWallet()
-  const connect = usePortfolio((s) => s.connect)
-  const accounts = usePortfolio((s) => s.portfolio?.accounts) ?? NO_ACCOUNTS
-  const setNoWallet = useUi((s) => s.setNoWallet)
-  const [pending, setPending] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!pending || wallet?.adapter.name !== pending) return
-    if (connected && publicKey) {
-      const name = pending
-      setPending(null)
-      void connect({ provider: 'solana', address: publicKey.toBase58(), label: name }).then((a) => a && onDone())
-    } else if (!connecting) {
-      connectAdapter().catch(() => {
-        setPending(null)
-        toast.error(`${pending} did not connect. Approve the request in the extension and try again.`)
-      })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pending, wallet, connected, publicKey])
-
-  const start = async (name: string) => {
-    // The wallet runtime loads lazily; wait for it so the extension list is real.
-    const { wallet: live } = await whenWalletReady()
-    const w = live.wallets.find((x) => x.adapter.name === name)
-    const state: string | undefined = w?.readyState
-    if (state !== 'Installed' && state !== 'Loadable') return setNoWallet(true)
-    if (live.connected && live.publicKey && live.wallet?.adapter.name === name) {
-      void connect({ provider: 'solana', address: live.publicKey.toBase58(), label: name }).then((a) => a && onDone())
-      return
-    }
-    setPending(name)
-    live.select(name as WalletName)
-  }
-  const linked = (name: string) => accounts.some((a) => a.provider === 'solana' && a.label.toLowerCase().startsWith(name.toLowerCase()))
-  return { start, pending, linked }
-}
-
-// ------------------------------------------------------------------------------------------------ main
-
-/**
- * Account connection grid (Welcome-Connect + Accounts): Solana wallets, brokers & exchanges, prediction markets,
- * plus a watch-any-address field. `dense` stacks tiles for narrow columns.
- */
-export function ConnectOptions({ onDone, dense }: { onDone?: () => void; dense?: boolean }) {
-  const [open, setOpen] = useState<Panel | null>(null)
-  const [csvSource, setCsvSource] = useState('CSV')
-  const connect = usePortfolio((s) => s.connect)
-  const busy = usePortfolio((s) => s.busy)
-  const accounts = usePortfolio((s) => s.portfolio?.accounts) ?? NO_ACCOUNTS
-  const [watch, setWatch] = useState('')
-  const done = () => {
-    setOpen(null)
-    onDone?.()
-  }
-  const wallet = useWalletLink(done)
-  const toggle = (p: Panel) => setOpen((o) => (o === p ? null : p))
-  const has = (provider: string) => accounts.some((a) => a.provider === provider)
-
-  const doWatch = async () => {
-    const a = watch.trim()
-    if (!a) return
-    const acc = EVM.test(a)
-      ? await connect({ provider: 'polymarket', address: a })
-      : isSolanaAddress(a)
-        ? await connect({ provider: 'solana', address: a, label: 'Solana wallet (watch-only)' })
-        : (toast.error('That doesn’t look like a Solana address or a Polymarket (0x…) address.'), null)
-    if (acc) {
-      setWatch('')
-      done()
-    }
-  }
-
-  const three = dense ? '' : 'sm:grid-cols-3'
-  const two = dense ? '' : 'sm:grid-cols-2'
-
+function KindTabs({ value, onChange, counts }: { value: ConnectorKind; onChange: (k: ConnectorKind) => void; counts: Record<ConnectorKind, number> }) {
+  const seg = useSegGroup()
   return (
-    <div className="flex flex-col gap-6">
-      {/* Wallet intent (hover/focus/touch) starts loading the lazy wallet runtime before the click. */}
-      <div className="contents" onPointerOver={requestWalletRuntime} onFocusCapture={requestWalletRuntime}>
-      <Group label="Solana wallets" className={three}>
-        {WALLETS.map((w) => (
-          <Tile
-            key={w.name}
-            logo={<Logo src={w.logo} alt="" />}
-            title={w.name}
-            sub="Holdings sync live"
-            action="Connect"
-            busy={wallet.pending === w.name}
-            done={wallet.linked(w.name)}
-            onClick={() => void wallet.start(w.name)}
-          />
-        ))}
-      </Group>
-      </div>
-
-      <div className="flex flex-col gap-2.5">
-        <Group label="Brokers & exchanges" className={two}>
-          <Tile logo={<Logo src="/assets/venues/trading212.webp" alt="" />} title="Trading 212" sub="API key, read-only" action="Add" active={open === 'trading212'} done={has('trading212')} onClick={() => toggle('trading212')} />
-          <Tile
-            logo={<Logo src="/assets/venues/interactivebrokers.webp" alt="" />}
-            title="Interactive Brokers"
-            sub="Activity CSV"
-            action="Import"
-            active={open === 'csv' && csvSource === 'Interactive Brokers'}
-            done={has('ibkr')}
-            onClick={() => {
-              setCsvSource('Interactive Brokers')
-              setOpen((o) => (o === 'csv' && csvSource === 'Interactive Brokers' ? null : 'csv'))
-            }}
-          />
-          <Tile
-            logo={<Logo src="/assets/venues/coinbase.webp" alt="" />}
-            title="Coinbase"
-            sub="CSV export"
-            action="Import"
-            active={open === 'csv' && csvSource === 'Coinbase'}
-            onClick={() => {
-              setCsvSource('Coinbase')
-              setOpen((o) => (o === 'csv' && csvSource === 'Coinbase' ? null : 'csv'))
-            }}
-          />
-          <Tile
-            logo={<Logo src="/assets/venues/coinmarketcap.webp" alt="" />}
-            title="CoinMarketCap"
-            sub="Portfolio CSV"
-            action="Import"
-            active={open === 'csv' && csvSource === 'CoinMarketCap'}
-            onClick={() => {
-              setCsvSource('CoinMarketCap')
-              setOpen((o) => (o === 'csv' && csvSource === 'CoinMarketCap' ? null : 'csv'))
-            }}
-          />
-        </Group>
-        <Expand open={open === 'trading212'}>
-          <T212Form onDone={done} />
-        </Expand>
-        <Expand open={open === 'csv'}>
-          <CsvForm source={csvSource} onDone={done} />
-        </Expand>
-      </div>
-
-      <div className="flex flex-col gap-2.5">
-        <Group label="Prediction markets" className={two}>
-          <Tile logo={<Logo src="/assets/venues/polymarket.webp" alt="" />} title="Polymarket" sub="Your open positions by address" action="Add" active={open === 'polymarket'} done={has('polymarket')} onClick={() => toggle('polymarket')} />
-          <Tile logo={<Logo src="/assets/venues/kalshi.webp" alt="" />} title="Kalshi" sub="Coming soon" action="Soon" disabled />
-        </Group>
-        <Expand open={open === 'polymarket'}>
-          <PolymarketForm onDone={done} />
-        </Expand>
-      </div>
-
-      <div className="flex flex-col gap-2.5">
-        <div className="flex gap-2">
-          <label className="relative flex-1">
-            <EyeIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#6B6862]" />
-            <input
-              className={cn(input, 'pl-9')}
-              value={watch}
-              onChange={(e) => setWatch(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && void doWatch()}
-              placeholder="Or paste any Solana or Polymarket address to watch"
-              spellCheck={false}
-              aria-label="Address to watch"
-            />
-          </label>
-          <GhostButton className="h-10" loading={!!watch.trim() && (busy['connect:solana'] || busy['connect:polymarket'])} disabled={!watch.trim()} onClick={() => void doWatch()}>
-            Watch
-          </GhostButton>
-        </div>
-        <button onClick={() => toggle('manual')} className="inline-flex items-center gap-1.5 self-start text-[12.5px] text-text-dim transition-colors hover:text-text-light">
-          {open === 'manual' ? <XIcon className="size-3.5" /> : <PlusIcon className="size-3.5" />} Type holdings in by hand
+    <div role="tablist" aria-label="Connector type" className="isolate grid grid-cols-3 gap-1 rounded-[10px] border border-[#2A2724] bg-[#121110] p-1">
+      {KINDS.map((k) => (
+        <button
+          key={k.key}
+          role="tab"
+          aria-selected={value === k.key}
+          onClick={() => onChange(k.key)}
+          className={cn(
+            'relative flex h-8 items-center justify-center gap-1.5 rounded-[7px] text-[13px] transition-colors',
+            value === k.key ? 'text-text-light' : 'text-text-dim hover:text-text-light',
+          )}
+        >
+          {value === k.key && <SegIndicator group={seg} />}
+          {k.label}
+          <span className={cn('font-mono text-[10.5px] transition-colors', value === k.key ? 'text-gold-light' : 'text-[#5E5B56]')}>{counts[k.key] || ''}</span>
         </button>
-        <Expand open={open === 'manual'}>
-          <ManualForm onDone={done} />
-        </Expand>
-      </div>
+      ))}
     </div>
   )
 }
 
+function ConnectorCard({ spec, linked, onOpen, i }: { spec: ConnectorSpec; linked: number; onOpen: () => void; i: number }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      onPointerEnter={spec.key === 'solana' ? requestWalletRuntime : undefined}
+      style={iVar(i)}
+      className={cn(
+        'group m-lift m-tint m-press flex min-w-0 flex-col gap-3 rounded-[10px] border border-[#2A2724] bg-[#161514] p-3.5 text-left hover:bg-[#1A1917] focus-visible:border-[#5A4128] focus-visible:outline-none',
+        enterCls(i),
+      )}
+    >
+      <span className="flex items-start justify-between gap-2">
+        <ConnectorLogo id={spec.key} label={spec.label} size={36} />
+        {linked > 0 && (
+          <span className="m-fade-in inline-flex items-center gap-1 rounded-full bg-up/12 px-1.5 py-0.5 text-[10.5px] text-up" title={`${linked} connected`}>
+            <CheckIcon className="size-3" weight="bold" />
+            {linked > 1 ? linked : ''}
+          </span>
+        )}
+      </span>
+      <span className="flex min-w-0 flex-col gap-1">
+        <span className="truncate text-[14px] leading-tight font-medium text-text-light">{spec.label}</span>
+        <span className="line-clamp-2 text-[11.5px] leading-snug text-text-dim sm:line-clamp-1">{blurb(spec)}</span>
+      </span>
+      <FreeBadge />
+    </button>
+  )
+}
+
+function CardSkeleton() {
+  return (
+    <div className="flex flex-col gap-3 rounded-[10px] border border-[#2A2724] bg-[#161514] p-3.5">
+      <div className="size-9 rounded-[10px] bg-[#1F1D1B]" />
+      <div className="h-3.5 w-20 rounded bg-[#1F1D1B]" />
+      <div className="h-2.5 w-28 rounded bg-[#1C1B19]" />
+    </div>
+  )
+}
+
+/** Paste any public address (Solana, EVM, Bitcoin; several at once) and watch it read-only. */
+function WatchField({ onDone }: { onDone: () => void }) {
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const submit = async () => {
+    const list = splitAddresses(value)
+    if (!list.length || busy) return
+    const kinds = new Set(list.map(addressKind))
+    if (kinds.has(null)) return setError('That doesn’t look like a Solana, EVM (0x…) or Bitcoin address.')
+    if (kinds.size > 1) return setError('Paste addresses of one chain at a time.')
+    const kind = [...kinds][0]!
+    setBusy(true)
+    setError(null)
+    const res = await connectAccount(kind, { addresses: list.join('\n') })
+    setBusy(false)
+    if (res.account) {
+      setValue('')
+      onDone()
+    } else setError(res.error ?? 'Something went wrong.')
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void submit()
+        }}
+      >
+        <label className="relative min-w-0 flex-1">
+          <EyeIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#6B6862]" />
+          <input
+            className={cn(input, 'pl-9 font-mono text-[12.5px] placeholder:font-sans placeholder:text-[13px]')}
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value)
+              if (error) setError(null)
+            }}
+            placeholder="Paste any Solana, EVM or Bitcoin address"
+            spellCheck={false}
+            autoComplete="off"
+            aria-label="Address to watch"
+          />
+        </label>
+        <button type="submit" className="btn btn-md btn-secondary" disabled={!value.trim() || busy}>
+          {busy && <Orbit label="Reading the address" className="text-current" />}
+          Watch
+        </button>
+      </form>
+      {error && (
+        <p role="alert" className="m-fade-in flex items-center gap-1.5 text-[12px] text-[#E9A58F]">
+          <WarningCircleIcon weight="fill" className="size-3.5 shrink-0 text-down" />
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Connectors gallery (Welcome-Connect + Accounts): Brokers / Wallets / Exchanges from GET /accounts/providers, each a
+ * card that opens a generated connect dialog; plus watch-any-address, CSV import and manual holdings.
+ * `dense` = narrow column (2 cards per row).
+ */
+export function ConnectOptions({ onDone, dense }: { onDone?: () => void; dense?: boolean }) {
+  const { list, error, retry } = useConnectorCatalog()
+  const accounts = usePortfolio((s) => s.portfolio?.accounts) ?? NO_ACCOUNTS
+  const persona = useUi((s) => s.persona)
+  const [kind, setKind] = useState<ConnectorKind>(persona === 'investor' ? 'broker' : 'wallet')
+  const [openSpec, setOpenSpec] = useState<ConnectorSpec | null>(null)
+  const [extra, setExtra] = useState<'csv' | 'manual' | null>(null)
+
+  const counts = { broker: 0, wallet: 0, exchange: 0 } as Record<ConnectorKind, number>
+  for (const c of list ?? []) counts[c.kind] = (counts[c.kind] ?? 0) + 1
+  const shown = (list ?? []).filter((c) => c.kind === kind)
+  const linked = (key: string) => accounts.filter((a) => a.provider === key).length
+  const done = () => {
+    setExtra(null)
+    onDone?.()
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <KindTabs value={kind} onChange={setKind} counts={counts} />
+
+      {error && !list ? (
+        <div className="flex items-center justify-between gap-3 rounded-[10px] border border-[#2A2724] bg-[#161514] px-4 py-3 text-[12.5px] text-text-dim">
+          <span>Couldn’t load the connectors. {error}</span>
+          <button onClick={retry} className="btn btn-sm btn-secondary">
+            Retry
+          </button>
+        </div>
+      ) : (
+        <div key={kind} className={cn('grid grid-cols-2 gap-2.5', !dense && 'sm:grid-cols-3')}>
+          {list ? shown.map((c, i) => <ConnectorCard key={c.key} i={i} spec={c} linked={linked(c.key)} onOpen={() => setOpenSpec(c)} />) : Array.from({ length: dense ? 4 : 6 }, (_, i) => <CardSkeleton key={i} />)}
+        </div>
+      )}
+
+      <WatchField onDone={done} />
+
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[12.5px]">
+        <button onClick={() => setExtra((e) => (e === 'csv' ? null : 'csv'))} aria-expanded={extra === 'csv'} className={cn('inline-flex items-center gap-1.5 transition-colors', extra === 'csv' ? 'text-text-light' : 'text-text-dim hover:text-text-light')}>
+          <FileCsvIcon className="size-4" /> Import a CSV
+        </button>
+        <button onClick={() => setExtra((e) => (e === 'manual' ? null : 'manual'))} aria-expanded={extra === 'manual'} className={cn('inline-flex items-center gap-1.5 transition-colors', extra === 'manual' ? 'text-text-light' : 'text-text-dim hover:text-text-light')}>
+          <PencilSimpleLineIcon className="size-4" /> Type holdings in
+        </button>
+      </div>
+      <Expand open={extra === 'csv'}>
+        <CsvForm onDone={done} />
+      </Expand>
+      <Expand open={extra === 'manual'}>
+        <ManualForm onDone={done} />
+      </Expand>
+
+      <ConnectDialog spec={openSpec} onClose={() => setOpenSpec(null)} onConnected={() => onDone?.()} />
+    </div>
+  )
+}

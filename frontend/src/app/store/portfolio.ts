@@ -35,6 +35,13 @@ interface PortfolioState {
   history: Partial<Record<HistoryRange, { points: ValuePoint[]; at: number }>>
   historyLoading: Partial<Record<HistoryRange, boolean>>
   loadHistory: (range: HistoryRange, opts?: { force?: boolean }) => Promise<ValuePoint[]>
+  /**
+   * Use a history that arrives with another response (GET /overview) as this range's request; an empty or failed
+   * answer falls back to GET /portfolio/history. No-op when the range is cached or already loading.
+   */
+  adoptHistory: (range: HistoryRange, pending: Promise<ValuePoint[] | null>) => void
+  /** The portfolio from another response (GET /overview), used when /portfolio has not answered yet. */
+  adoptPortfolio: (p: Portfolio) => void
   load: (opts?: { silent?: boolean }) => Promise<Portfolio | null>
   loadDemo: () => Promise<boolean>
   connect: (req: ConnectRequest) => Promise<Account | null>
@@ -110,6 +117,39 @@ export const usePortfolio = create<PortfolioState>((set, get) => {
       })()
       historyInFlight.set(range, run)
       return run
+    },
+
+    adoptHistory: (range, pending) => {
+      const cached = get().history[range]
+      if ((cached && Date.now() - cached.at < 60_000) || historyInFlight.has(range)) return
+      set((s) => ({ historyLoading: { ...s.historyLoading, [range]: true } }))
+      const token = {}
+      historyToken.set(range, token)
+      const run = (async () => {
+        let points: ValuePoint[] | null = null
+        try {
+          points = await pending
+        } catch {
+          /* fall back below */
+        }
+        if (historyToken.get(range) === token) {
+          historyInFlight.delete(range)
+          historyToken.delete(range)
+        }
+        if (points?.length) {
+          const pts = points
+          set((s) => ({ history: { ...s.history, [range]: { points: pts, at: Date.now() } }, historyLoading: { ...s.historyLoading, [range]: false } }))
+          return pts
+        }
+        set((s) => ({ historyLoading: { ...s.historyLoading, [range]: false } }))
+        return get().portfolio?.holdings.length ? get().loadHistory(range) : []
+      })()
+      historyInFlight.set(range, run)
+    },
+
+    adoptPortfolio: (p) => {
+      if (get().portfolio) return
+      set({ portfolio: p, status: 'ready', error: null })
     },
 
     load: async (opts) => {

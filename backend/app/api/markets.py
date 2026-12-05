@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.deps import Container, get_container
 from app.domain.models import Market, MarketCategory, PricePoint
@@ -18,6 +20,17 @@ async def search(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> list[Market]:
     return await c.market_index.search(q, limit)
+
+
+class SearchBatch(BaseModel):
+    queries: list[Annotated[str, StringConstraints(min_length=1, max_length=200)]] = Field(max_length=16)
+    limit: int = Field(8, ge=1, le=50)
+
+
+@router.post("/search/batch", response_model=list[list[Market]])
+async def search_batch(c: ContainerDep, body: SearchBatch) -> list[list[Market]]:
+    """Several searches in one request (the Markets screen's cross-venue scan), results in query order."""
+    return list(await asyncio.gather(*(c.market_index.search(q, body.limit) for q in body.queries)))
 
 
 @router.get("/trending", response_model=list[Market])

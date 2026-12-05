@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { AnimatePresence, motion, MotionConfig } from 'motion/react'
+import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react'
 import { EraserIcon, ShieldCheckIcon, SparkleIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { LogoMark } from '@/components/brand/Logo'
@@ -12,9 +12,16 @@ import { cn } from '@/lib/utils'
 import { ChatComposer, ChatThread } from '../components/Chat'
 import { Card, Label, rise, Skel, Spinner, stagger, Tween } from '../components/RiskKit'
 import { MarketThumb } from '../components/v2/MarketThumb'
+import { DUR, EASE, enterCls, iVar, useFirstVisit } from '../motion'
 import { useChat } from '../store/chat'
 import { usePortfolio } from '../store/portfolio'
 import { useRisk } from '../store/risk'
+
+const signedUsd = (v: number) => usd(v, { sign: true })
+const evFmt = (v: number) => `${v >= 0 ? '+' : '−'}$${Math.abs(v).toFixed(2)}`
+const money = (v: number) => usd(v)
+/** Panel swap inside the result card: fade out fast, fade in at the UI speed */
+const swap = { initial: { opacity: 0 }, animate: { opacity: 1, transition: { duration: DUR.ui, ease: EASE } }, exit: { opacity: 0, transition: { duration: DUR.fast } } } as const
 
 const EXAMPLES = ['The Fed cuts in January', 'Bitcoin hits $120k this year', 'A SOL ETF is approved in Q1', 'Recession next year', ...EXAMPLE_BELIEFS.slice(4)]
 
@@ -106,7 +113,12 @@ function Result({ r, conviction, setConviction, busy }: { r: BeliefResult; convi
   const interp = cleanClaim(r.interpretation)
   const canBuy = !!top && stake >= 1
   return (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }} className={cn('flex flex-col gap-6 transition-opacity', busy && 'opacity-80')}>
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0, transition: { duration: DUR.enter, ease: EASE } }}
+      exit={{ opacity: 0, transition: { duration: DUR.fast } }}
+      className={cn('flex flex-col gap-6 transition-opacity duration-[240ms]', busy && 'opacity-80')}
+    >
       <p className="font-display text-[22px] leading-[1.3] text-text-light sm:text-[24px]">
         You believe <span className="text-gold-light">{interp}</span>, about {Math.round(conviction * 100)}% likely.{' '}
         {r.markets.length ? <>The market says {prob(crowd)}.</> : <span className="text-[#8C8880]">No live market prices this yet.</span>}
@@ -127,11 +139,11 @@ function Result({ r, conviction, setConviction, busy }: { r: BeliefResult; convi
           </Label>
           <div className="mt-2 divide-y divide-[#24221F]">
             {r.markets.map((m, i) => (
-              <motion.div key={m.market.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.08 + i * 0.06 }}>
-                <Link to={`/app/markets/${encodeURIComponent(m.market.id)}`} className="group flex items-center gap-3.5 py-3">
+              <div key={m.market.id} className={enterCls(i, 8)} style={iVar(i, { ['--m-delay' as string]: '100ms' })}>
+                <Link to={`/app/markets/${encodeURIComponent(m.market.id)}`} className="group m-press -mx-2 flex items-center gap-3.5 rounded-[8px] px-2 py-3 transition-colors hover:bg-[#1A1918]">
                   <MarketThumb market={m.market} size={44} rounded />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[14px] text-[#E4E0D8] group-hover:text-text-light">{m.market.question}</div>
+                    <div className="truncate text-[14px] text-[#E4E0D8] transition-colors group-hover:text-text-light">{m.market.question}</div>
                     <div className="mt-1 font-mono text-[10px] tracking-[0.06em] text-[#8C8880] uppercase">
                       {VENUE_LABEL[m.market.venue] ?? m.market.venue} · match {m.relevance.toFixed(2)}
                     </div>
@@ -141,7 +153,7 @@ function Result({ r, conviction, setConviction, busy }: { r: BeliefResult; convi
                     <div className="mt-1 font-mono text-[9.5px] tracking-[0.08em] text-[#6B6862]">MARKET</div>
                   </div>
                 </Link>
-              </motion.div>
+              </div>
             ))}
           </div>
         </div>
@@ -149,26 +161,26 @@ function Result({ r, conviction, setConviction, busy }: { r: BeliefResult; convi
 
       {r.markets.length > 0 && (
       <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-[12px] border border-[#2A2724] bg-[#121110] p-4">
+        <div className="m-enter rounded-[12px] border border-[#2A2724] bg-[#121110] p-4" style={iVar(0, { ['--m-delay' as string]: '180ms' })}>
           <Label>Your exposure</Label>
           <div className={cn('mt-2 font-display text-[28px] leading-none', r.portfolio_impact_usd < 0 ? 'text-down' : r.portfolio_impact_usd > 0 ? 'text-up' : 'text-text-light')}>
-            <Tween value={r.portfolio_impact_usd} format={(v) => usd(v, { sign: true })} duration={0.5} />
+            <Tween value={r.portfolio_impact_usd} format={signedUsd} duration={0.5} enter={0.8} delay={0.2} />
           </div>
           <div className="mt-2 truncate text-[11.5px] text-[#8C8880]">{exposureSyms.length ? `${exposureSyms.join(' + ')} if you’re right` : 'Your holdings barely move on this'}</div>
         </div>
-        <div className="rounded-[12px] border border-[#2A2724] bg-[#121110] p-4">
+        <div className="m-enter rounded-[12px] border border-[#2A2724] bg-[#121110] p-4" style={iVar(1, { ['--m-delay' as string]: '180ms' })}>
           <Label>EV per $1 on {side}</Label>
-          <div className={cn('mt-2 font-display text-[28px] leading-none', ev > 0.005 ? 'text-up' : ev < -0.005 ? 'text-down' : 'text-text-light')}>
-            <Tween value={ev} format={(v) => `${v >= 0 ? '+' : '−'}$${Math.abs(v).toFixed(2)}`} duration={0.35} />
+          <div className={cn('mt-2 font-display text-[28px] leading-none transition-colors duration-[240ms]', ev > 0.005 ? 'text-up' : ev < -0.005 ? 'text-down' : 'text-text-light')}>
+            <Tween value={ev} format={evFmt} duration={0.12} enter={0.8} delay={0.24} />
           </div>
           <div className="mt-2 truncate text-[11.5px] text-[#8C8880]">
             At your {Math.round(conviction * 100)}% vs the crowd’s {prob(crowd)}
           </div>
         </div>
-        <div className="rounded-[12px] border border-[#2A2724] bg-[#121110] p-4">
+        <div className="m-enter rounded-[12px] border border-[#2A2724] bg-[#121110] p-4" style={iVar(2, { ['--m-delay' as string]: '180ms' })}>
           <Label>Suggested stake</Label>
           <div className="mt-2 font-display text-[28px] leading-none text-gold-light">
-            <Tween value={stake} format={(v) => usd(v)} duration={0.35} />
+            <Tween value={stake} format={money} duration={0.12} enter={0.8} delay={0.28} />
           </div>
           <div className="mt-2 truncate text-[11.5px] text-[#8C8880]">{stake >= 1 ? '¼ Kelly, capped at 2% of portfolio' : 'No edge at your odds'}</div>
         </div>
@@ -197,7 +209,7 @@ function Result({ r, conviction, setConviction, busy }: { r: BeliefResult; convi
 
 function ResultSkeleton() {
   return (
-    <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+    <motion.div key="loading" {...swap} className="space-y-6">
       <Skel className="h-7 w-11/12" />
       <Skel className="h-7 w-2/3" />
       <Skel className="mt-10 h-1 w-full" />
@@ -226,9 +238,9 @@ function HowItWorks() {
     ['03', 'Size it, or protect', 'A ¼-Kelly stake if you have an edge, or a hedge for what you already hold.'],
   ]
   return (
-    <motion.div key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="grid gap-3 sm:grid-cols-3">
-      {steps.map(([n, t, b]) => (
-        <div key={n} className="rounded-[12px] border border-[#2A2724] bg-[#121110] p-4">
+    <motion.div key="empty" {...swap} className="grid gap-3 sm:grid-cols-3">
+      {steps.map(([n, t, b], i) => (
+        <div key={n} className="m-enter rounded-[12px] border border-[#2A2724] bg-[#121110] p-4" style={iVar(i, { ['--m-delay' as string]: '200ms' })}>
           <div className="font-mono text-[10px] text-gold">{n}</div>
           <div className="mt-2 font-display text-[18px] leading-tight text-text-light">{t}</div>
           <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#8C8880]">{b}</p>
@@ -247,6 +259,7 @@ function Belief() {
   const lastText = useRef('')
   const seq = useRef(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const first = useFirstVisit('ask-examples')
 
   const run = async (t: string, c?: number | null) => {
     const v = t.trim()
@@ -306,7 +319,7 @@ function Belief() {
               e.preventDefault()
               submit(text)
             }}
-            className="flex items-center gap-3 rounded-[10px] border border-[#5A4128] bg-[#0E0D0C]/90 py-1.5 pr-1.5 pl-4 focus-within:border-[#8A5E34]"
+            className="flex items-center gap-3 rounded-[10px] border border-[#5A4128] bg-[#0E0D0C]/90 py-1.5 pr-1.5 pl-4 transition-colors duration-[240ms] focus-within:border-[#8A5E34]"
           >
             <SparkleIcon className="size-4 shrink-0 text-gold" />
             <input
@@ -318,13 +331,13 @@ function Belief() {
               className="min-w-0 flex-1 bg-transparent py-2 text-[15px] text-text-light outline-none placeholder:text-[#6B6862]"
             />
             <button type="submit" className="btn btn-md btn-accent" disabled={!text.trim() || (busy && !res)}>
-              {busy && !res && <Spinner />}
+              {busy && !res && <Spinner label="Pricing" className="text-current" />}
               Price it
             </button>
           </form>
           <div className="flex flex-wrap gap-2">
-            {EXAMPLES.map((b) => (
-              <button key={b} onClick={() => submit(b)} className="btn btn-sm btn-secondary-dark h-8 px-3 text-[12.5px] font-normal">
+            {EXAMPLES.map((b, i) => (
+              <button key={b} onClick={() => submit(b)} className={cn('btn btn-sm btn-secondary-dark h-8 px-3 text-[12.5px] font-normal', first && enterCls(i))} style={iVar(i, { ['--m-delay' as string]: '160ms' })}>
                 {b}
               </button>
             ))}
@@ -364,7 +377,7 @@ function Analyst() {
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {has && (
-            <button onClick={clear} className="btn btn-sm btn-ghost size-7 px-0 text-[#8C8880]" aria-label="New chat" title="New chat">
+            <button onClick={clear} className="m-fade-in btn btn-sm btn-ghost size-7 px-0 text-[#8C8880]" aria-label="New chat" title="New chat">
               <EraserIcon />
             </button>
           )}
@@ -386,9 +399,12 @@ export default function Ask() {
   useEffect(() => {
     if (ready && eventsStatus === 'idle') void loadEvents()
   }, [ready, eventsStatus, loadEvents])
+  const reduceMotion = useReducedMotion()
+  // first visit only (revisits get the route rise); reduced motion: everything is simply there
+  const firstVisit = useFirstVisit('ask') && !reduceMotion
   return (
     <MotionConfig reducedMotion="user">
-      <motion.div variants={stagger} initial="hidden" animate="show" className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1fr)_460px]">
+      <motion.div variants={stagger} initial={firstVisit ? 'hidden' : false} animate="show" className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1fr)_460px]">
         <motion.div variants={rise} className="flex min-w-0 flex-col gap-5">
           <Belief />
         </motion.div>

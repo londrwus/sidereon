@@ -244,3 +244,33 @@ def test_search_answers_without_a_slow_query_vector(monkeypatch):
         assert list(idx._qvecs) == ["fed cut"]
 
     run(main())
+
+
+def test_risk_model_extra_markets_match_server_override():
+    """GET /risk/model?market_ids=: a market outside the simulated events is appended as an extra event, so the
+    browser's what-if on it equals POST /risk/simulate with that override (which models it the same way)."""
+    c = Container()
+    base = run(c.risk.model("x", 90))
+    a = run(c.risk.analysis("x"))
+    simulated = {e["market_id"] for e in base["events"]}
+    extra_ev = None
+    for m in c.market_index.markets:
+        if m.id in simulated:
+            continue
+        _, ev = run(c.risk.event_for_market("x", m.id))
+        if ev is not None and any(abs(v) > 0 for v in ev.deltas.values()):
+            extra_ev = ev
+            break
+    if extra_ev is None:
+        pytest.skip("fixture has no market outside the simulated events")
+    mid = extra_ev.market.id
+    m = run(c.risk.model("x", 90, market_ids=[mid, mid, ""]))
+    RiskModel.model_validate(m)
+    assert [e["market_id"] for e in m["events"]] == [e["market_id"] for e in base["events"]] + [mid]
+    assert m["inputs"]["market_ids"][-1] == mid
+    want = c.risk.sim_inputs(a, 30, {mid: 0.8}, extra_events=[extra_ev])
+    want.pop("events")
+    _assert_inputs_close(_build_from_model(m, 30, {mid: 0.8}), want)
+    with TestClient(_app(c)) as client:
+        r = client.get(f"/api/risk/model?market_ids={mid}", headers={"X-Sidereon-Session": "x"})
+        assert r.status_code == 200 and r.json()["events"][-1]["market_id"] == mid

@@ -117,7 +117,7 @@ export function CommandPalette() {
       // after the dialog's first paint instead of forcing style and layout inside the opening frame.
       modal={false}
       onOpenAutoFocus={focusAfterPaint}
-      title="Search Sidereon" description="Search markets, tickers and events, jump to a page or ask a question" className="border-[#2A2724] bg-[#161514] sm:max-w-xl">
+      title="Search Sidereon" description="Search markets, tickers and events, jump to a page or ask a question" className="m-pop origin-top border-[#2A2724] bg-[#161514] sm:max-w-xl">
       <Command className="bg-[#161514]">
         <CommandInput placeholder="Search markets, tickers, events…" value={q} onValueChange={setQ} />
         <CommandList className="max-h-[460px]">
@@ -147,7 +147,7 @@ export function CommandPalette() {
               {markets
                 .filter((m) => !eventIds.has(m.id))
                 .map((m) => (
-                  <CommandItem key={m.id} value={`market ${m.id} ${m.question}`} onSelect={() => goMarket(m.id)}>
+                  <CommandItem key={m.id} value={`market ${m.id} ${m.question}`} onSelect={() => goMarket(m.id)} className="m-fade-in">
                     <MarketThumb market={m} size={22} />
                     <span className="truncate">{m.question}</span>
                     <CommandShortcut className="font-mono text-[12px] tracking-normal text-gold-light">{prob(m.prob_yes)}</CommandShortcut>

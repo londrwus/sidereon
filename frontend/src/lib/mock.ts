@@ -289,7 +289,26 @@ export async function holdingEvents(symbol: string): Promise<EventRisk[]> {
 }
 
 export async function simulate(req: SimulationRequest): Promise<Simulation> {
+  return simulateSync(req)
+}
+
+/** The demo's Monte Carlo without the promise: offline what-if sliders recompute in the same frame. */
+export function simulateSync(req: SimulationRequest): Simulation {
   return simulateLocal(state().holdings, risks(), { horizon_days: req.horizon_days, paths: Math.min(req.paths ?? 6000, 8000), prob_overrides: req.prob_overrides })
+}
+
+/** GET /overview offline: the same bundle the backend returns, from the demo state. */
+export async function overview(q: { events?: number; horizon_days?: number; range?: '1D' | '1W' | '1M' | '1Y' } = {}) {
+  const portfolio = await getPortfolio()
+  const has = portfolio.holdings.length > 0
+  const [events, history] = await Promise.all([has ? riskEvents(q.events ?? 8) : Promise.resolve([]), has ? portfolioHistory(q.range ?? '1M') : Promise.resolve([])])
+  return {
+    portfolio,
+    events,
+    simulation: has ? simulateSync({ horizon_days: q.horizon_days ?? 90, paths: 20000 }) : null,
+    history,
+    elapsed_ms: 0,
+  }
 }
 
 export async function allocation(): Promise<AllocationSuggestion[]> {
@@ -624,4 +643,464 @@ export async function portfolioHistory(range: '1D' | '1W' | '1M' | '1Y') {
   pts.sort((a, b) => a.t - b.t)
   pts[pts.length - 1].value_usd = p.total_value_usd
   return pts
+}
+
+// ------------------------------------------------------------------------------------------- connectors gallery
+
+type ConnectorSpec = import('./types').ConnectorSpec
+
+/** Static copy of GET /api/accounts/providers (backend connector specs) for offline / demo mode. */
+const CONNECTOR_CATALOG: ConnectorSpec[] = [
+  {
+    "key": "trading212",
+    "kind": "broker",
+    "label": "Trading 212",
+    "logo": null,
+    "fields": [
+      {
+        "name": "api_key",
+        "label": "API key",
+        "type": "password",
+        "secret": true,
+        "help": "Settings > API (Beta) > Generate API key",
+        "required": true
+      },
+      {
+        "name": "api_secret",
+        "label": "API secret",
+        "type": "password",
+        "secret": true,
+        "help": "Shown once next to the key (keys created before 2025 have no secret: leave empty)",
+        "required": false
+      },
+      {
+        "name": "env",
+        "label": "Account",
+        "type": "select",
+        "secret": false,
+        "help": "Live (real money) or Practice; auto tries both",
+        "required": false,
+        "options": [
+          "auto",
+          "live",
+          "demo"
+        ]
+      }
+    ],
+    "instructions": "In the Trading 212 app or web: Settings > API (Beta) > Generate API key. Enable only the read permissions 'Account data' and 'Portfolio' (no order placement needed), optionally restrict it to an IP address, then copy the key and the secret (the secret is shown once). Invest and ISA accounts are supported; CFD accounts have no public API. Free, no usage caps beyond Trading 212's per-endpoint rate limits.",
+    "docs_url": "https://docs.trading212.com/api",
+    "free": true
+  },
+  {
+    "key": "ibkr",
+    "kind": "broker",
+    "label": "Interactive Brokers",
+    "logo": null,
+    "fields": [
+      {
+        "name": "token",
+        "label": "Flex Web Service token",
+        "type": "password",
+        "secret": true,
+        "help": "Settings > Account Settings > Reporting > Flex Web Service Configuration",
+        "required": true
+      },
+      {
+        "name": "query_id",
+        "label": "Flex Query ID",
+        "type": "text",
+        "secret": false,
+        "help": "The numeric id of your Activity Flex Query (Performance & Reports > Flex Queries)",
+        "required": true,
+        "placeholder": "123456"
+      }
+    ],
+    "instructions": "Free, read-only access through IBKR's Flex Web Service (no trading permissions).\n1. In Client Portal open Performance & Reports > Flex Queries and create an Activity Flex Query.\n2. Add the sections 'Open Positions' (Options: Summary) and 'Cash Report'; set Format = XML and Period = Last Business Day. Save it and copy its Query ID.\n3. Open Settings > Account Settings > Reporting > Flex Web Service Configuration, enable the Flex Web Service and generate a token (choose a validity of up to 1 year; an IP restriction is optional).\n4. Paste the token and the Query ID here. The token can only download your reports: it cannot trade or move money. Positions refresh with each sync (IBKR statements are end-of-day).",
+    "docs_url": "https://www.interactivebrokers.com/campus/ibkr-api-page/flex-web-service/",
+    "free": true
+  },
+  {
+    "key": "alpaca",
+    "kind": "broker",
+    "label": "Alpaca",
+    "logo": null,
+    "fields": [
+      {
+        "name": "api_key_id",
+        "label": "API Key ID",
+        "type": "text",
+        "secret": false,
+        "help": "Starts with AK (live) or PK (paper)",
+        "required": true
+      },
+      {
+        "name": "api_secret_key",
+        "label": "API Secret Key",
+        "type": "password",
+        "secret": true,
+        "help": "",
+        "required": true
+      },
+      {
+        "name": "env",
+        "label": "Environment",
+        "type": "select",
+        "secret": false,
+        "help": "'paper' for a paper-trading account",
+        "required": true,
+        "options": [
+          "live",
+          "paper"
+        ],
+        "default": "live"
+      }
+    ],
+    "instructions": "Free with any Alpaca account (live or paper).\n1. Sign in at app.alpaca.markets and pick the live or paper account.\n2. On the dashboard's 'API Keys' panel click 'Generate New Keys' (regenerating invalidates old keys).\n3. Paste the Key ID and Secret here and choose the matching environment.\nSidereon only reads positions and cash. Alpaca keys can also place orders, so keep them private and regenerate them if you stop using Sidereon.",
+    "docs_url": "https://docs.alpaca.markets/reference/getallopenpositions",
+    "free": true
+  },
+  {
+    "key": "tradier",
+    "kind": "broker",
+    "label": "Tradier",
+    "logo": null,
+    "fields": [
+      {
+        "name": "access_token",
+        "label": "Access token",
+        "type": "password",
+        "secret": true,
+        "help": "",
+        "required": true
+      },
+      {
+        "name": "env",
+        "label": "Environment",
+        "type": "select",
+        "secret": false,
+        "help": "'sandbox' for a Tradier developer sandbox token",
+        "required": true,
+        "options": [
+          "live",
+          "sandbox"
+        ],
+        "default": "live"
+      }
+    ],
+    "instructions": "Free with a Tradier brokerage account.\n1. Sign in at dash.tradier.com and open Settings > API Access.\n2. Copy your Brokerage access token (or the sandbox token for a paper account).\n3. Paste it here and pick the matching environment.\nSidereon only reads balances and positions. Tradier tokens can also trade, so keep the token private and rotate it if you stop using Sidereon.",
+    "docs_url": "https://docs.tradier.com/reference/brokerage-api-accounts-get-account-positions",
+    "free": true
+  },
+  {
+    "key": "etoro",
+    "kind": "broker",
+    "label": "eToro",
+    "logo": null,
+    "fields": [
+      {
+        "name": "public_api_key",
+        "label": "Public API key",
+        "type": "password",
+        "secret": true,
+        "help": "x-api-key",
+        "required": true
+      },
+      {
+        "name": "user_key",
+        "label": "User key",
+        "type": "password",
+        "secret": true,
+        "help": "x-user-key (shown only once)",
+        "required": true
+      },
+      {
+        "name": "env",
+        "label": "Environment",
+        "type": "select",
+        "secret": false,
+        "help": "",
+        "required": true,
+        "options": [
+          "real",
+          "demo"
+        ],
+        "default": "real"
+      }
+    ],
+    "instructions": "Uses eToro's official Public API; keys are free to create in your own eToro account.\n1. On etoro.com open Settings > Trading > API Key Management and click 'Create New Key'.\n2. Name it, choose the environment (Real or Demo) and select Read permission only (no Write).\n3. Confirm with the SMS code, then copy the Public API Key and the User Key (the User Key is shown only once).\n4. Paste both here and pick the same environment. Long, unleveraged positions (stocks, ETFs, crypto) are imported; short or leveraged CFD positions are skipped and counted in the sync note.",
+    "docs_url": "https://api-portal.etoro.com/",
+    "free": true
+  },
+  {
+    "key": "solana",
+    "kind": "wallet",
+    "label": "Solana wallet",
+    "logo": null,
+    "fields": [
+      {
+        "name": "addresses",
+        "label": "Wallet addresses",
+        "type": "textarea",
+        "secret": false,
+        "help": "One or more public addresses (Phantom, Solflare, Backpack, Ledger...), comma or newline separated",
+        "required": true,
+        "placeholder": "7xKX...q9Fz"
+      }
+    ],
+    "instructions": "Paste your public wallet address(es); no keys or signatures are needed and nothing can be moved. Sidereon reads SOL, every SPL / Token-2022 token, native stake accounts and liquid staking tokens (jitoSOL, mSOL, bSOL, INF, JupSOL...). Tokens without a price or not verified by Jupiter and balances under $1 are hidden. Free: public Solana RPC (or your own free Helius key via HELIUS_API_KEY).",
+    "docs_url": "https://solana.com/docs/rpc",
+    "free": true
+  },
+  {
+    "key": "evm",
+    "kind": "wallet",
+    "label": "EVM wallet",
+    "logo": null,
+    "fields": [
+      {
+        "name": "addresses",
+        "label": "Wallet addresses",
+        "type": "textarea",
+        "secret": false,
+        "help": "One or more public 0x addresses (comma or newline separated). Read-only: no keys or seed phrase.",
+        "required": true,
+        "placeholder": "0x…"
+      }
+    ],
+    "instructions": "Paste the public address of each wallet (MetaMask, Rabby, Coinbase Wallet, Ledger…): 0x followed by 40 hex characters. Sidereon reads balances on Ethereum, Base, Arbitrum, Optimism and Polygon from public block explorers (Blockscout) and public RPC nodes. Never paste a private key or seed phrase. Tokens without a market price, scam-flagged tokens and dust under $1 are hidden.",
+    "docs_url": "https://docs.blockscout.com/devs/apis/rest",
+    "free": true
+  },
+  {
+    "key": "bitcoin",
+    "kind": "wallet",
+    "label": "Bitcoin",
+    "logo": null,
+    "fields": [
+      {
+        "name": "addresses",
+        "label": "Addresses or xpub",
+        "type": "textarea",
+        "secret": false,
+        "help": "Bitcoin addresses (1…, 3…, bc1…) and/or account extended public keys (xpub/ypub/zpub), comma or newline separated. Public data only.",
+        "required": true,
+        "placeholder": "bc1q… or zpub…"
+      }
+    ],
+    "instructions": "Paste one or more public Bitcoin addresses, or the account extended public key from your wallet (Ledger Live: Account > Edit account > Advanced; Trezor Suite: Account > Details > Show public key; Sparrow/Electrum: Wallet > Information). An xpub/ypub/zpub covers every address of the account (watch-only); it cannot spend. Balances come from mempool.space (free, no key). Never paste a seed phrase or private key (xprv).",
+    "docs_url": "https://mempool.space/docs/api/rest",
+    "free": true
+  },
+  {
+    "key": "polymarket",
+    "kind": "wallet",
+    "label": "Polymarket",
+    "logo": null,
+    "fields": [
+      {
+        "name": "address",
+        "label": "Wallet or proxy address",
+        "type": "text",
+        "secret": false,
+        "help": "Your Polymarket deposit/proxy address (Profile > copy address), 0x followed by 40 hex characters",
+        "required": true,
+        "placeholder": "0x..."
+      }
+    ],
+    "instructions": "Paste the public address shown on your Polymarket profile. Open prediction-market positions are imported from Polymarket's free public Data API and repriced from live odds. No keys needed.",
+    "docs_url": "https://docs.polymarket.com",
+    "free": true
+  },
+  {
+    "key": "binance",
+    "kind": "exchange",
+    "label": "Binance",
+    "logo": null,
+    "fields": [
+      {
+        "name": "api_key",
+        "label": "API key",
+        "type": "password",
+        "secret": true,
+        "help": "Read-only API key",
+        "required": true
+      },
+      {
+        "name": "secret",
+        "label": "API secret",
+        "type": "password",
+        "secret": true,
+        "help": "Shown once when the key is created",
+        "required": true
+      }
+    ],
+    "instructions": "Binance > Profile > API Management > Create API > System generated. Keep only 'Enable Reading' ticked (leave Spot & Margin trading, Futures and Withdrawals off). Give the key READ permission only: no trading, no withdrawals, no transfers. Optionally restrict it to this server's IP. Keys are stored encrypted and never shown again. Spot and Funding wallets are read; Binance.US accounts are not supported by this connector.",
+    "docs_url": "https://www.binance.com/en/support/faq/how-to-create-api-keys-on-binance-360002502072",
+    "free": true
+  },
+  {
+    "key": "coinbase",
+    "kind": "exchange",
+    "label": "Coinbase",
+    "logo": null,
+    "fields": [
+      {
+        "name": "api_key",
+        "label": "API key name",
+        "type": "text",
+        "secret": true,
+        "help": "Looks like organizations/<org-id>/apiKeys/<key-id>",
+        "required": true,
+        "placeholder": "organizations/…/apiKeys/…"
+      },
+      {
+        "name": "secret",
+        "label": "Private key",
+        "type": "textarea",
+        "secret": true,
+        "help": "The full EC private key, including the BEGIN/END lines",
+        "required": true,
+        "placeholder": "-----BEGIN EC PRIVATE KEY-----"
+      }
+    ],
+    "instructions": "Coinbase Developer Platform (portal.cdp.coinbase.com) > API keys > Create API key (Secret API key, ECDSA). Select your portfolio and give it 'View' permission only (no Trade, no Transfer). Paste the key name and the whole private key. Give the key READ permission only: no trading, no withdrawals, no transfers. Optionally restrict it to this server's IP. Keys are stored encrypted and never shown again.",
+    "docs_url": "https://docs.cdp.coinbase.com/coinbase-app/authentication-authorization/api-key-authentication",
+    "free": true
+  },
+  {
+    "key": "kraken",
+    "kind": "exchange",
+    "label": "Kraken",
+    "logo": null,
+    "fields": [
+      {
+        "name": "api_key",
+        "label": "API key",
+        "type": "password",
+        "secret": true,
+        "help": "Read-only API key",
+        "required": true
+      },
+      {
+        "name": "secret",
+        "label": "Private key",
+        "type": "password",
+        "secret": true,
+        "help": "Kraken's private key",
+        "required": true
+      }
+    ],
+    "instructions": "Kraken > Settings > Connections & API > Create API key. Tick only 'Query Funds' (and optionally 'Query Open Orders & Trades'); leave deposits, withdrawals and trading unticked. Give the key READ permission only: no trading, no withdrawals, no transfers. Optionally restrict it to this server's IP. Keys are stored encrypted and never shown again. Staked and opt-in rewards balances are counted as the underlying coin.",
+    "docs_url": "https://support.kraken.com/articles/360000919966-how-to-create-an-api-key",
+    "free": true
+  },
+  {
+    "key": "okx",
+    "kind": "exchange",
+    "label": "OKX",
+    "logo": null,
+    "fields": [
+      {
+        "name": "api_key",
+        "label": "API key",
+        "type": "password",
+        "secret": true,
+        "help": "Read-only API key",
+        "required": true
+      },
+      {
+        "name": "secret",
+        "label": "API secret",
+        "type": "password",
+        "secret": true,
+        "help": "Shown once when the key is created",
+        "required": true
+      },
+      {
+        "name": "password",
+        "label": "Passphrase",
+        "type": "password",
+        "secret": true,
+        "help": "The passphrase you set for the key",
+        "required": true
+      }
+    ],
+    "instructions": "OKX > Profile > API keys > Create API key (API trading). Set a passphrase and choose 'Read' permission only (not Trade, not Withdraw). Give the key READ permission only: no trading, no withdrawals, no transfers. Optionally restrict it to this server's IP. Keys are stored encrypted and never shown again. Trading and Funding accounts are read.",
+    "docs_url": "https://www.okx.com/docs-v5/en/#overview-v5-api-key-creation",
+    "free": true
+  },
+  {
+    "key": "bybit",
+    "kind": "exchange",
+    "label": "Bybit",
+    "logo": null,
+    "fields": [
+      {
+        "name": "api_key",
+        "label": "API key",
+        "type": "password",
+        "secret": true,
+        "help": "Read-only API key",
+        "required": true
+      },
+      {
+        "name": "secret",
+        "label": "API secret",
+        "type": "password",
+        "secret": true,
+        "help": "Shown once when the key is created",
+        "required": true
+      }
+    ],
+    "instructions": "Bybit > Account > API > Create New Key > System-generated API keys > API Transaction. Choose 'Read-Only' permissions. Give the key READ permission only: no trading, no withdrawals, no transfers. Optionally restrict it to this server's IP. Keys are stored encrypted and never shown again. Unified Trading and Funding accounts are read.",
+    "docs_url": "https://www.bybit.com/en/help-center/article/How-to-create-your-API-key",
+    "free": true
+  }
+]
+
+export async function providers(): Promise<ConnectorSpec[]> {
+  await delay(120)
+  return CONNECTOR_CATALOG
+}
+
+const MOCK_HOLDINGS: Partial<Record<Account['provider'], [string, number][]>> = {
+  ibkr: [['VWRL', 120], ['NVDA', 18], ['QQQ', 9]],
+  alpaca: [['AAPL', 14], ['TSLA', 6]],
+  tradier: [['QQQ', 12], ['MSFT', 8]],
+  etoro: [['NVDA', 10], ['BTC', 0.04]],
+  binance: [['BTC', 0.12], ['SOL', 22], ['USDC', 900]],
+  coinbase: [['BTC', 0.08], ['ETH', 1.4]],
+  kraken: [['BTC', 0.05], ['ETH', 2.1]],
+  okx: [['SOL', 30], ['USDC', 450]],
+  bybit: [['BTC', 0.03], ['USDC', 1200]],
+}
+
+/**
+ * Offline connect for the generic `credentials` shape: validates the catalog's required fields like the backend,
+ * then adds plausible holdings. Credentials are only checked, never stored.
+ */
+export async function connectCatalog(req: ConnectRequest): Promise<Account> {
+  const spec = CONNECTOR_CATALOG.find((c) => c.key === req.provider)
+  if (!spec) return connect(req)
+  const values = req.credentials ?? {}
+  for (const f of spec.fields) {
+    if (f.required && !(values[f.name] ?? '').trim()) throw new Error(`${spec.label} needs ${f.label}`)
+  }
+  if (spec.kind === 'wallet') {
+    const field = spec.fields[0]?.name ?? 'address'
+    const first = (values[field] ?? req.address ?? '').split(/[\s,;]+/).find(Boolean) ?? ''
+    if (spec.key === 'bitcoin') {
+      await delay(600)
+      if (!/^(bc1|[13]|[xyz]pub)[0-9A-Za-z]{20,}$/.test(first)) throw new Error('That does not look like a Bitcoin address or xpub.')
+      const acc = newAccount('bitcoin', req.label || 'Bitcoin wallet', first)
+      return addAccount(acc, [makeHolding('BTC', 0.05 + (hash(first) % 90) / 100, acc)])
+    }
+    return connect({ provider: spec.key, address: first, label: req.label })
+  }
+  await delay(800)
+  const secrets = spec.fields.filter((f) => f.secret).map((f) => (values[f.name] ?? '').trim())
+  if (secrets.some((s) => s && s.length < 12)) throw new Error(`${spec.label} rejected the API key; check key, secret and that it has read permission`)
+  const acc = newAccount(spec.key, req.label || spec.label)
+  const rows = MOCK_HOLDINGS[spec.key] ?? [['AAPL', 10]]
+  return addAccount(acc, rows.map(([sym, qty]) => makeHolding(sym, qty, acc)))
 }

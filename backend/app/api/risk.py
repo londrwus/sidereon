@@ -40,9 +40,12 @@ async def allocation(session: SessionDep, c: ContainerDep):
 
 @router.get("/risk/model", response_model=RiskModel)
 async def risk_model(session: SessionDep, c: ContainerDep,
-                     horizon_days: Annotated[int, Query(ge=1, le=1825)] = 90) -> dict:
+                     horizon_days: Annotated[int, Query(ge=1, le=1825)] = 90,
+                     market_ids: Annotated[str | None, Query(max_length=2000)] = None) -> dict:
     """Simulation inputs for the in-browser WebAssembly engine (frontend/src/wasm/sidereon_engine): `inputs` runs
     as-is (`simulate(model.inputs)` = POST /risk/simulate for this horizon, no overrides or hedges);
     `simulateModel(model, {horizon_days, prob_overrides})` re-derives the inputs for what-ifs locally. Never waits
-    for the LLM (rules-first on a cold analysis)."""
-    return await c.risk.model(session, horizon_days, fast=True)
+    for the LLM (rules-first on a cold analysis). `market_ids` (comma separated, up to 6): markets outside the top
+    simulated events to model as extra events, so what-ifs on them move the distribution (a market page's slider)."""
+    ids = [m.strip() for m in (market_ids or "").split(",") if m.strip()]
+    return await c.risk.model(session, horizon_days, fast=True, market_ids=ids)

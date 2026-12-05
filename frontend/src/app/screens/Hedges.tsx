@@ -1,6 +1,6 @@
 import { memo, startTransition, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { AnimatePresence, motion, MotionConfig } from 'motion/react'
+import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react'
 import { ArrowUpRightIcon, CheckCircleIcon, InfoIcon, SlidersHorizontalIcon, StampIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { num, prob, relativeTime, shortAddress, usd, VENUE_LABEL } from '@/lib/format'
@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { useExecuteHedge, type HedgeExecution } from '../components/HedgeTicket'
 import { Card, CardTitle, Kpi, Label, NoPortfolio, Segmented, Skel, Spinner, stagger, Tween, usePortfolioGate } from '../components/RiskKit'
 import { venueLogo } from '../components/v2/AssetLogo'
+import { DUR, EASE, enterCls, GrowBar, iVar, Reveal, riseIn, SuccessBurst, useFirstVisit } from '../motion'
 import { MarketThumb } from '../components/v2/MarketThumb'
 import { downside, protectedUsd, shortQuestion, useRisk } from '../store/risk'
 import { useUi } from '../store/ui'
@@ -19,9 +20,19 @@ type Coverage = 0.25 | 0.5 | 1
 const COVER_WORD: Record<Coverage, string> = { 0.25: 'a quarter', 0.5: 'half', 1: 'all' }
 
 const perpName = (q: HedgeQuote) => `${(q.perp_symbol ?? '').replace(/-PERP$/i, '')}-PERP`
+const money = (v: number) => usd(v)
+const signedUsd = (v: number) => usd(v, { sign: true })
+const cents = (v: number) => `${Math.round(v)}¢`
 
 function HedgeCell({ q }: { q?: HedgeQuote | null }) {
-  if (!q) return <Skel className="h-8 w-36" />
+  return (
+    <Reveal ready={!!q} skeleton={<Skel className="h-8 w-36" />}>
+      {q && <HedgeCellBody q={q} />}
+    </Reveal>
+  )
+}
+
+function HedgeCellBody({ q }: { q: HedgeQuote }) {
   const perp = q.instrument === 'perp'
   const logo = venueLogo(perp ? 'phoenix' : q.executable_on_solana ? 'jupiter' : q.venue)
   return (
@@ -40,14 +51,13 @@ function HedgeCell({ q }: { q?: HedgeQuote | null }) {
 const SuggestedRow = memo(function SuggestedRow({ e, q, selected, onSelect, i }: { e: EventRisk; q?: HedgeQuote | null; selected: boolean; onSelect: (id: string) => void; i: number }) {
   const placed = useRisk((s) => s.hedges.find((h) => h.market_id === e.market.id))
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, delay: i * 0.06 }}
+    <div
       onClick={() => onSelect(e.market.id)}
+      style={iVar(i, { ['--m-delay' as string]: '80ms' })}
       className={cn(
-        'grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 rounded-[10px] border px-3 py-3 transition-colors sm:grid-cols-[minmax(0,1fr)_90px_170px_64px_92px]',
-        selected ? 'border-[#5A4128] bg-[#1C1813]' : 'border-transparent hover:bg-[#1A1918]',
+        'm-press grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 rounded-[10px] border px-3 py-3 transition-colors duration-[240ms] sm:grid-cols-[minmax(0,1fr)_90px_170px_64px_92px]',
+        enterCls(i),
+        selected ? 'border-[#5A4128] bg-[#1C1813]' : 'border-transparent hover:border-[#2E2B27] hover:bg-[#1A1918]',
       )}
     >
       <div className="flex min-w-0 items-center gap-3">
@@ -56,7 +66,7 @@ const SuggestedRow = memo(function SuggestedRow({ e, q, selected, onSelect, i }:
           <div className="truncate text-[14px] text-text-light">{shortQuestion(e.market.question, 60)}</div>
           <div className="mt-0.5 truncate font-mono text-[10px] tracking-[0.06em] text-[#8C8880] uppercase">
             {VENUE_LABEL[e.market.venue] ?? e.market.venue} · {prob(e.market.prob_yes)}
-            {placed && <span className="ml-2 text-up">· {placed.signature ? 'hedged' : 'planned'}</span>}
+            {placed && <span className="m-fade-in ml-2 text-up">· {placed.signature ? 'hedged' : 'planned'}</span>}
           </div>
         </div>
       </div>
@@ -77,9 +87,27 @@ const SuggestedRow = memo(function SuggestedRow({ e, q, selected, onSelect, i }:
           {selected ? 'Selected' : 'Review'}
         </button>
       </div>
-    </motion.div>
+    </div>
   )
 })
+
+/**
+ * One payoff bar (GrowBar: CSS scale from the left, compositor only): grows from 0 on mount and eases between values
+ * when the coverage changes; the hedged bar trails the unhedged one by 120 ms.
+ */
+function PayoffBar({ v, max, hedged, i }: { v: number; max: number; hedged: boolean; i: number }) {
+  return (
+    <div className="relative h-3 overflow-hidden rounded-[3px] bg-[#1C1B19]">
+      <GrowBar
+        value={Math.max(0.015, Math.abs(v) / max)}
+        i={i}
+        delay={hedged ? 120 : 0}
+        className="absolute inset-0 rounded-[3px]"
+        style={{ background: v < 0 ? (hedged ? '#9A5341' : '#D9775C') : hedged ? '#5F8A5B' : '#8FBF8A', transitionDelay: hedged ? '120ms' : '0ms' }}
+      />
+    </div>
+  )
+}
 
 function PayoffBars({ q }: { q: HedgeQuote }) {
   const groups = [
@@ -87,30 +115,19 @@ function PayoffBars({ q }: { q: HedgeQuote }) {
     { k: 'If it doesn’t', u: q.unhedged.no_usd, h: q.hedged.no_usd },
   ]
   const max = Math.max(1, ...groups.flatMap((g) => [Math.abs(g.u), Math.abs(g.h)]))
-  const bar = (v: number, hedged: boolean, key: string) => (
-    <div className="relative h-3 overflow-hidden rounded-[3px] bg-[#1C1B19]">
-      <motion.div
-        key={key}
-        className="absolute inset-0 origin-left rounded-[3px]"
-        style={{ background: v < 0 ? (hedged ? '#9A5341' : '#D9775C') : hedged ? '#5F8A5B' : '#8FBF8A' }}
-        initial={{ scaleX: 0 }}
-        animate={{ scaleX: Math.max(0.015, Math.abs(v) / max) }}
-        transition={{ type: 'spring', stiffness: 160, damping: 26, delay: hedged ? 0.12 : 0 }}
-      />
-    </div>
-  )
   return (
     <div className="flex flex-col gap-5">
-      {groups.map((g) => (
+      {groups.map((g, i) => (
         <div key={g.k} className="grid grid-cols-[minmax(0,1fr)_140px] items-center gap-x-5 gap-y-2 sm:grid-cols-[110px_minmax(0,1fr)_150px]">
           <Label className="col-span-2 sm:col-span-1 sm:row-span-2">{g.k}</Label>
-          {bar(g.u, false, `${q.market_id}-${q.coverage}-u`)}
+          <PayoffBar v={g.u} max={max} hedged={false} i={i * 2} />
           <div className="text-right font-mono text-[12px]">
-            <span className="text-[#8C8880]">Unhedged</span> <Tween className={g.u < 0 ? 'text-down' : 'text-up'} value={g.u} format={(v) => usd(v, { sign: true })} duration={0.5} />
+            {/* light stagger: the four figures do not all tween in the same frames */}
+            <span className="text-[#8C8880]">Unhedged</span> <Tween className={g.u < 0 ? 'text-down' : 'text-up'} value={g.u} format={signedUsd} duration={0.5} delay={i * 0.08} />
           </div>
-          {bar(g.h, true, `${q.market_id}-${q.coverage}-h`)}
+          <PayoffBar v={g.h} max={max} hedged i={i * 2} />
           <div className="text-right font-mono text-[12px]">
-            <span className="text-[#8C8880]">Hedged</span> <Tween className={g.h < 0 ? 'text-down' : 'text-up'} value={g.h} format={(v) => usd(v, { sign: true })} duration={0.5} />
+            <span className="text-[#8C8880]">Hedged</span> <Tween className={g.h < 0 ? 'text-down' : 'text-up'} value={g.h} format={signedUsd} duration={0.5} delay={i * 0.08 + 0.04} />
           </div>
         </div>
       ))}
@@ -148,19 +165,30 @@ const Payoff = memo(function Payoff({ e, q }: { e: EventRisk; q?: HedgeQuote | n
     <Card className="flex flex-col gap-6 p-5 sm:p-6">
       <div className="space-y-2">
         <Label className="text-gold">Selected · {shortQuestion(e.market.question, 48)}</Label>
-        {title ? <h3 className="font-display text-[22px] leading-snug text-text-light sm:text-[24px]">{title}</h3> : <Skel className="h-8 w-3/4" />}
+        <Reveal ready={!!title} skeleton={<Skel className="h-8 w-3/4" />}>
+          <h3 className="font-display text-[22px] leading-snug text-text-light sm:text-[24px]">{title}</h3>
+        </Reveal>
       </div>
-      {q ? <PayoffBars q={q} /> : <Skel className="h-28" />}
+      <Reveal ready={!!q} skeleton={<Skel className="h-28" />}>
+        {q && <PayoffBars q={q} />}
+      </Reveal>
       <AnimatePresence>
         {result && (
-          <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className={cn('rounded-[10px] border p-3.5 text-[13px]', result.signature ? 'border-[#3E5A3B] bg-[#141A14]' : 'border-[#2A2724] bg-[#121110]')}>
+          <motion.div
+            {...riseIn}
+            exit={{ opacity: 0, transition: { duration: DUR.fast } }}
+            className={cn('rounded-[10px] border p-3.5 text-[13px]', result.signature ? 'border-[#3E5A3B] bg-[#141A14] py-5' : 'border-[#2A2724] bg-[#121110]')}
+          >
             {result.signature ? (
-              <div className="flex flex-wrap items-center gap-2 text-up">
-                <CheckCircleIcon weight="fill" className="size-4" /> Hedge submitted
-                <a href={explorerTx(result.signature, 'mainnet-beta')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-[11.5px] text-gold-light hover:underline">
-                  {shortAddress(result.signature, 8)} <ArrowUpRightIcon className="size-3" />
-                </a>
-              </div>
+              <SuccessBurst
+                size={48}
+                title="Hedge submitted"
+                detail={
+                  <a href={explorerTx(result.signature, 'mainnet-beta')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-[11.5px] text-gold-light hover:underline">
+                    {shortAddress(result.signature, 8)} <ArrowUpRightIcon className="size-3" />
+                  </a>
+                }
+              />
             ) : (
               <div className="flex gap-2.5 text-[#D8D4CC]">
                 <InfoIcon className="mt-0.5 size-4 shrink-0 text-gold" />
@@ -172,12 +200,14 @@ const Payoff = memo(function Payoff({ e, q }: { e: EventRisk; q?: HedgeQuote | n
       </AnimatePresence>
       <div className="flex flex-wrap items-center gap-2.5">
         <button className="btn btn-lg btn-accent" disabled={!q || signing} onClick={() => void buy()}>
-          {signing && <Spinner />}
+          {signing && <Spinner label="Signing" className="text-current" />}
           {!q
             ? 'Pricing…'
             : offSolana
               ? `Open on ${VENUE_LABEL[q.venue] ?? q.venue}`
-              : perp
+              : !connected
+                ? 'Connect wallet to hedge'
+                : perp
                   ? `Short ${perpName(q)} on Phoenix · ${usd(q.cost_usd)}`
                   : `Buy ${num(q.shares)} ${q.side.toUpperCase()} on Solana · ${usd(q.cost_usd)}`}
           {offSolana && <ArrowUpRightIcon />}
@@ -198,13 +228,23 @@ const Payoff = memo(function Payoff({ e, q }: { e: EventRisk; q?: HedgeQuote | n
 
 function YourHedges() {
   const hedges = useRisk((s) => s.hedges)
+  const reduce = useReducedMotion()
   return (
     <Card className="flex flex-col gap-4 p-5 sm:p-6">
-      <CardTitle title="Your hedges" right={<Label className="pt-2">{hedges.filter((h) => h.signature).length} active</Label>} />
+      <CardTitle
+        title="Your hedges"
+        right={
+          <Label className="pt-2">
+            <span key={hedges.filter((h) => h.signature).length} className="m-fade-in inline-block">
+              {hedges.filter((h) => h.signature).length} active
+            </span>
+          </Label>
+        }
+      />
       {hedges.length ? (
         <div className="-my-1 divide-y divide-[#24221F]">
-          {hedges.map((h) => (
-            <div key={h.market_id} className="flex items-start gap-3 py-3">
+          {hedges.map((h, i) => (
+            <div key={h.market_id} className={cn('flex items-start gap-3 py-3', enterCls(i, 8))} style={iVar(i, { ['--m-delay' as string]: '120ms' })}>
               <div className="min-w-0 flex-1">
                 <Link to={`/app/markets/${encodeURIComponent(h.market_id)}`} className="block truncate text-[13.5px] text-text-light hover:underline">
                   {shortQuestion(h.question, 52)}
@@ -233,9 +273,9 @@ function YourHedges() {
             decoding="async"
             alt=""
             className="h-[150px] w-auto object-contain drop-shadow-[0_18px_30px_rgba(0,0,0,0.55)]"
-            initial={{ opacity: 0, y: 8 }}
+            initial={reduce ? false : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.6, delay: 0.12, ease: EASE }}
           />
           <div className="font-display text-[20px] text-text-light">Nothing protected yet</div>
           <p className="max-w-[300px] text-[12.5px] leading-relaxed text-[#8C8880]">Your first hedge takes under a minute and settles on Solana in about 0.4 seconds.</p>
@@ -259,8 +299,8 @@ function Receipts() {
       <div className="flex flex-col gap-1 px-5 pb-5 sm:px-6 sm:pb-6">
         {receipts.length ? (
           <div className="divide-y divide-[#24221F]">
-            {receipts.slice(0, 4).map((r) => (
-              <div key={r.signature} className="flex items-center gap-3 py-3">
+            {receipts.slice(0, 4).map((r, i) => (
+              <div key={r.signature} className="m-enter flex items-center gap-3 py-3" style={iVar(i, { ['--m-delay' as string]: '160ms' })}>
                 <CheckCircleIcon className="size-4 shrink-0 text-gold" />
                 <div className="min-w-0 flex-1">
                   <div className="font-mono text-[12px] text-text-light">{shortAddress(r.hash, 4)}</div>
@@ -356,11 +396,14 @@ export default function Hedges() {
   const sel = ranked.find((e) => e.market.id === selected) ?? ranked[0]
   const selId = sel?.market.id
   const loadingEvents = (status === 'loading' || status === 'idle') && !events.length
+  const reduceMotion = useReducedMotion()
+  // first visit only (revisits get the route rise); reduced motion: everything is simply there
+  const firstVisit = useFirstVisit('hedges') && !reduceMotion
 
   return (
     <MotionConfig reducedMotion="user">
-      <motion.div className="flex flex-col gap-5" variants={stagger} initial="hidden" animate="show">
-        <motion.div variants={{ hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0 } }} className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      <motion.div className="flex flex-col gap-5" variants={stagger} initial={firstVisit ? 'hidden' : false} animate="show">
+        <motion.div variants={{ hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0, transition: { duration: DUR.enter, ease: EASE } } }} className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-2">
             <h1 className="font-display text-[40px] leading-none text-text-light">Hedges</h1>
             <p className="text-[13.5px] text-[#A9A49B]">Each hedge is sized so the bad outcome stops hurting. You sign every trade in your own wallet.</p>
@@ -386,16 +429,16 @@ export default function Hedges() {
         ) : (
           <>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Kpi label="Downside across top events" tone="down" loading={loadingEvents} value={<Tween value={-totalDown} format={(v) => usd(v)} />} sub="If each went against you" />
-              <Kpi label="Protected so far" tone={prot > 0 ? 'up' : 'dim'} value={<Tween value={prot} format={(v) => usd(v)} />} sub={`${hedges.length} hedge${hedges.length === 1 ? '' : 's'} placed or planned`} />
+              <Kpi label="Downside across top events" tone="down" loading={loadingEvents} value={<Tween value={-totalDown} format={money} flash memoryKey="hedges-down" />} sub="If each went against you" />
+              <Kpi label="Protected so far" tone={prot > 0 ? 'up' : 'dim'} value={<Tween value={prot} format={money} delay={0.04} flash memoryKey="hedges-protected" />} sub={`${hedges.length} hedge${hedges.length === 1 ? '' : 's'} placed or planned`} />
               <Kpi
                 label={`Cost to cover ${COVER_WORD[coverage]}`}
                 tone="gold"
                 loading={!list.length}
-                value={<Tween value={cost} format={(v) => usd(v)} />}
+                value={<Tween value={cost} format={money} duration={0.5} delay={0.08} memoryKey={`hedges-cost-${coverage}`} />}
                 sub={`${list.length} hedge${list.length === 1 ? '' : 's'} · fees < $0.01`}
               />
-              <Kpi label="Average cost per $1" loading={!list.length} value={<Tween value={perDollar * 100} format={(v) => `${Math.round(v)}¢`} />} sub="Outcome tokens, excluding perp margin" />
+              <Kpi label="Average cost per $1" loading={!list.length} value={<Tween value={perDollar * 100} format={cents} duration={0.5} delay={0.12} memoryKey={`hedges-per-${coverage}`} />} sub="Outcome tokens, excluding perp margin" />
             </div>
 
             <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1fr)_420px]">
@@ -406,7 +449,7 @@ export default function Hedges() {
                     sub={symbol ? `Events that hurt your ${symbol} first` : undefined}
                     right={
                       <Label className="flex items-center gap-2 pt-2">
-                        {pricing && <Spinner className="size-3" />} Sorted by dollars at risk
+                        {pricing && <Spinner size={12} label="Pricing" className="m-fade-in" />} Sorted by dollars at risk
                       </Label>
                     }
                   />
@@ -424,7 +467,7 @@ export default function Hedges() {
                       ))}
                     </div>
                   ) : ranked.length ? (
-                    <div className={cn('flex flex-col gap-1 transition-opacity', pricing && 'opacity-90')}>
+                    <div className={cn('flex flex-col gap-1 transition-opacity duration-[240ms]', pricing && 'opacity-90')}>
                       {ranked.map((e, i) => (
                         <SuggestedRow key={e.market.id} e={e} q={shown(e.market.id)} selected={sel?.market.id === e.market.id} onSelect={setSelected} i={i} />
                       ))}

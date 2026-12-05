@@ -690,22 +690,28 @@ class RiskServiceImpl:
         return Simulation.model_validate(await cached(key, 60, compute))
 
     # ------------------------------------------------------------ browser what-if model
-    async def model(self, session: str, horizon_days: int = 90, fast: bool = False) -> dict[str, Any]:
+    async def model(self, session: str, horizon_days: int = 90, fast: bool = False,
+                    market_ids: list[str] | None = None) -> dict[str, Any]:
         """Simulation inputs for the in-browser engine (WebAssembly build of sidereon_engine): the exact inputs
         POST /risk/simulate uses for `horizon_days` (no overrides, no hedges) plus the parts its `buildInputs` needs
-        to redo `sim_inputs` for any horizon and probability overrides (engine/src/whatif.rs)."""
+        to redo `sim_inputs` for any horizon and probability overrides (engine/src/whatif.rs).
+
+        market_ids: markets outside the simulated top events to model as extra events (appended after them), the
+        same on-the-fly events POST /risk/simulate adds for an override on such a market."""
         a = await self.analysis(session, fast=fast)
         horizon = int(min(max(horizon_days or 90, 1), 1825))
-        key = f"risk:model:{a.key}:{a.built_at:.3f}:{horizon}"
+        ids = list(dict.fromkeys(m for m in market_ids or [] if m))[:6]
+        extra = await self._override_events(session, a, dict.fromkeys(ids, 0.0)) if ids else []
+        key = f"risk:model:{a.key}:{a.built_at:.3f}:{horizon}:{','.join(e.market.id for e in extra)}"
 
         async def compute() -> dict:
-            return self._model(a, horizon)
+            return self._model(a, horizon, extra)
 
         return await cached(key, 300, compute)
 
-    def _model(self, a: PortfolioAnalysis, horizon: int) -> dict[str, Any]:
+    def _model(self, a: PortfolioAnalysis, horizon: int, extra: list[EventModel] | None = None) -> dict[str, Any]:
         holdings = a.holdings
-        inp = self.sim_inputs(a, horizon)
+        inp = self.sim_inputs(a, horizon, extra_events=extra)
         events: list[EventModel] = inp.pop("events")
         corr, vol = self.cov_model.parts([a.profiles[h.id] for h in holdings])
         spec = []

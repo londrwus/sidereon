@@ -424,3 +424,91 @@ export async function* chatStream(messages: ChatMessage[], signal?: AbortSignal)
   }
   yield { type: 'done' }
 }
+
+// ------------------------------------------------------------------------------------------- connectors gallery
+
+type ConnectorSpec = import('./types').ConnectorSpec
+
+/**
+ * Connectors gallery: the catalog (GET /accounts/providers) and the generic connect ({provider, credentials}).
+ * Offline they fall back to the static mock catalog. A connector failing server-side (5xx) is reported as an error
+ * instead of silently switching to demo data, since the user just entered real credentials.
+ */
+export const connectorsApi = {
+  providers: () => run('accounts', () => http<ConnectorSpec[]>('GET', '/accounts/providers'), (m) => m.providers()),
+
+  connect: (req: ConnectRequest) =>
+    run(
+      'accounts',
+      async () => {
+        try {
+          return await http<Account>('POST', '/accounts/connect', { body: req, timeout: 60000 })
+        } catch (e) {
+          if (e instanceof ApiError && e.status >= 500) throw new ApiError('The connector failed on our side. Try again in a minute.', e.status, false)
+          throw e
+        }
+      },
+      (m) => m.connectCatalog(req),
+    ),
+}
+
+// ------------------------------------------------------------------------------------------- first paint + what-if
+
+type Overview = import('./types').Overview
+
+/** GET /api/overview (first paint in one request); offline, the same bundle from the in-browser demo. */
+export function fetchOverview(q: { events?: number; horizon_days?: number; range?: HistoryRange } = {}): Promise<Overview> {
+  return run(
+    'overview',
+    async () => {
+      const o = await http<Overview>('GET', '/overview', { query: { events: q.events, horizon_days: q.horizon_days, range: q.range }, timeout: 30000 })
+      mirrorLivePortfolio(o.portfolio)
+      return o
+    },
+    (m) => m.overview(q),
+  )
+}
+
+/**
+ * GET /api/risk/model: inputs for the in-browser WebAssembly engine (lib/engine.ts). Live backend only: offline the
+ * what-ifs run on the demo's own Monte Carlo (lib/sim.ts). `marketIds`: extra markets modelled as events.
+ */
+export async function fetchRiskModel<T = unknown>(opts: { horizon_days?: number; marketIds?: string[]; signal?: AbortSignal } = {}): Promise<T> {
+  const st = useBackend.getState()
+  if (st.mode === 'checking') await checkHealth()
+  if (useBackend.getState().mode !== 'live') throw new ApiError('Backend offline.', 0, true)
+  return http<T>('GET', '/risk/model', {
+    query: { horizon_days: opts.horizon_days, market_ids: opts.marketIds?.length ? opts.marketIds.join(',') : undefined },
+    timeout: 30000,
+    signal: opts.signal,
+  })
+}
+
+/**
+ * POST /api/markets/search/batch: several searches in one request (the Markets cross-venue scan), results in query
+ * order. Against a backend without the batch route it falls back to single searches, at most 3 in flight.
+ */
+export function searchMarketsBatch(queries: string[], limit = 8): Promise<Market[][]> {
+  if (!queries.length) return Promise.resolve([])
+  return run(
+    'markets',
+    async () => {
+      try {
+        return await http<Market[][]>('POST', '/markets/search/batch', { body: { queries, limit } })
+      } catch (e) {
+        if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 405)) throw e
+        const out: Market[][] = new Array(queries.length)
+        let next = 0
+        const worker = async () => {
+          while (next < queries.length) {
+            const i = next++
+            out[i] = await http<Market[]>('GET', '/markets/search', { query: { q: queries[i], limit } }).catch(() => [])
+          }
+        }
+        await Promise.all([worker(), worker(), worker()])
+        return out
+      }
+    },
+    (m) => Promise.all(queries.map((q) => m.searchMarkets(q, limit))),
+  )
+}

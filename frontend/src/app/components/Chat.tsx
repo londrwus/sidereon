@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowRightIcon, ArrowUpIcon, CheckIcon, EraserIcon, SquareIcon, XIcon } from '@phosphor-icons/react'
@@ -13,19 +13,41 @@ import { badSide, shortQuestion, useRisk } from '../store/risk'
 import { useUi } from '../store/ui'
 import { Markdown } from './Markdown'
 import { MarketThumb } from './v2/MarketThumb'
+import { Orbit } from '../motion/Loader'
+import { DUR, EASE, iVar } from '../motion/tokens'
+
+// Chat-local motion (React hoists and dedupes this sheet by href). Typing indicator: three dots breathing in turn
+// (opacity + 3 px rise, composited), mounted only while the analyst is thinking, so it never runs idle. Bubble: a new
+// user message rises and settles from its bottom-right corner. Both static under reduced motion.
+const CHAT_CSS = `@keyframes sd-typing{0%,60%,100%{opacity:.35;transform:none}30%{opacity:1;transform:translate3d(0,-3px,0)}}
+.sd-typing>span{animation:sd-typing 1.1s var(--m-ease) infinite}
+.sd-typing>span:nth-child(2){animation-delay:.15s}.sd-typing>span:nth-child(3){animation-delay:.3s}
+@keyframes sd-bubble{from{opacity:0;transform:translate3d(0,8px,0) scale(.96)}}
+.sd-bubble{animation:sd-bubble var(--m-ui) var(--m-ease) backwards}
+@media (prefers-reduced-motion:reduce){.sd-typing>span{animation:none;opacity:.7}.sd-bubble{animation:none}}`
+
+function Typing() {
+  return (
+    <div className="sd-typing m-fade-in flex h-6 items-center gap-1" role="status" aria-label="The analyst is thinking">
+      <span className="size-1.5 rounded-full bg-gold/80" />
+      <span className="size-1.5 rounded-full bg-gold/80" />
+      <span className="size-1.5 rounded-full bg-gold/80" />
+    </div>
+  )
+}
+
+/** Delay offset for a stagger that starts after the drawer has mostly slid in. */
+const after = (i: number, ms: number) => iVar(i, { ['--m-delay' as string]: `${ms}ms` } as CSSProperties)
 
 function ToolChip({ name, preview, done }: { name: string; preview?: string; done: boolean }) {
   return (
-    <motion.span
-      initial={{ opacity: 0, y: 4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2 }}
+    <span
       title={preview}
-      className="inline-flex max-w-full items-center gap-1.5 rounded-[6px] border border-[#2A2724] bg-[#121110] px-2 py-1 font-mono text-[10.5px] text-[#A9A49B]"
+      className="m-enter inline-flex max-w-full items-center gap-1.5 rounded-[6px] border border-[#2A2724] bg-[#121110] px-2 py-1 font-mono text-[10.5px] text-[#A9A49B]"
     >
-      {done ? <CheckIcon className="size-3 text-[#8C8880]" /> : <span className="size-1.5 animate-pulse rounded-full bg-gold" />}
+      {done ? <CheckIcon className="m-fade-in size-3 text-[#8C8880]" /> : <Orbit size={12} label={`Running ${name}`} />}
       <span className="truncate">{name}</span>
-    </motion.span>
+    </span>
   )
 }
 
@@ -34,10 +56,10 @@ export function ChatEventCard({ e }: { e: EventRisk }) {
   const side = badSide(e)
   const hit = side === 'yes' ? e.portfolio_impact_yes_usd : e.portfolio_impact_no_usd
   return (
-    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
+    <div className="m-enter">
       <Link
         to={`/app/markets/${encodeURIComponent(e.market.id)}`}
-        className="flex items-center gap-3 rounded-[10px] border border-[#2A2724] bg-[#121110] p-2.5 transition-colors hover:border-[#3A3835]"
+        className="m-lift m-tint m-press flex items-center gap-3 rounded-[10px] border border-[#2A2724] bg-[#121110] p-2.5"
       >
         <MarketThumb market={e.market} size={46} rounded />
         <div className="min-w-0 flex-1">
@@ -54,7 +76,7 @@ export function ChatEventCard({ e }: { e: EventRisk }) {
         </div>
         <span className="shrink-0 pr-1 font-display text-[24px] leading-none text-gold-light">{prob(e.market.prob_yes)}</span>
       </Link>
-    </motion.div>
+    </div>
   )
 }
 
@@ -98,35 +120,34 @@ function FollowUps({ e }: { e?: EventRisk }) {
   return (
     <div className="flex flex-col gap-2">
       {items.map((it, i) => (
-        <motion.button
+        <button
           key={it.label}
-          initial={{ opacity: 0, y: 4 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.05 + i * 0.06 }}
           onClick={it.run}
-          className="group flex items-center justify-between gap-3 rounded-[8px] border border-[#2A2724] bg-[#121110] px-3 py-2.5 text-left text-[13px] text-[#D8D4CC] transition-colors hover:border-[#3A3835] hover:text-text-light"
+          style={after(i, 80)}
+          className="group m-enter m-press flex items-center justify-between gap-3 rounded-[8px] border border-[#2A2724] bg-[#121110] px-3 py-2.5 text-left text-[13px] text-[#D8D4CC] transition-colors hover:border-[#3A3835] hover:text-text-light"
         >
           <span className="truncate">{it.label}</span>
-          <ArrowRightIcon className="size-3.5 shrink-0 text-[#6B6862] group-hover:text-text-light" />
-        </motion.button>
+          <ArrowRightIcon className="size-3.5 shrink-0 text-[#6B6862] transition-[translate,color] duration-[240ms] ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5 group-hover:text-text-light" />
+        </button>
       ))}
     </div>
   )
 }
 
 // Memoised: during streaming only the last turn's object changes, so earlier turns skip re-render and Markdown parsing.
-const Turn = memo(function Turn({ t, last }: { t: ChatTurn; last: boolean }) {
+// `fresh`: the turn arrived while the thread was open (it rises in); turns already there when the drawer opens are static.
+const Turn = memo(function Turn({ t, last, fresh }: { t: ChatTurn; last: boolean; fresh: boolean }) {
   const mentioned = useMentioned(t)
   const streaming = useChat((s) => s.streaming)
   if (t.role === 'user')
     return (
-      <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="flex justify-end">
-        <div className="max-w-[88%] rounded-[10px] bg-[#242220] px-3.5 py-2.5 text-[14px] text-text-light">{t.content}</div>
-      </motion.div>
+      <div className="flex justify-end">
+        <div className={cn('max-w-[88%] origin-bottom-right rounded-[10px] bg-[#242220] px-3.5 py-2.5 text-[14px] text-text-light', fresh && 'sd-bubble')}>{t.content}</div>
+      </div>
     )
   const isStreaming = t.status === 'streaming'
   return (
-    <div className="min-w-0 space-y-3">
+    <div className={cn('min-w-0 space-y-3', fresh && 'm-fade-in')}>
       {t.tools.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {t.tools.map((x, i) => (
@@ -139,16 +160,12 @@ const Turn = memo(function Turn({ t, last }: { t: ChatTurn; last: boolean }) {
           <Markdown text={t.content} />
         </div>
       ) : isStreaming ? (
-        <div className="flex h-6 items-center gap-1">
-          {[0, 1, 2].map((i) => (
-            <span key={i} className="size-1.5 animate-bounce rounded-full bg-gold/70" style={{ animationDelay: `${i * 120}ms` }} />
-          ))}
-        </div>
+        <Typing />
       ) : null}
       {mentioned.map((e) => (
         <ChatEventCard key={e.market.id} e={e} />
       ))}
-      {t.status === 'error' && <div className="text-sm text-down">{t.error ?? 'Something went wrong.'}</div>}
+      {t.status === 'error' && <div className="m-fade-in text-sm text-down">{t.error ?? 'Something went wrong.'}</div>}
       {last && t.status === 'done' && !streaming && <FollowUps e={mentioned[0]} />}
     </div>
   )
@@ -158,6 +175,7 @@ export function ChatThread({ className, emptyTitle = 'An analyst that knows your
   const turns = useChat((s) => s.turns)
   const send = useChat((s) => s.send)
   const ref = useRef<HTMLDivElement>(null)
+  const [initialIds] = useState(() => new Set(turns.map((t) => t.id)))
   const lastLen = turns.at(-1)?.content.length ?? 0
   const lastStatus = turns.at(-1)?.status
   // Follow the answer only while the reader is at the bottom; a user scroll up unpins until they come back.
@@ -194,33 +212,40 @@ export function ChatThread({ className, emptyTitle = 'An analyst that knows your
       onKeyDown={markUser}
       className={cn('flex-1 overflow-y-auto overscroll-contain', className)}
     >
+      <style href="sd-chat-motion" precedence="default">
+        {CHAT_CSS}
+      </style>
       {turns.length === 0 ? (
         <div className="flex h-full flex-col justify-end gap-5 pb-2">
           <div className="space-y-2">
-            <div className="font-mono text-[10px] tracking-[0.08em] text-gold-light uppercase">AI analyst · grounded in live odds</div>
-            <div className="font-display text-[26px] leading-tight text-text-light">{emptyTitle}</div>
-            <p className="text-[13px] text-[#8C8880]">Every answer is checked against your holdings and real prediction-market prices, not the model’s opinion.</p>
+            <div className="m-enter font-mono text-[10px] tracking-[0.08em] text-gold-light uppercase" style={after(0, 100)}>
+              AI analyst · grounded in live odds
+            </div>
+            <div className="m-enter font-display text-[26px] leading-tight text-text-light" style={after(1, 100)}>
+              {emptyTitle}
+            </div>
+            <p className="m-enter text-[13px] text-[#8C8880]" style={after(2, 100)}>
+              Every answer is checked against your holdings and real prediction-market prices, not the model’s opinion.
+            </p>
           </div>
           <div className="flex flex-col gap-2">
             {SUGGESTED_QUESTIONS.map((q, i) => (
-              <motion.button
+              <button
                 key={q}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.1 + i * 0.06 }}
                 onClick={() => void send(q)}
-                className="group flex items-center justify-between gap-3 rounded-[8px] border border-[#2A2724] bg-[#121110] px-3.5 py-2.5 text-left text-[13px] text-[#D8D4CC] transition-colors hover:border-[#3A3835] hover:text-text-light"
+                style={after(i + 3, 100)}
+                className="group m-enter m-press flex items-center justify-between gap-3 rounded-[8px] border border-[#2A2724] bg-[#121110] px-3.5 py-2.5 text-left text-[13px] text-[#D8D4CC] transition-colors hover:border-[#3A3835] hover:text-text-light"
               >
                 <span>{q}</span>
-                <ArrowRightIcon className="size-3.5 shrink-0 text-[#6B6862] group-hover:text-text-light" />
-              </motion.button>
+                <ArrowRightIcon className="size-3.5 shrink-0 text-[#6B6862] transition-[translate,color] duration-[240ms] ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5 group-hover:text-text-light" />
+              </button>
             ))}
           </div>
         </div>
       ) : (
         <div className="space-y-6 pb-2">
           {turns.map((t, i) => (
-            <Turn key={t.id} t={t} last={i === turns.length - 1} />
+            <Turn key={t.id} t={t} last={i === turns.length - 1} fresh={!initialIds.has(t.id)} />
           ))}
         </div>
       )}
@@ -273,11 +298,11 @@ export function ChatComposer({ autoFocus, className }: { autoFocus?: boolean; cl
         className="max-h-36 min-h-9 flex-1 resize-none bg-transparent py-2 text-[14px] text-text-light outline-none placeholder:text-[#6B6862]"
       />
       {streaming ? (
-        <button onClick={stop} aria-label="Stop" className="btn btn-sm btn-secondary-dark size-9 px-0">
+        <button onClick={stop} aria-label="Stop" className="m-fade-in btn btn-sm btn-secondary-dark size-9 px-0">
           <SquareIcon weight="fill" className="!size-3" />
         </button>
       ) : (
-        <button onClick={submit} disabled={!text.trim()} aria-label="Send" className="btn btn-sm btn-secondary-dark size-9 px-0">
+        <button onClick={submit} disabled={!text.trim()} aria-label="Send" className="m-fade-in btn btn-sm btn-secondary-dark size-9 px-0">
           <ArrowUpIcon weight="bold" />
         </button>
       )}
@@ -306,7 +331,7 @@ export function ChatDrawer() {
           <div className="flex items-center gap-1">
             <AnimatePresence>
               {hasTurns && (
-                <motion.button initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={clear} className="btn btn-sm btn-ghost size-8 px-0 text-[#8C8880]" aria-label="Clear chat">
+                <motion.button initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} transition={{ duration: DUR.fast, ease: EASE }} onClick={clear} className="btn btn-sm btn-ghost size-8 px-0 text-[#8C8880]" aria-label="Clear chat">
                   <EraserIcon />
                 </motion.button>
               )}

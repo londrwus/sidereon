@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { ArrowSquareOutIcon, CopyIcon, SignOutIcon, WalletIcon } from '@phosphor-icons/react'
 import { useUi } from '../store/ui'
 import { toast } from 'sonner'
@@ -6,13 +7,14 @@ import { shortAddress } from '@/lib/format'
 import { explorerAddress } from '@/lib/solana-lite'
 import { requestWalletRuntime, useWallet, useWalletModal, whenWalletReady } from '@/lib/wallet'
 import { cn } from '@/lib/utils'
+import { Orbit } from '../motion/Loader'
 
 /** Opens the wallet picker, or a friendly install prompt when no Solana wallet is in the browser. */
 export function useConnectWallet() {
   const setNoWallet = useUi((s) => s.setNoWallet)
-  return () => {
+  return () =>
     // The wallet runtime is lazy; the first click loads it (usually already there after idle) and then decides.
-    void whenWalletReady().then(({ wallet, modal }) => {
+    whenWalletReady().then(({ wallet, modal }) => {
       const ready = wallet.wallets.some((w) => {
         const state: string = w.readyState
         return state === 'Installed' || state === 'Loadable'
@@ -20,19 +22,24 @@ export function useConnectWallet() {
       if (ready) modal.setVisible(true)
       else setNoWallet(true)
     })
-  }
 }
 
 export function WalletButton({ className, compact }: { className?: string; compact?: boolean }) {
   const { publicKey, connected, connecting, disconnect, wallet } = useWallet()
   const { setVisible } = useWalletModal()
   const connectWallet = useConnectWallet()
-  const base = 'inline-flex h-9 items-center gap-2 rounded-lg border border-[#34312E] bg-[#2A2826] px-2.5 text-[#D6D1C9] transition-colors hover:bg-[#33302D] hover:text-text-light disabled:opacity-60'
+  // While the lazy wallet runtime loads after the first click, the icon becomes the orbit loader.
+  const [opening, setOpening] = useState(false)
+  const open = () => {
+    setOpening(true)
+    void connectWallet().finally(() => setOpening(false))
+  }
+  const base = 'm-press inline-flex h-9 items-center gap-2 rounded-lg border border-[#34312E] bg-[#2A2826] px-2.5 text-[#D6D1C9] transition-colors hover:bg-[#33302D] hover:text-text-light disabled:opacity-60'
 
   if (!connected || !publicKey) {
     return (
-      <button className={cn(base, className)} onClick={connectWallet} onPointerOver={requestWalletRuntime} onFocus={requestWalletRuntime} disabled={connecting}>
-        <WalletIcon className="size-4 text-gold-light" />
+      <button className={cn(base, className)} onClick={open} onPointerOver={requestWalletRuntime} onFocus={requestWalletRuntime} disabled={connecting}>
+        {connecting || opening ? <Orbit size={16} label="Connecting wallet" /> : <WalletIcon className="size-4 text-gold-light" />}
         {!compact && <span className="pr-1 text-[13px] font-medium">{connecting ? 'Connecting…' : 'Connect wallet'}</span>}
       </button>
     )
@@ -41,7 +48,7 @@ export function WalletButton({ className, compact }: { className?: string; compa
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button className={cn(base, className)}>
+        <button className={cn(base, 'm-fade-in', className)}>
           {wallet?.adapter.icon ? (
             <img src={wallet.adapter.icon} alt="" className="size-[22px] rounded-md" />
           ) : (

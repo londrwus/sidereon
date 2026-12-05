@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { motion } from 'motion/react'
+import { motion, useReducedMotion } from 'motion/react'
 import { ArrowRightIcon, CaretDownIcon, ShieldCheckIcon } from '@phosphor-icons/react'
 import { PROVIDER_LABEL, VENUE_LABEL, pct, prob, relativeTime, usd } from '@/lib/format'
 import type { Account, EventRisk, HedgeQuote, Holding, HistoryRange, Portfolio as P } from '@/lib/types'
@@ -18,6 +18,7 @@ import { usePortfolio } from '../store/portfolio'
 import { downside, hedgedShare, useRisk } from '../store/risk'
 import { useUi } from '../store/ui'
 import { peekQuote, quote } from './quotes'
+import { DUR, EASE, Reveal, Stagger, StaggerItem, Ticker, iVar, useFirstVisit, useFlash } from '../motion'
 
 // Charts (recharts) load off the critical path: the hero value, holdings and events paint first.
 const loadValueChart = () => import('../components/v2/ValueChart')
@@ -46,8 +47,12 @@ if (typeof window !== 'undefined') {
 const useMd = () => !useNarrow(767)
 const useLg = () => !useNarrow(1023)
 
-const ease = [0.16, 1, 0.3, 1] as const
-const rise = { hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0, transition: { duration: 0.5, ease } } }
+// Ticker formatters (run per frame while a number counts: keep them cheap, Intl formatters are cached in lib/format)
+const fmtSignedCents = (v: number) => usd(v, { sign: true, cents: true })
+const fmtNegUsd = (v: number) => usd(-Math.abs(v))
+const fmtPctInt = (v: number) => `${Math.round(v)}%`
+/** Literal classes so Tailwind emits them: CSS stagger index for components that only take a className. */
+const I_VAR = ['[--i:0]', '[--i:1]', '[--i:2]', '[--i:3]'] as const
 const RANGES: HistoryRange[] = ['1D', '1W', '1M', '1Y']
 const RANGE_WORD: Record<HistoryRange, string> = { '1D': 'today', '1W': 'past week', '1M': 'past month', '1Y': 'past year' }
 
@@ -64,6 +69,17 @@ function Eyebrow({ children, className }: { children: ReactNode; className?: str
 
 function Signed({ v, children, className }: { v: number; children: ReactNode; className?: string }) {
   return <span className={cn('tabular', v > 0 ? 'text-up' : v < 0 ? 'text-down' : 'text-text-dim', className)}>{children}</span>
+}
+
+/** A number that tints up/down for 600 ms when `value` changes after mount (live refresh); no re-render per frame. */
+function FlashNum({ value, children, className }: { value: number; children: ReactNode; className?: string }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  useFlash(ref, value)
+  return (
+    <span ref={ref} className={className}>
+      {children}
+    </span>
+  )
 }
 
 function greeting() {
@@ -103,7 +119,7 @@ function Header({ p }: { p: P }) {
   const top = [...events].sort((a, b) => downside(b) - downside(a))[0]
   const date = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
   return (
-    <motion.div variants={rise} className="hidden items-end justify-between gap-4 md:flex">
+    <StaggerItem i={0} className="hidden items-end justify-between gap-4 md:flex">
       <div className="flex flex-col gap-1.5">
         <h1 className="font-display text-[36px] leading-[1.05] text-text-light">
           {greeting()}
@@ -117,25 +133,29 @@ function Header({ p }: { p: P }) {
         <GhostButton onClick={() => navigate('/app/connect')}>Add account</GhostButton>
         <GoldButton onClick={() => (top ? openHedge(top.market.id) : navigate('/app/hedges'))}>Protect portfolio</GoldButton>
       </div>
-    </motion.div>
+    </StaggerItem>
   )
 }
 
 // ------------------------------------------------------------------------------------------------ net worth
 
 function RangeTabs({ value, onChange, className }: { value: HistoryRange; onChange: (r: HistoryRange) => void; className?: string }) {
+  const at = Math.max(0, RANGES.indexOf(value))
   return (
-    <div role="tablist" aria-label="Chart range" className={cn('flex rounded-lg border border-[#2A2724] bg-[#121110] p-[3px]', className)}>
+    <div role="tablist" aria-label="Chart range" className={cn('relative flex rounded-lg border border-[#2A2724] bg-[#121110] p-[3px]', className)}>
+      {/* equal-width tabs: the pill slides by its own width (transform only) */}
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-y-[3px] left-[3px] rounded-md bg-[#2A2826] transition-transform duration-[240ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
+        style={{ width: `calc((100% - 6px) / ${RANGES.length})`, transform: `translate3d(${at * 100}%, 0, 0)` }}
+      />
       {RANGES.map((r) => (
         <button
           key={r}
           role="tab"
           aria-selected={value === r}
           onClick={() => onChange(r)}
-          className={cn(
-            'h-7 flex-1 rounded-md px-3 font-mono text-[11px] transition-colors',
-            value === r ? 'bg-[#2A2826] text-text-light' : 'text-text-dim hover:text-text-light',
-          )}
+          className={cn('relative h-7 flex-1 rounded-md px-3 font-mono text-[11px] transition-colors', value === r ? 'text-text-light' : 'text-text-dim hover:text-text-light')}
         >
           {r}
         </button>
@@ -194,20 +214,20 @@ function StatsStrip({ p }: { p: P }) {
       )}
       {cell(
         `${sim?.horizon_days ?? horizon}D value at risk`,
-        sim ? (
-          <Link to="/app/risk" className="text-down hover:underline" title="95% value at risk: the loss you would exceed in 1 of 20 simulated paths">
-            {usd(-Math.abs(sim.var95_usd))}
-          </Link>
-        ) : simStatus === 'loading' || simStatus === 'idle' ? (
-          <Skeleton className="mt-0.5 h-3.5 w-20" />
-        ) : (
-          <span className="text-text-dim">—</span>
-        ),
+        <Reveal ready={!!sim || (simStatus !== 'loading' && simStatus !== 'idle')} skeleton={<Skeleton className="mt-0.5 h-3.5 w-20" />}>
+          {sim ? (
+            <Link to="/app/risk" className="text-down hover:underline" title="95% value at risk: the loss you would exceed in 1 of 20 simulated paths">
+              <Ticker value={Math.abs(sim.var95_usd)} format={fmtNegUsd} from={false} />
+            </Link>
+          ) : (
+            <span className="text-text-dim">—</span>
+          )}
+        </Reveal>,
       )}
       {cell(
         'Hedged',
         <>
-          <span className="text-gold-light">{Math.round(share * 100)}%</span>
+          <Ticker value={Math.round(share * 100)} format={fmtPctInt} from={false} flash className="text-gold-light" />
           <span className="text-text-dim">&nbsp;&nbsp;·&nbsp;&nbsp;</span>
           <Link to="/app/hedges" className="text-gold-light hover:underline">
             Protect →
@@ -231,6 +251,9 @@ function NetWorth({ p }: { p: P }) {
   const rangeCh = first != null ? p.total_value_usd - first : null
   const rangePct = first ? (rangeCh ?? 0) / first : 0
   const todayPct = p.change_24h_pct / 100
+  // count the hero in on the first visit of the session only; revisits show the value at once (live changes flash)
+  const firstVisit = useFirstVisit('home-money')
+  const countFrom = firstVisit ? undefined : false
   if (md)
     return (
       <Card className="flex flex-col gap-5 p-6">
@@ -239,19 +262,23 @@ function NetWorth({ p }: { p: P }) {
           <RangeTabs value={range} onChange={setRange} className="w-[240px]" />
         </div>
         <div className="-mt-1 flex flex-wrap items-end gap-x-6 gap-y-2">
-          <BigMoney value={p.total_value_usd} className="text-[60px] tracking-[-0.01em]" decimalsClassName="text-[#5E5A54]" />
+          <BigMoney value={p.total_value_usd} animateIn={firstVisit} className="text-[60px] tracking-[-0.01em]" decimalsClassName="text-[#5E5A54]" />
           <div className="mb-2 flex flex-col gap-1 font-mono text-[13px] tabular">
             <Signed v={p.change_24h_usd}>
-              {usd(p.change_24h_usd, { sign: true, cents: true })}&nbsp;&nbsp;({pct(todayPct, { sign: true, digits: 2 })})&nbsp;&nbsp;today
+              <Ticker value={p.change_24h_usd} format={fmtSignedCents} from={countFrom} flash />
+              &nbsp;&nbsp;({pct(todayPct, { sign: true, digits: 2 })})&nbsp;&nbsp;today
             </Signed>
-            {range !== '1D' &&
-              (rangeCh == null ? (
-                <Skeleton className="h-3.5 w-52" />
-              ) : (
-                <Signed v={rangeCh}>
-                  {usd(rangeCh, { sign: true, cents: true })}&nbsp;&nbsp;({pct(rangePct, { sign: true, digits: 2 })})&nbsp;&nbsp;{RANGE_WORD[range]}
-                </Signed>
-              ))}
+            {range !== '1D' && (
+              <Reveal ready={rangeCh != null} skeleton={<Skeleton className="h-3.5 w-52" />}>
+                {rangeCh != null && (
+                  <Signed v={rangeCh}>
+                    {/* memoryKey: a range switch counts from the previous range's change to the new one */}
+                    <Ticker value={rangeCh} format={fmtSignedCents} memoryKey="home-range-ch" duration={DUR.data * 0.7} />
+                    &nbsp;&nbsp;({pct(rangePct, { sign: true, digits: 2 })})&nbsp;&nbsp;{RANGE_WORD[range]}
+                  </Signed>
+                )}
+              </Reveal>
+            )}
           </div>
         </div>
         <Suspense fallback={<ChartFallback height={232} />}>
@@ -268,9 +295,9 @@ function NetWorth({ p }: { p: P }) {
         <Eyebrow>
           Net worth · {p.accounts.length} account{p.accounts.length === 1 ? '' : 's'}
         </Eyebrow>
-        <BigMoney value={p.total_value_usd} className="text-[44px]" decimalsClassName="text-[#5E5A54]" />
+        <BigMoney value={p.total_value_usd} animateIn={firstVisit} className="text-[44px]" decimalsClassName="text-[#5E5A54]" />
         <Signed v={p.change_24h_usd} className="font-mono text-[12.5px]">
-          {usd(p.change_24h_usd, { sign: true, cents: true })} ({pct(todayPct, { sign: true, digits: 2 })}) today
+          <Ticker value={p.change_24h_usd} format={fmtSignedCents} from={countFrom} flash /> ({pct(todayPct, { sign: true, digits: 2 })}) today
         </Signed>
       </div>
       <Suspense fallback={<ChartFallback height={120} className="-mx-1" />}>
@@ -314,7 +341,7 @@ function Accounts({ p }: { p: P }) {
       <ul className="flex flex-col">
         {list.slice(0, 5).map((a) => (
           <li key={a.id}>
-            <Link to="/app/accounts" className="flex items-center gap-3 py-2.5 transition-opacity hover:opacity-90">
+            <Link to="/app/accounts" className="m-press flex items-center gap-3 py-2.5 transition-opacity hover:opacity-90">
               <AccountLogo a={a} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium text-text-light">{a.label}</span>
@@ -322,7 +349,9 @@ function Accounts({ p }: { p: P }) {
                   {a.status === 'error' ? 'Needs attention' : accountKind(a)}
                 </span>
               </span>
-              <span className="font-mono text-[13px] text-text-light tabular">{usd(a.value_usd)}</span>
+              <FlashNum value={a.value_usd} className="font-mono text-[13px] text-text-light tabular">
+                {usd(a.value_usd)}
+              </FlashNum>
             </Link>
           </li>
         ))}
@@ -341,12 +370,19 @@ function Accounts({ p }: { p: P }) {
 type Tab = 'all' | AllocKey
 const TAB_LABEL: Record<Tab, string> = { all: 'All', stocks: 'Stocks', crypto: 'Crypto', cash: 'Cash', prediction: 'Predictions', other: 'Other' }
 
-function DayBar({ v }: { v: number }) {
-  const w = Math.min(1, Math.abs(v) / 0.06) * 50
+/** Day move bar: a half-track that scales out from the centre tick (transform only; grows in with its row). */
+function DayBar({ v, i, anim }: { v: number; i: number; anim: boolean }) {
+  const f = Math.min(1, Math.abs(v) / 0.06)
+  const style = iVar(i, {
+    scale: `${f} 1`,
+    transformOrigin: v >= 0 ? 'left center' : 'right center',
+    ['--m-delay' as string]: '180ms',
+    ...(anim ? null : { animation: 'none' }),
+  } as CSSProperties)
   return (
     <div className="relative h-[3px] w-16 rounded-full bg-[#24221F]" aria-hidden>
       <span className="absolute top-[-2px] left-1/2 h-[7px] w-px bg-[#3A3835]" />
-      <span className={cn('absolute top-0 h-full rounded-full', v >= 0 ? 'left-1/2 bg-up' : 'right-1/2 bg-down')} style={{ width: `${w}%` }} />
+      <span className={cn('m-grow-x absolute top-0 h-full w-1/2 rounded-full', v >= 0 ? 'left-1/2 bg-up' : 'right-1/2 bg-down')} style={style} />
     </div>
   )
 }
@@ -372,6 +408,26 @@ function Holdings({ p }: { p: P }) {
   const tabs = (['all', 'stocks', 'crypto', 'cash', 'prediction', 'other'] as Tab[]).filter((t) => counts[t])
   const [tab, setTab] = useState<Tab>(persona === 'predictions' && counts.prediction ? 'prediction' : 'all')
   const [all, setAll] = useState(false)
+  const pill = useId()
+  // Rows stagger in on the first visit (after the card's own rise) and when the user picks a tab (the list is keyed
+  // by tab, so it remounts). A background refresh keeps the same keys: nothing replays.
+  const first = useFirstVisit('home-holdings')
+  const [rowMode, setRowMode] = useState<'enter' | 'tab' | null>(first ? 'enter' : null)
+  const pick = (t: Tab) => {
+    if (t === tab) return
+    setTab(t)
+    setRowMode('tab')
+  }
+  /** First 8 rows: staggered when rowMode is set. Rows past 8 ("Show all"): staggered from 0 as they appear. */
+  const rowAnim = (i: number) => {
+    const extra = i >= 8
+    const on = extra || rowMode !== null
+    return {
+      className: on ? 'm-enter' : '',
+      style: iVar(extra ? i - 8 : i, rowMode === 'enter' && !extra ? ({ ['--m-delay' as string]: '160ms' } as CSSProperties) : undefined),
+      bar: on,
+    }
+  }
   const rows = p.holdings.filter((h) => tab === 'all' || groupOf(h.asset_class) === tab).sort((a, b) => b.value_usd - a.value_usd)
   const shown = all ? rows : rows.slice(0, 8)
   const accountName = (id: string) => p.accounts.find((a) => a.id === id)?.label ?? ''
@@ -402,10 +458,13 @@ function Holdings({ p }: { p: P }) {
               key={t}
               role="tab"
               aria-selected={tab === t}
-              onClick={() => setTab(t)}
-              className={cn('h-7 rounded-md px-2 text-[13px] whitespace-nowrap transition-colors', tab === t ? 'bg-[#232120] text-text-light' : 'text-text-dim hover:text-text-light')}
+              onClick={() => pick(t)}
+              className={cn('relative h-7 rounded-md px-2 text-[13px] whitespace-nowrap transition-colors', tab === t ? 'text-text-light' : 'text-text-dim hover:text-text-light')}
             >
-              {TAB_LABEL[t]} <span className="text-text-dim">{counts[t]}</span>
+              {tab === t && <motion.span layoutId={`hold-tab${pill}`} className="absolute inset-0 rounded-md bg-[#232120]" transition={{ duration: DUR.ui, ease: EASE }} />}
+              <span className="relative">
+                {TAB_LABEL[t]} <span className="text-text-dim">{counts[t]}</span>
+              </span>
             </button>
           ))}
         </div>
@@ -435,9 +494,10 @@ function Holdings({ p }: { p: P }) {
                 <th className="pb-2.5 pl-5 font-normal">Event that moves it</th>
               </tr>
             </thead>
-            <tbody>
-              {shown.map((h) => {
+            <tbody key={tab}>
+              {shown.map((h, i) => {
                 const r = risks.get(h.id)
+                const ra = rowAnim(i)
                 const pred = h.asset_class === 'prediction'
                 const top = r?.top?.event.market
                 const clickable = !!(h.market_id || top)
@@ -445,7 +505,8 @@ function Holdings({ p }: { p: P }) {
                   <tr
                     key={h.id}
                     onClick={() => clickable && open(h)}
-                    className={cn('group border-b border-[#211F1D] last:border-0', clickable && 'cursor-pointer hover:bg-white/[0.015]')}
+                    style={ra.style}
+                    className={cn('group border-b border-[#211F1D] transition-colors last:border-0', ra.className, clickable && 'cursor-pointer hover:bg-white/[0.02]')}
                   >
                     <td className="py-2.5 pr-3">
                       <div className="flex items-center gap-3">
@@ -467,14 +528,18 @@ function Holdings({ p }: { p: P }) {
                         </div>
                       </div>
                     </td>
-                    <td className="py-2.5 text-right font-mono text-[12.5px] text-[#D6D1C9] tabular">{priceLabel(h)}</td>
+                    <td className="py-2.5 text-right font-mono text-[12.5px] text-[#D6D1C9] tabular">
+                      <FlashNum value={h.price_usd}>{priceLabel(h)}</FlashNum>
+                    </td>
                     <td className="py-2.5 text-right font-mono text-[12.5px]">
                       {h.change_24h_pct == null ? <span className="text-text-dim">—</span> : <Signed v={Math.round(chg(h) * 1000)}>{pct(chg(h), { sign: true })}</Signed>}
                     </td>
                     <td className="py-2.5 pl-4">
-                      <DayBar v={chg(h)} />
+                      <DayBar v={chg(h)} i={i >= 8 ? i - 8 : i} anim={ra.bar} />
                     </td>
-                    <td className="py-2.5 text-right font-mono text-[13px] text-text-light tabular">{usd(h.value_usd)}</td>
+                    <td className="py-2.5 text-right font-mono text-[13px] text-text-light tabular">
+                      <FlashNum value={h.value_usd}>{usd(h.value_usd)}</FlashNum>
+                    </td>
                     <td className="py-2.5 text-right font-mono text-[12.5px] text-text-dim tabular">{h.weight < 0.01 ? '<1%' : `${Math.round(h.weight * 100)}%`}</td>
                     <td className="py-2.5 pl-5">
                       {pred && h.market_id ? (
@@ -500,16 +565,23 @@ function Holdings({ p }: { p: P }) {
           </table>
         </div>
       ) : (
-        <ul className="mt-3 flex flex-col">
-          {rows.slice(0, all ? rows.length : 5).map((h) => (
-            <li key={h.id} onClick={() => open(h)} className="flex items-center gap-3 border-b border-[#211F1D] py-3 last:border-0">
+        <ul key={tab} className="mt-3 flex flex-col">
+          {rows.slice(0, all ? rows.length : 5).map((h, i) => (
+            <li
+              key={h.id}
+              onClick={() => open(h)}
+              style={iVar(i >= 5 ? i - 5 : i, rowMode === 'enter' && i < 5 ? ({ ['--m-delay' as string]: '160ms' } as CSSProperties) : undefined)}
+              className={cn('m-press flex items-center gap-3 border-b border-[#211F1D] py-3 last:border-0', (i >= 5 || rowMode !== null) && 'm-enter')}
+            >
               <AssetLogo symbol={h.symbol} logoUrl={h.logo_url} assetClass={h.asset_class} size={32} square={h.asset_class === 'prediction'} />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[13.5px] font-semibold text-text-light">{h.asset_class === 'prediction' ? h.name : h.symbol}</div>
                 <div className="truncate text-[12px] text-text-dim">{h.asset_class === 'prediction' ? `${h.symbol} · ${accountName(h.account_id)}` : h.name}</div>
               </div>
               <div className="text-right">
-                <div className="font-mono text-[13px] text-text-light tabular">{usd(h.value_usd)}</div>
+                <FlashNum value={h.value_usd} className="block font-mono text-[13px] text-text-light tabular">
+                  {usd(h.value_usd)}
+                </FlashNum>
                 <Signed v={Math.round(chg(h) * 1000)} className="font-mono text-[11.5px]">
                   {h.change_24h_pct == null ? '—' : pct(chg(h), { sign: true })}
                 </Signed>
@@ -528,7 +600,7 @@ function Holdings({ p }: { p: P }) {
           )}
         >
           {all ? 'Show fewer' : `Show all ${rows.length}`}
-          <CaretDownIcon className={cn('size-3.5 transition-transform', all && 'rotate-180')} />
+          <CaretDownIcon className={cn('size-3.5 transition-transform duration-[240ms] ease-[cubic-bezier(0.16,1,0.3,1)]', all && 'rotate-180')} />
         </button>
       )}
     </Card>
@@ -541,6 +613,10 @@ function EventsRail({ mobile }: { mobile?: boolean }) {
   const events = useRisk((s) => s.events)
   const status = useRisk((s) => s.eventsStatus)
   const top = [...events].sort((a, b) => b.swing_usd - a.swing_usd).slice(0, mobile ? 3 : 5)
+  const pending = status === 'loading' && !events.length
+  // rows stagger in on the first visit, or when they arrive after the skeleton; a cached revisit renders static
+  const first = useFirstVisit('home-events')
+  const [anim] = useState(() => first || pending)
   return (
     <Card className="flex flex-col p-5">
       <div className="flex items-baseline justify-between gap-3">
@@ -553,13 +629,13 @@ function EventsRail({ mobile }: { mobile?: boolean }) {
       </div>
       {!mobile && <p className="mt-2 text-[12.5px] text-text-dim">What prediction markets say could move your money</p>}
       <div className="mt-3 flex flex-col">
-        {status === 'loading' && !events.length ? (
-          <SkeletonRows rows={mobile ? 3 : 5} logo={44} />
-        ) : top.length ? (
-          top.map((e) => <EventRow key={e.market.id} risk={e} compact={mobile} />)
-        ) : (
-          <p className="py-6 text-center text-[13px] text-text-dim">No live market maps to your holdings right now. We re-check every few minutes.</p>
-        )}
+        <Reveal ready={!pending} skeleton={<SkeletonRows rows={mobile ? 3 : 5} logo={44} />}>
+          {top.length ? (
+            top.map((e, i) => <EventRow key={e.market.id} risk={e} compact={mobile} className={anim ? 'm-enter' : undefined} style={anim ? iVar(i, { ['--m-delay' as string]: '200ms' } as CSSProperties) : undefined} />)
+          ) : (
+            <p className="py-6 text-center text-[13px] text-text-dim">No live market maps to your holdings right now. We re-check every few minutes.</p>
+          )}
+        </Reveal>
       </div>
       {!mobile && events.length > 0 && (
         <div className="mt-auto flex items-center justify-between border-t border-[#2A2724] pt-3.5">
@@ -612,6 +688,8 @@ function ProtectBanner({ mobile }: { mobile?: boolean }) {
   const navigate = useNavigate()
   const events = useRisk((s) => s.events)
   const hedges = useRisk((s) => s.hedges)
+  const reduceMotion = useReducedMotion()
+  const firstCoins = useFirstVisit('home-coins') && !reduceMotion
   if (!e) {
     if (!hedges.length || !events.length) return null
     return (
@@ -648,9 +726,9 @@ function ProtectBanner({ mobile }: { mobile?: boolean }) {
       <motion.img
         src="/assets/objects/coins.webp"
         alt=""
-        initial={{ opacity: 0, x: 24, rotate: -4 }}
+        initial={firstCoins ? { opacity: 0, x: 24, rotate: -4 } : false}
         animate={{ opacity: 1, x: 0, rotate: 0 }}
-        transition={{ duration: 0.9, delay: 0.3, ease }}
+        transition={{ duration: DUR.data, delay: 0.3, ease: EASE }}
         width={400}
         height={218}
         loading="lazy"
@@ -660,15 +738,13 @@ function ProtectBanner({ mobile }: { mobile?: boolean }) {
       <div className="relative flex max-w-[760px] flex-col gap-3 p-8">
         <Eyebrow className="text-gold-light">Your biggest risk right now</Eyebrow>
         <h3 className="font-display text-[28px] leading-[1.15] text-text-light lg:text-[30px]">{title}</h3>
-        <div className="min-h-[22px] max-w-[600px] text-[13.5px] leading-relaxed text-[#A9A49B]">
-          {q ? (
+        <Reveal ready={!!q} skeleton={<Skeleton className="h-3.5 w-80" />} className="min-h-[22px] max-w-[600px] text-[13.5px] leading-relaxed text-[#A9A49B]">
+          {q && (
             <>
               Cover half of it for {usd(q.cost_usd)} with {q.side.toUpperCase()} tokens {where}
             </>
-          ) : (
-            <Skeleton className="h-3.5 w-80" />
           )}
-        </div>
+        </Reveal>
         <div className="mt-2 flex flex-wrap gap-2.5">
           <PrimaryButton onClick={() => openHedge(e.market.id)}>{q ? `Protect for ${usd(q.cost_usd)}` : 'Protect'}</PrimaryButton>
           <GhostButton onClick={() => navigate('/app/risk')}>See it in Risk</GhostButton>
@@ -683,6 +759,9 @@ function ProtectBanner({ mobile }: { mobile?: boolean }) {
 function MovingNow() {
   const { data, loading } = useExplore({ sort: 'movers', limit: 4 })
   const live = useLiveCount()
+  // cards stagger in when they replace the skeleton or on the first visit; a cached revisit renders static
+  const first = useFirstVisit('home-movers')
+  const [anim] = useState(() => first || loading)
   const events = useRisk((s) => s.events)
   const impact = (id: string): CardImpact | null => {
     const e = events.find((x) => x.market.id === id)
@@ -706,7 +785,9 @@ function MovingNow() {
       <div className="-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:mx-0 sm:grid sm:grid-cols-2 sm:gap-4 sm:overflow-visible sm:px-0 xl:grid-cols-4">
         {loading
           ? Array.from({ length: 4 }, (_, i) => <SkeletonCard key={i} className="w-[260px] shrink-0 snap-start sm:w-auto" />)
-          : (data?.markets ?? []).map((m) => <MarketCard key={m.id} market={m} impact={impact(m.id)} className="w-[260px] shrink-0 snap-start sm:w-auto" />)}
+          : (data?.markets ?? []).map((m, i) => (
+              <MarketCard key={m.id} market={m} impact={impact(m.id)} className={cn('w-[260px] shrink-0 snap-start sm:w-auto', anim && i < I_VAR.length && ['m-enter', I_VAR[i]])} />
+            ))}
       </div>
     </section>
   )
@@ -740,51 +821,60 @@ export default function Portfolio() {
   const moversFirst = persona === 'predictions'
 
   return (
-    <motion.div initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.06 } } }} className="flex flex-col gap-6">
+    // header -> net worth -> right column -> holdings / events -> banner -> movers (40 ms steps, first visit only)
+    <Stagger once="home" className="flex flex-col gap-6">
       <Header p={p} />
 
-      <motion.div variants={rise} className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
-        <NetWorth p={p} />
-        <div className="grid grid-cols-2 gap-3 md:hidden">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
+        <StaggerItem i={1} className="grid">
+          <NetWorth p={p} />
+        </StaggerItem>
+        <StaggerItem i={2} className="grid grid-cols-2 gap-3 md:hidden">
           <GhostButton size="lg" onClick={() => navigate('/app/connect')}>
             Add account
           </GhostButton>
           <GoldButton size="lg" onClick={() => (top ? openHedge(top.market.id) : navigate('/app/hedges'))}>
             Protect
           </GoldButton>
-        </div>
+        </StaggerItem>
         {md && (
           <div className="flex flex-col gap-6">
-            <Allocation p={p} />
-            <Accounts p={p} />
+            <StaggerItem i={2}>
+              <Allocation p={p} />
+            </StaggerItem>
+            <StaggerItem i={3} className="flex flex-1 flex-col">
+              <Accounts p={p} />
+            </StaggerItem>
           </div>
         )}
-      </motion.div>
+      </div>
 
       {moversFirst && (
-        <motion.div variants={rise}>
+        <StaggerItem i={4}>
           <MovingNow />
-        </motion.div>
+        </StaggerItem>
       )}
 
-      <motion.div variants={rise} className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
-        <Holdings p={p} />
-        <div>{lg ? <EventsRail /> : <EventsRail mobile />}</div>
-      </motion.div>
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
+        <StaggerItem i={4}>
+          <Holdings p={p} />
+        </StaggerItem>
+        <StaggerItem i={5}>{lg ? <EventsRail /> : <EventsRail mobile />}</StaggerItem>
+      </div>
 
-      <motion.div variants={rise}>{md ? <ProtectBanner /> : <ProtectBanner mobile />}</motion.div>
+      <StaggerItem i={6}>{md ? <ProtectBanner /> : <ProtectBanner mobile />}</StaggerItem>
 
       {!moversFirst && (
-        <motion.div variants={rise}>
+        <StaggerItem i={7}>
           <MovingNow />
-        </motion.div>
+        </StaggerItem>
       )}
 
       {!md && (
-        <motion.div variants={rise}>
+        <StaggerItem i={8}>
           <Allocation p={p} />
-        </motion.div>
+        </StaggerItem>
       )}
-    </motion.div>
+    </Stagger>
   )
 }

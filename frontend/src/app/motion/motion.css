@@ -1,0 +1,416 @@
+/* Platform motion system (Pen: "App motion v1"). Imported once by AppRoot.
+   Rules: transform / opacity / stroke-dashoffset only; one-shot on mount; the only loops are tiny and pausable
+   (.is-paused); prefers-reduced-motion resolves everything to its end frame (bottom of this file). */
+
+:root {
+  --m-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --m-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --m-fast: 160ms;
+  --m-ui: 240ms;
+  --m-sheet: 320ms;
+  --m-enter: 480ms;
+  --m-data: 900ms;
+  --m-flash: 600ms;
+  --m-stagger: 40ms;
+}
+
+/* ---------------------------------------------------------------- entrances (one-shot, fill backwards so the
+   element's own transform / hover styles apply once the animation ends) */
+@keyframes m-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+}
+@keyframes m-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes m-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* Big lists: put .m-enter on the first ~12 items only (enterCls(i)) with style={iVar(i)}. */
+.m-enter {
+  animation: m-enter var(--m-enter) var(--m-ease) backwards;
+  animation-delay: calc(min(var(--i, 0), 12) * var(--m-stagger) + var(--m-delay, 0ms));
+}
+.m-fade-in {
+  animation: m-fade-in var(--m-ui) var(--m-ease) backwards;
+  animation-delay: var(--m-delay, 0ms);
+}
+.m-fade-out {
+  animation: m-fade-out var(--m-ui) var(--m-ease) forwards;
+  pointer-events: none;
+}
+
+/* Route change: rise 8px + fade (driven by <RouteTransition>, also usable as a class). */
+@keyframes m-route {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+}
+.m-route {
+  animation: m-route 220ms var(--m-ease) backwards;
+}
+
+/* ---------------------------------------------------------------- hover / press (individual transform
+   properties, so they compose with Tailwind translate-* utilities and never fight keyframes) */
+.m-lift,
+.m-press,
+.m-tint {
+  transition-property: translate, scale, border-color, background-color, color;
+  transition-duration: var(--m-ui), var(--m-fast), var(--m-ui), var(--m-ui), var(--m-ui);
+  transition-timing-function: var(--m-ease);
+}
+@media (hover: hover) {
+  .m-lift:hover {
+    translate: 0 -3px;
+  }
+  .m-tint:hover {
+    border-color: rgba(198, 154, 91, 0.4);
+  }
+}
+.m-press:active {
+  scale: 0.98;
+}
+
+/* ---------------------------------------------------------------- bars: scale from the origin edge.
+   Set the target as an inline `scale` (GrowBar does it); value changes ease via the transition. */
+@keyframes m-grow-x {
+  from {
+    scale: 0 1;
+  }
+}
+@keyframes m-grow-y {
+  from {
+    scale: 1 0;
+  }
+}
+.m-grow-x,
+.m-grow-y {
+  transition: scale 600ms var(--m-ease);
+  animation-duration: 700ms;
+  animation-timing-function: var(--m-ease);
+  animation-fill-mode: backwards;
+  animation-delay: calc(min(var(--i, 0), 12) * var(--m-stagger) + var(--m-delay, 0ms));
+}
+.m-grow-x {
+  transform-origin: left center;
+  animation-name: m-grow-x;
+}
+.m-grow-y {
+  transform-origin: center bottom;
+  animation-name: m-grow-y;
+}
+
+/* ---------------------------------------------------------------- live-change tint on a number (opacity of a
+   pseudo-element only; restarted by <Ticker flash> / useFlash) */
+.m-flash {
+  position: relative;
+  isolation: isolate;
+}
+.m-flash::after {
+  content: '';
+  position: absolute;
+  inset: -0.06em -0.2em;
+  z-index: -1;
+  border-radius: 0.18em;
+  background: var(--m-flash-c, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+@keyframes m-flash {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.m-flash-up::after {
+  --m-flash-c: rgba(143, 191, 138, 0.22);
+  animation: m-flash var(--m-flash) ease-out;
+}
+.m-flash-down::after {
+  --m-flash-c: rgba(217, 119, 92, 0.22);
+  animation: m-flash var(--m-flash) ease-out;
+}
+
+/* ---------------------------------------------------------------- dialogs / sheets (Radix data-state) */
+@keyframes m-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes m-pop-out {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+.m-pop[data-state='open'] {
+  animation: m-pop-in var(--m-ui) var(--m-ease);
+}
+.m-pop[data-state='closed'] {
+  animation: m-pop-out var(--m-fast) var(--m-ease-in) forwards;
+}
+.m-scrim[data-state='open'] {
+  animation: m-fade-in var(--m-ui) var(--m-ease);
+}
+.m-scrim[data-state='closed'] {
+  animation: m-fade-out var(--m-fast) var(--m-ease-in) forwards;
+}
+@keyframes m-sheet-r {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+@keyframes m-sheet-l {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+}
+@keyframes m-sheet-b {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+@keyframes m-sheet-t {
+  from {
+    transform: translate3d(0, -100%, 0);
+  }
+}
+@keyframes m-sheet-r-out {
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+@keyframes m-sheet-l-out {
+  to {
+    transform: translate3d(-100%, 0, 0);
+  }
+}
+@keyframes m-sheet-b-out {
+  to {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+@keyframes m-sheet-t-out {
+  to {
+    transform: translate3d(0, -100%, 0);
+  }
+}
+.m-sheet[data-state='open'] {
+  animation: m-sheet-r var(--m-sheet) var(--m-ease);
+}
+.m-sheet[data-state='open'][data-side='left'] {
+  animation-name: m-sheet-l;
+}
+.m-sheet[data-state='open'][data-side='bottom'] {
+  animation-name: m-sheet-b;
+}
+.m-sheet[data-state='open'][data-side='top'] {
+  animation-name: m-sheet-t;
+}
+.m-sheet[data-state='closed'] {
+  animation: m-sheet-r-out 200ms var(--m-ease-in) forwards;
+}
+.m-sheet[data-state='closed'][data-side='left'] {
+  animation-name: m-sheet-l-out;
+}
+.m-sheet[data-state='closed'][data-side='bottom'] {
+  animation-name: m-sheet-b-out;
+}
+.m-sheet[data-state='closed'][data-side='top'] {
+  animation-name: m-sheet-t-out;
+}
+
+/* ---------------------------------------------------------------- nav ink (<NavInk>) */
+.m-nav-ink {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--color-gold-light, #e3c79a);
+  transform-origin: left center;
+  pointer-events: none;
+}
+.m-nav-ink[data-ready='true'] {
+  transition:
+    transform var(--m-ui) var(--m-ease),
+    opacity var(--m-fast) var(--m-ease);
+}
+
+/* ---------------------------------------------------------------- loops (the only continuous motion; tiny,
+   composited, and paused offscreen / when the tab is hidden via .is-paused from usePauseOffscreen) */
+@keyframes m-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes m-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  70%,
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+@keyframes m-tape {
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.m-orbit {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  vertical-align: -0.125em;
+}
+.m-orbit > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.m-orbit-arm {
+  animation: m-spin 1.6s linear infinite;
+}
+.m-orbit-arm-2 {
+  animation: m-spin 2.4s linear infinite reverse;
+}
+
+.m-live-dot {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.m-live-dot::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  animation: m-ping 2s var(--m-ease) infinite;
+}
+
+.m-tape {
+  width: max-content;
+  animation: m-tape var(--m-tape-dur, 60s) linear infinite;
+}
+.m-tape:hover {
+  animation-play-state: paused;
+}
+
+.is-paused.m-tape,
+.is-paused .m-tape,
+.is-paused.m-live-dot::before,
+.is-paused .m-live-dot::before,
+.is-paused .m-orbit-arm,
+.is-paused .m-orbit-arm-2 {
+  animation-play-state: paused;
+}
+
+/* ---------------------------------------------------------------- success burst (<SuccessBurst>) */
+@keyframes m-burst-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@keyframes m-burst-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes m-burst-ring {
+  from {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
+.m-burst-disc {
+  animation: m-burst-pop 320ms var(--m-ease) backwards;
+}
+.m-burst-check {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: m-burst-draw 420ms var(--m-ease) 120ms backwards;
+}
+.m-burst-ring {
+  animation: m-burst-ring 700ms var(--m-ease) 200ms both;
+}
+.m-burst-text {
+  animation: m-enter 420ms var(--m-ease) 420ms backwards;
+}
+
+/* ---------------------------------------------------------------- reduced motion: end frames, no movement */
+@media (prefers-reduced-motion: reduce) {
+  .m-enter,
+  .m-fade-in,
+  .m-route,
+  .m-grow-x,
+  .m-grow-y,
+  .m-pop,
+  .m-scrim,
+  .m-sheet,
+  .m-orbit-arm,
+  .m-orbit-arm-2,
+  .m-live-dot::before,
+  .m-tape,
+  .m-burst-disc,
+  .m-burst-check,
+  .m-burst-text,
+  .m-flash-up::after,
+  .m-flash-down::after {
+    animation: none !important;
+  }
+  .m-fade-out {
+    animation-duration: 1ms;
+  }
+  .m-pop[data-state='closed'],
+  .m-scrim[data-state='closed'],
+  .m-sheet[data-state='closed'] {
+    animation: m-fade-out 1ms forwards !important;
+  }
+  .m-burst-ring {
+    animation: none;
+    opacity: 0;
+  }
+  .m-live-dot::before {
+    opacity: 0;
+  }
+  .m-lift,
+  .m-press,
+  .m-grow-x,
+  .m-grow-y,
+  .m-nav-ink[data-ready='true'] {
+    transition: none;
+  }
+  .m-lift:hover,
+  .m-press:active {
+    translate: none;
+    scale: none;
+  }
+}

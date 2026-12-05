@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type SyntheticEvent } from 'react'
 import type { AssetClass } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -46,6 +46,15 @@ export function localMark(symbol?: string | null): string | null {
   return MARKS.has(k) ? `/assets/marks/${k}.webp` : null
 }
 
+// Logos fade in once decoded instead of popping in. Direct DOM writes (no React state per image), and an image that is
+// already decoded at mount (cached revisit) is shown at once, so nothing blinks.
+const showImg = (img: HTMLImageElement | null) => {
+  if (img && img.complete && img.naturalWidth > 0) img.style.opacity = '1'
+}
+const onImgLoad = (e: SyntheticEvent<HTMLImageElement>) => {
+  e.currentTarget.style.opacity = '1'
+}
+
 export interface AssetLogoProps {
   symbol: string
   logoUrl?: string | null
@@ -79,8 +88,11 @@ export function AssetLogo({ symbol, logoUrl, assetClass, size = 28, square, clas
           height={size}
           loading="lazy"
           decoding="async"
+          ref={showImg}
+          onLoad={onImgLoad}
           onError={() => setFailed((f) => [...f, src])}
-          className="size-full object-cover"
+          style={{ opacity: 0 }}
+          className="size-full object-cover transition-opacity duration-[240ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
         />
       ) : (
         <span className="font-mono font-semibold tracking-tight" style={{ color: fg, fontSize: Math.max(8, size * (letters.length > 2 ? 0.3 : 0.36)) }}>

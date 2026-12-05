@@ -1,5 +1,5 @@
-import { memo, useMemo, useRef, useState } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { memo, useMemo, useState, type CSSProperties } from 'react'
+import { useReducedMotion } from 'motion/react'
 import { compactUsd, usd } from '@/lib/format'
 import type { HistogramBin, Simulation } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -41,6 +41,8 @@ interface Props {
   showMarkers?: boolean
   compact?: boolean
   legend?: boolean
+  /** a slider drives the simulation right now: bars follow in ~120 ms instead of easing */
+  live?: boolean
   className?: string
 }
 
@@ -50,42 +52,24 @@ const TONE = {
   up: { fill: '#5F8A5B', hover: '#76A472' },
 } as const
 
-/** One bar, memoised so a hover change re-renders only the two bars whose highlight flips. No permanent
- * will-change: motion promotes the bar only while it animates, instead of keeping ~40 layers alive. */
-const Bar = memo(function Bar({
-  i,
-  h,
-  tone,
-  hot,
-  first,
-  reduce,
-  onHover,
-}: {
-  i: number
-  h: number
-  tone: keyof typeof TONE
-  hot: boolean
-  first: boolean
-  reduce: boolean
-  onHover: (i: number) => void
-}) {
+/**
+ * One bar, memoised so a hover change re-renders only the two bars whose highlight flips. Pure CSS (.m-grow-y): it
+ * rises from the baseline on mount (a 12 ms left-to-right sweep) and eases to new heights with a compositor-only
+ * `scale` transition, so a re-simulation costs no per-frame JS. `live` = a slider is being dragged: follow quickly.
+ */
+const Bar = memo(function Bar({ i, h, tone, hot, live, reduce, onHover }: { i: number; h: number; tone: keyof typeof TONE; hot: boolean; live: boolean; reduce: boolean; onHover: (i: number) => void }) {
+  const style: CSSProperties = { background: hot ? TONE[tone].hover : TONE[tone].fill, scale: `1 ${h}`, animationDelay: `${i * 12}ms` }
+  if (!reduce) style.transitionDuration = live ? '120ms' : '450ms'
   return (
     <div className="relative flex h-full min-w-0 flex-1 items-end" onMouseEnter={() => onHover(i)}>
-      <motion.div
-        className="h-full w-full rounded-t-[2px]"
-        style={{ background: hot ? TONE[tone].hover : TONE[tone].fill, transformOrigin: 'bottom' }}
-        initial={reduce ? false : { scaleY: 0 }}
-        animate={{ scaleY: h }}
-        transition={reduce ? { duration: 0 } : first ? { duration: 0.6, ease: [0.16, 1, 0.3, 1], delay: i * 0.012 } : { type: 'spring', stiffness: 170, damping: 24 }}
-      />
+      <div className="m-grow-y h-full w-full rounded-t-[2px]" style={style} />
     </div>
   )
 })
 
-function HistogramImpl({ sim, grid, height = 220, baselineP5, showMarkers = false, compact, legend, className }: Props) {
+function HistogramImpl({ sim, grid, height = 220, baselineP5, showMarkers = false, compact, legend, live = false, className }: Props) {
   const reduce = useReducedMotion()
   const [hover, setHover] = useState<number | null>(null)
-  const mounted = useRef(false)
   const data = useMemo(() => {
     const bins = grid ? rebin(sim.histogram, grid) : sim.histogram
     const total = bins.reduce((s, b) => s + b.count, 0) || 1
@@ -112,8 +96,6 @@ function HistogramImpl({ sim, grid, height = 220, baselineP5, showMarkers = fals
         { key: 'p95', label: 'GOOD CASE', v: sim.percentiles.p95, color: '#8FBF8A' },
       ]
     : []
-  const first = !mounted.current
-  mounted.current = true
   const hd = hover != null ? data[hover] : null
   const axisH = compact ? 20 : 26
   const top = markers.length ? 18 : 6
@@ -123,16 +105,16 @@ function HistogramImpl({ sim, grid, height = 220, baselineP5, showMarkers = fals
       <div className="relative" style={{ height }} onMouseLeave={() => setHover(null)}>
         <div className="absolute inset-x-0 flex items-end gap-[2px] sm:gap-[3px]" style={{ top, bottom: axisH }} role="img" aria-label={`Distribution of ${sim.paths.toLocaleString()} simulated portfolio values in ${sim.horizon_days} days`}>
           {data.map((d) => (
-            <Bar key={d.i} i={d.i} h={Math.max(d.share > 0 ? 0.012 : 0, d.h)} tone={d.tone} hot={hover === d.i} first={first} reduce={!!reduce} onHover={setHover} />
+            <Bar key={d.i} i={d.i} h={Math.max(d.share > 0 ? 0.012 : 0, d.h)} tone={d.tone} hot={hover === d.i} live={live} reduce={!!reduce} onHover={setHover} />
           ))}
         </div>
         {baselineP5 != null && (
-          <div className="pointer-events-none absolute border-l border-dashed border-[#6B6862]" style={{ left: `${xPct(baselineP5)}%`, top, bottom: axisH }}>
+          <div className="m-fade-in pointer-events-none absolute border-l border-dashed border-[#6B6862]" style={{ left: `${xPct(baselineP5)}%`, top, bottom: axisH }}>
             {!compact && <span className="absolute -top-4 left-1 font-mono text-[9px] tracking-wider text-[#6B6862]">WAS</span>}
           </div>
         )}
         {markers.map((m) => (
-          <div key={m.key} className="pointer-events-none absolute border-l border-dashed" style={{ left: `${xPct(m.v)}%`, top, bottom: axisH, borderColor: `${m.color}88` }}>
+          <div key={m.key} className="m-fade-in pointer-events-none absolute border-l border-dashed" style={{ left: `${xPct(m.v)}%`, top, bottom: axisH, borderColor: `${m.color}88`, ['--m-delay' as string]: '500ms' }}>
             <span className="absolute -top-4 -translate-x-1/2 font-mono text-[9px] tracking-wider whitespace-nowrap" style={{ color: m.color }}>
               {m.label}
             </span>
@@ -147,7 +129,7 @@ function HistogramImpl({ sim, grid, height = 220, baselineP5, showMarkers = fals
         </div>
         {hd && (
           <div
-            className="pointer-events-none absolute z-10 -translate-x-1/2 rounded-lg border border-[#2E2D2A] bg-[#1A1918] px-3 py-2 text-xs whitespace-nowrap shadow-xl"
+            className="m-fade-in pointer-events-none absolute z-10 -translate-x-1/2 rounded-lg border border-[#2E2D2A] bg-[#1A1918] px-3 py-2 text-xs whitespace-nowrap shadow-xl"
             style={{ left: `${Math.min(88, Math.max(12, ((hd.i + 0.5) / data.length) * 100))}%`, top: 0 }}
           >
             <div className="tabular font-mono text-text-light">

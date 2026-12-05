@@ -1,5 +1,5 @@
 import { Link, useNavigate } from 'react-router-dom'
-import { motion } from 'motion/react'
+import { motion, useReducedMotion } from 'motion/react'
 import { ArrowLeftIcon, BankIcon, ChartLineUpIcon, CheckIcon, ScalesIcon } from '@phosphor-icons/react'
 import { Logo } from '@/components/brand/Logo'
 import { compactUsd, num } from '@/lib/format'
@@ -8,13 +8,16 @@ import { ConnectOptions } from '../components/ConnectOptions'
 import { DataSourceBadge } from '../components/Shell'
 import { Disclaimer, GoldButton, GhostButton } from '../components/kit'
 import { useExplore, useLiveCount } from '../components/v2/TickerTape'
+import { DUR, EASE, GrowBar, Ticker } from '../motion'
 import { usePortfolio } from '../store/portfolio'
 import { PERSONAS, useUi, type Persona } from '../store/ui'
 
 const PERSONA_ICON: Record<Persona, typeof ChartLineUpIcon> = { trader: ChartLineUpIcon, predictions: ScalesIcon, investor: BankIcon }
 
-const ease = [0.16, 1, 0.3, 1] as const
-const item = { hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0, transition: { duration: 0.45, ease } } }
+const ease = EASE
+const item = { hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0, transition: { duration: DUR.enter, ease } } }
+const fmtCount = (v: number) => num(Math.round(v))
+const fmtVolume = (v: number) => compactUsd(v).replace('k', 'K')
 
 function Steps({ connected }: { connected: number }) {
   const steps = ['Connect', 'Review', 'Your home']
@@ -26,15 +29,19 @@ function Steps({ connected }: { connected: number }) {
           <span className={cn('flex items-center gap-2', i <= current ? 'text-text-light' : 'text-text-dim')}>
             <span
               className={cn(
-                'grid size-[22px] place-items-center rounded-full font-mono text-[10.5px]',
+                'grid size-[22px] place-items-center rounded-full border border-transparent font-mono text-[10.5px] transition-colors duration-[240ms]',
                 i < current ? 'bg-up/15 text-up' : i === current ? 'bg-[#E3C79A] text-[#1A1208]' : 'border border-[#3A3835] text-text-dim',
               )}
             >
-              {i < current ? <CheckIcon className="size-3" weight="bold" /> : i + 1}
+              {i < current ? <CheckIcon key="done" className="m-fade-in size-3" weight="bold" /> : i + 1}
             </span>
             {s}
           </span>
-          {i < steps.length - 1 && <span className="hidden h-px w-10 bg-[#2A2724] sm:block" />}
+          {i < steps.length - 1 && (
+            <span className="relative hidden h-px w-10 overflow-hidden bg-[#2A2724] sm:block">
+              <GrowBar value={i < current ? 1 : 0} className="absolute inset-0 bg-up/50" />
+            </span>
+          )}
         </li>
       ))}
     </ol>
@@ -46,14 +53,14 @@ function ArtStats() {
   const { data } = useExplore({ sort: 'trending', limit: 100 })
   const volume = data?.markets.reduce((s, m) => s + (m.volume_usd || 0), 0) ?? 0
   const stats = [
-    { v: live ? num(live) : '—', l: 'live markets' },
-    { v: volume ? compactUsd(volume).replace('k', 'K') : '—', l: data && data.total > data.markets.length ? 'traded on the top 100' : 'traded on them' },
-    { v: '0.4s', l: 'to hedge on Solana' },
+    { k: 'live', v: live ? <Ticker value={live} format={fmtCount} flash memoryKey="onb-live" delay={0.3} /> : '—', l: 'live markets' },
+    { k: 'vol', v: volume ? <Ticker value={volume} format={fmtVolume} memoryKey="onb-volume" delay={0.36} /> : '—', l: data && data.total > data.markets.length ? 'traded on the top 100' : 'traded on them' },
+    { k: 'hedge', v: '0.4s', l: 'to hedge on Solana' },
   ]
   return (
     <div className="flex gap-6 sm:gap-10">
       {stats.map((s) => (
-        <div key={s.l}>
+        <div key={s.k}>
           <div className="font-display text-[26px] leading-none text-[#E8D2A8] tabular">{s.v}</div>
           <div className="mt-2 text-[11.5px] leading-snug text-[#C9C0B2] sm:text-[12px]">{s.l}</div>
         </div>
@@ -70,6 +77,7 @@ export default function Onboarding() {
   const persona = useUi((s) => s.persona)
   const setPersona = useUi((s) => s.setPersona)
   const navigate = useNavigate()
+  const reduceMotion = useReducedMotion()
 
   return (
     <div className="grid min-h-dvh grid-cols-[minmax(0,1fr)] bg-[#0E0D0C] lg:grid-cols-[minmax(420px,560px)_1fr]">
@@ -77,9 +85,9 @@ export default function Onboarding() {
         <motion.img
           src="/assets/app/welcome.webp"
           alt=""
-          initial={{ scale: 1.06, opacity: 0 }}
+          initial={reduceMotion ? false : { scale: 1.04, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
-          transition={{ duration: 1.4, ease }}
+          transition={{ duration: DUR.data, ease }}
           className="absolute inset-0 size-full object-cover"
           width={1376}
           height={768}
@@ -91,7 +99,7 @@ export default function Onboarding() {
           <Link to="/" className="text-[#FFF8EC]" aria-label="Sidereon">
             <Logo size={22} markClassName="text-gold-light" className="text-[16px]" />
           </Link>
-          <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8, delay: 0.15, ease }} className="flex flex-col gap-6 lg:gap-9">
+          <motion.div initial={reduceMotion ? false : { opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.15, ease }} className="flex flex-col gap-6 lg:gap-9">
             <h2 className="max-w-[420px] font-display text-[30px] leading-[1.08] text-[#FFF8EC] lg:text-[46px]">See what’s coming for your money.</h2>
             <ArtStats />
           </motion.div>
@@ -99,13 +107,13 @@ export default function Onboarding() {
       </aside>
 
       <main className="flex min-w-0 justify-center px-5 py-10 sm:px-10 lg:justify-start lg:px-[72px] lg:py-[48px]">
-        <motion.div initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.06 } } }} className="flex w-full max-w-[740px] flex-col gap-7">
+        <motion.div initial={reduceMotion ? false : 'hidden'} animate="show" variants={{ show: { transition: { staggerChildren: 0.05, delayChildren: 0.05 } } }} className="flex w-full max-w-[740px] flex-col gap-7">
           <motion.div variants={item} className="flex flex-wrap items-center justify-between gap-3">
             <Steps connected={connected} />
             <div className="flex items-center gap-3">
               <DataSourceBadge />
               {connected > 0 && (
-                <Link to="/app" className="inline-flex items-center gap-1 text-[13px] text-text-dim hover:text-text-light">
+                <Link to="/app" className="m-fade-in inline-flex items-center gap-1 text-[13px] text-text-dim transition-colors hover:text-text-light">
                   <ArrowLeftIcon className="size-3.5" /> Back home
                 </Link>
               )}
@@ -130,11 +138,11 @@ export default function Onboarding() {
                     aria-checked={on}
                     onClick={() => setPersona(p.key)}
                     className={cn(
-                      'flex flex-col items-start gap-2 rounded-[10px] border p-3 text-left transition-colors sm:flex-row sm:items-center sm:gap-3 sm:px-3.5 sm:py-3.5',
+                      'm-lift m-press flex flex-col items-start gap-2 rounded-[10px] border p-3 text-left sm:flex-row sm:items-center sm:gap-3 sm:px-3.5 sm:py-3.5',
                       on ? 'border-[#8A6A3E] bg-[#1C1915]' : 'border-[#2A2724] bg-[#161514] hover:border-[#3A3835]',
                     )}
                   >
-                    <span className={cn('grid size-9 shrink-0 place-items-center rounded-lg', on ? 'bg-[#2E2518] text-gold-light' : 'bg-[#232120] text-[#BDB8AF]')}>
+                    <span className={cn('grid size-9 shrink-0 place-items-center rounded-lg transition-colors duration-[240ms]', on ? 'bg-[#2E2518] text-gold-light' : 'bg-[#232120] text-[#BDB8AF]')}>
                       <Icon className="size-[18px]" />
                     </span>
                     <span className="min-w-0">

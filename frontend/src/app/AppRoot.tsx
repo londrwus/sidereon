@@ -1,26 +1,34 @@
-import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { Component, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { MotionConfig } from 'motion/react'
 import { LogoMark } from '@/components/brand/Logo'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { prefetchBoot, useBackend, whenApiQuiet } from '@/lib/api'
+import { lazyFrom, loader } from '@/lib/lazy'
 import { hasKnownHoldings } from '@/lib/mirror'
 import { scheduleWalletRuntime, WalletRuntimeHost } from '@/lib/wallet'
 import { Shell } from './components/Shell'
 import { Shimmer } from './components/kit'
+import { warmEngine } from '@/lib/engine'
+import { portfolioKeyNow } from './hooks/useWhatIf'
 import { overlays, prefetchRoute, screens, warmAfterFirstData } from './routes'
 import { usePortfolio } from './store/portfolio'
 import { useRisk } from './store/risk'
 import { useUi } from './store/ui'
+import { RouteTransition } from './motion/Route'
+import { Orbit } from './motion/Loader'
+import { EASE_CSS } from './motion/tokens'
 import './app.css'
+import './motion/motion.css'
 
 let booted = false
 /** Settles once the first screen's data has arrived (portfolio, risk batch, then the API going quiet). */
 let firstData: Promise<unknown> = Promise.resolve()
 /**
- * First data for /app, started as early as possible and in parallel: /health + /portfolio together, and the
- * risk batch plus the 1M value history alongside them when this browser already knows the portfolio has holdings.
+ * First data for /app, started as early as possible and in parallel: /health + /portfolio together, and, when this
+ * browser already knows the portfolio has holdings, GET /overview (events, simulation and the 1M value history in
+ * one request) plus allocation and brief alongside them.
  */
 function boot() {
   if (booted) return
@@ -28,7 +36,6 @@ function boot() {
   prefetchBoot()
   const known = hasKnownHoldings()
   const risk = known ? useRisk.getState().refresh() : null
-  if (known) void usePortfolio.getState().loadHistory('1M')
   const portfolio = usePortfolio
     .getState()
     .load()
@@ -40,6 +47,8 @@ function boot() {
   firstData = Promise.all([portfolio, risk])
     .catch(() => undefined)
     .then(() => whenApiQuiet(400, 12000))
+  // The what-if engine (WebAssembly module + risk model) loads once the first screen is in, on idle.
+  void firstData.then(() => warmEngine(portfolioKeyNow()))
 }
 
 // Module evaluation: the current screen's chunk and the first API calls start before React even mounts.
@@ -48,22 +57,26 @@ if (typeof window !== 'undefined' && window.location.pathname.startsWith('/app')
   prefetchRoute(window.location.pathname)
 }
 
-const Onboarding = lazy(screens.onboarding)
-const Portfolio = lazy(screens.portfolio)
-const Markets = lazy(screens.markets)
-const MarketDetail = lazy(screens.marketDetail)
-const Risk = lazy(screens.risk)
-const Ask = lazy(screens.ask)
-const Hedges = lazy(screens.hedges)
-const Accounts = lazy(screens.accounts)
-const Developers = lazy(screens.developers)
+const def = <T,>(m: { default: T }) => m.default
+const Onboarding = lazyFrom(screens.onboarding, def)
+const Portfolio = lazyFrom(screens.portfolio, def)
+const Markets = lazyFrom(screens.markets, def)
+const MarketDetail = lazyFrom(screens.marketDetail, def)
+const Risk = lazyFrom(screens.risk, def)
+const Ask = lazyFrom(screens.ask, def)
+const Hedges = lazyFrom(screens.hedges, def)
+const Accounts = lazyFrom(screens.accounts, def)
+const Developers = lazyFrom(screens.developers, def)
 
 // Overlays render nothing until first opened, so their code (cmdk, sheets, web3 tx builders) stays off first paint.
-const CommandPalette = lazy(() => overlays.palette().then((m) => ({ default: m.CommandPalette })))
-const ChatDrawer = lazy(() => overlays.chat().then((m) => ({ default: m.ChatDrawer })))
-const HedgeTicket = lazy(() => overlays.hedge().then((m) => ({ default: m.HedgeTicket })))
-const AttestDialog = lazy(() => overlays.attest().then((m) => ({ default: m.AttestDialog })))
-const NoWalletDialog = lazy(() => import('./components/NoWalletDialog').then((m) => ({ default: m.NoWalletDialog })))
+const CommandPalette = lazyFrom(overlays.palette, (m) => m.CommandPalette)
+const ChatDrawer = lazyFrom(overlays.chat, (m) => m.ChatDrawer)
+const HedgeTicket = lazyFrom(overlays.hedge, (m) => m.HedgeTicket)
+const AttestDialog = lazyFrom(overlays.attest, (m) => m.AttestDialog)
+const NoWalletDialog = lazyFrom(
+  loader(() => import('./components/NoWalletDialog')),
+  (m) => m.NoWalletDialog,
+)
 
 /** Mounts its children the first time `open` is true and keeps them mounted (so close animations still run). */
 function OnceOpened({ open, children }: { open: boolean; children: ReactNode }) {
@@ -145,9 +158,13 @@ class Overlays extends Component<{ children: ReactNode }, { failed: boolean }> {
   }
 }
 
-function ScreenFallback() {
+/** The skeleton waits 120 ms before fading in, so a chunk that arrives quickly never flashes it. */
+function ScreenFallback({ shownRef }: { shownRef: RefObject<boolean> }) {
+  useLayoutEffect(() => {
+    shownRef.current = true
+  }, [shownRef])
   return (
-    <div className="space-y-6">
+    <div className="m-fade-in space-y-6" style={{ ['--m-delay' as string]: '120ms' } as CSSProperties}>
       <Shimmer className="h-4 w-40" />
       <Shimmer className="h-16 w-80 max-w-full" />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[1fr_400px]">
@@ -158,12 +175,32 @@ function ScreenFallback() {
   )
 }
 
+/**
+ * Screen content that fades in (240 ms, opacity only) when it replaces the skeleton fallback. Layout effects also
+ * re-run when a suspended boundary reveals its content again, so route changes that showed the fallback fade too.
+ */
+function AfterFallback({ shownRef, children }: { shownRef: RefObject<boolean>; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!shownRef.current) return
+    shownRef.current = false
+    const el = ref.current
+    if (!el || typeof el.animate !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: EASE_CSS })
+  })
+  return <div ref={ref}>{children}</div>
+}
+
+/** Fades in after 150 ms (a fast boot never flashes it); the orbit is the only motion and unmounts with the splash. */
 function Splash() {
   return (
     <div className="grid min-h-dvh place-items-center bg-[#0E0D0C]">
-      <div className="flex flex-col items-center gap-4">
-        <LogoMark size={28} className="animate-pulse text-gold motion-reduce:animate-none" />
-        <span className="eyebrow text-text-dim">Reading your portfolio…</span>
+      <div className="m-fade-in flex flex-col items-center gap-4" style={{ ['--m-delay' as string]: '150ms', animationDuration: '480ms' } as CSSProperties}>
+        <LogoMark size={28} className="text-gold" />
+        <span className="eyebrow inline-flex items-center gap-2 text-text-dim">
+          <Orbit size={12} label="Reading your portfolio" />
+          Reading your portfolio…
+        </span>
       </div>
     </div>
   )
@@ -179,23 +216,34 @@ function Gate() {
   const empty = usePortfolio((s) => !s.portfolio || s.portfolio.accounts.length === 0)
   const { pathname } = useLocation()
   const atRoot = /^\/app\/?$/.test(pathname)
-  if (status === 'idle' || (status === 'loading' && atRoot)) return <Splash />
+  const splash = status === 'idle' || (status === 'loading' && atRoot)
+  // Whatever replaces a splash that was on screen fades in over it (the same ink background: a crossfade).
+  const [splashed, setSplashed] = useState(false)
+  if (splash && !splashed) setSplashed(true)
+  if (splash) return <Splash />
   if ((empty && atRoot) || /^\/app\/connect\/?$/.test(pathname))
     return (
       <Suspense fallback={<Splash />}>
         <Boundary resetKey={pathname}>
-          <Onboarding />
+          <div className={splashed ? 'm-fade-in' : undefined} style={splashed ? { animationDuration: '360ms' } : undefined}>
+            <Onboarding />
+          </div>
         </Boundary>
       </Suspense>
     )
-  return <Shell />
+  return <Shell enter={splashed} />
 }
 
 function Screen({ children }: { children: ReactNode }) {
   const { pathname } = useLocation()
+  const fallbackShown = useRef(false)
   return (
     <Boundary resetKey={pathname}>
-      <Suspense fallback={<ScreenFallback />}>{children}</Suspense>
+      <RouteTransition>
+        <Suspense fallback={<ScreenFallback shownRef={fallbackShown} />}>
+          <AfterFallback shownRef={fallbackShown}>{children}</AfterFallback>
+        </Suspense>
+      </RouteTransition>
     </Boundary>
   )
 }

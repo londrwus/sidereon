@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import {
   ArrowRightIcon,
@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils'
 import { Reveal, Stagger, StaggerItem, TextReveal, useSceneLoop } from '../components/primitives'
 import { SPRING, Tween } from '../components/scene'
 import { ShaderBg } from '../components/ShaderBg'
+import { isSoftwareGl } from '../components/gpu'
 import { EASE } from '../components/utils'
 import './sections.css'
 
@@ -89,6 +90,12 @@ function FlowArrow({ lit }: { lit: boolean }) {
 export function SolanaBento() {
   const reduce = useReducedMotion()
   const { ref, step, inView, setStep } = useSceneLoop(DURATIONS)
+  // software rendering (no GPU): the infinite decorative loops (live-dot halo, coin bob) stay on their first frame
+  const [lowGpu, setLowGpu] = useState(false)
+  useEffect(() => {
+    if (inView && !lowGpu && isSoftwareGl()) setLowGpu(true)
+  }, [inView, lowGpu])
+  const paused = !inView || lowGpu
   const [inst, setInst] = useState<Instrument>('jupiter')
   const ticket = TICKETS[inst]
 
@@ -103,7 +110,7 @@ export function SolanaBento() {
       className={cn(
         'relative isolate scroll-mt-24 overflow-hidden rounded-[20px] bg-[#0e0d0c] px-4 pt-[clamp(72px,8.4vw,120px)] pb-[clamp(64px,7vw,100px)] sm:px-8 lg:px-10',
         // every CSS loop in the bento (live-dot halo, coin bob) stops while the scene is not in view
-        !inView && 'lp-paused',
+        paused && 'lp-paused',
       )}
     >
       <ShaderBg variant="stage" seed={2} />
@@ -231,7 +238,7 @@ export function SolanaBento() {
                 aria-hidden
                 className={cn(
                   'pointer-events-none absolute -top-[66px] -right-1 z-10 w-[112px] sm:-top-[60px] sm:w-[180px] lg:-right-[204px] lg:w-[220px]',
-                  !inView && 'lp-paused',
+                  paused && 'lp-paused',
                 )}
               >
                 <div className={cn('lp-sx-loop', step !== 1 && 'lp-sx-bob4')}>
