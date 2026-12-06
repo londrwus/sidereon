@@ -50,10 +50,11 @@ mod python {
     }
 
     /// Monte Carlo jump-diffusion simulation of a portfolio's terminal value, plus the CRRA certainty equivalent
-    /// (`gamma` > 0; 0 = None) and Brownian-bridge drawdown metrics.
+    /// (`gamma` > 0; 0 = None) and Brownian-bridge drawdown metrics. `exit_ratio`: optional per-asset exit price
+    /// ratios (0 = none), end value >= value x ratio (a perp's stop-loss / liquidation).
     #[pyfunction]
     #[pyo3(signature = (values, mu, cov, event_probs, event_deltas, event_corr, horizon_days, paths, seed, student_t_df,
-                        gamma=0.0, event_corr_vec=None))]
+                        gamma=0.0, event_corr_vec=None, exit_ratio=None))]
     #[allow(clippy::too_many_arguments)]
     fn simulate<'py>(
         py: Python<'py>,
@@ -69,6 +70,7 @@ mod python {
         student_t_df: f64,
         gamma: f64,
         event_corr_vec: Option<Vec<f64>>,
+        exit_ratio: Option<Vec<f64>>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let seed: u64 = seed
             .extract()
@@ -86,6 +88,7 @@ mod python {
             seed,
             student_t_df,
             gamma,
+            exit_ratio,
         };
         let out = py.detach(|| sim::simulate(&inputs)).map_err(PyValueError::new_err)?;
         output_to_dict(py, &out)

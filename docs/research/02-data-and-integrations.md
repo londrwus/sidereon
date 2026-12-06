@@ -214,7 +214,7 @@ curl https://api.mainnet-beta.solana.com -H 'content-type: application/json' -d 
 [V-live] The fields are `value[].account.data.parsed.info.{mint, tokenAmount{amount,decimals,uiAmountString}}`. **Call it twice**, once more with `TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb` (Token-2022: Jupiter prediction outcome mints, PYUSD, many RWAs) [I: Jupiter docs say outcome mints are Token-2022]. `getBalance` gives native SOL in lamports. The public RPC is rate-limited and blocks browser origins, so put Helius in the frontend.
 
 ### 5.2 Helius DAS (free key)
-`https://mainnet.helius-rpc.com/?api-key=KEY` (also `devnet.`) [V-docs]. The free plan has 1M credits/month, 10 RPC req/s and **2 DAS req/s**, with 10 credits per DAS call [V-docs]. Hackathon perk: one month of the Developer plan free (message Brady on Telegram with your signup email) [V-docs, hackathon page].
+`https://mainnet.helius-rpc.com/?api-key=KEY` (also `devnet.`) [V-docs]. The free plan has 1M credits/month, 10 RPC req/s and **2 DAS req/s**, with 10 credits per DAS call [V-docs]. **Our project's dashboard (2026-12-06) shows lower limits: RPC, DAS and getProgramAccounts 5 req/s each, Enhanced APIs / sendTransaction / getValidityProof 1 req/s, no sendBundle or requestAirdrop**; the wallet reader paces Helius calls to stay under 5/s. Hackathon perk: one month of the Developer plan free (message Brady on Telegram with your signup email) [V-docs, hackathon page].
 ```json
 {"jsonrpc":"2.0","id":"1","method":"getAssetsByOwner","params":{"ownerAddress":"<OWNER>","page":1,"limit":1000,
  "options":{"showFungible":true,"showNativeBalance":true}}}

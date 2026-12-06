@@ -18,7 +18,8 @@ log = logging.getLogger("sidereon")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 ROUTERS = ["health", "overview", "portfolio", "accounts", "markets", "risk", "hedge", "ask", "chat", "attest", "img",
-           "plan", "autopilot", "monitor", "actions", "coverage", "solflare", "world", "phoenix", "rpc", "foryou"]
+           "plan", "autopilot", "monitor", "actions", "coverage", "solflare", "world", "phoenix", "rpc", "foryou",
+           "opportunities"]
 KEEP_WARM_S = 60.0  # re-touch LLM/embedding hosts so their pooled TLS connections stay open (keep-alive 90 s)
 PRECOMPUTE_PATHS = ("/api/accounts", "/api/portfolio/demo")
 

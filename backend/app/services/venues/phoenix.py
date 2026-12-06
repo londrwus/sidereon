@@ -140,6 +140,10 @@ class PerpPosition:
     margin_usd: float
     stop_price: float | None = None
     take_profit_price: float | None = None
+    sub_equity: float = 0.0  # portfolio value of its subaccount (collateral + open P&L)
+    isolated: bool = False  # alone in an isolated subaccount (index > 0): sub_equity is this position's own
+    deposit_slot: int | None = None  # isolated positions: slot of the subaccount's last deposit, made at open
+    opened_at: float | None = None  # unix seconds of `deposit_slot`, filled by the caller (one RPC getBlockTime)
 
     @property
     def side(self) -> str:
@@ -148,6 +152,14 @@ class PerpPosition:
     @property
     def notional(self) -> float:
         return abs(self.qty) * self.mark
+
+    @property
+    def exit_price(self) -> float | None:
+        """The price that closes it on its own: the stop-loss trigger, or liquidation when that comes first."""
+        levels = [x for x in (self.stop_price, self.liquidation_price) if x and x > 0]
+        if not levels:
+            return None
+        return min(levels) if self.qty < 0 else max(levels)
 
 
 @dataclass
@@ -188,7 +200,10 @@ def parse_trader(authority: str, body: Any, markets: dict[str, PerpMarket]) -> T
     for sub in subs:
         idx = int(sub.get("subaccountIndex") or 0)
         margin = sub.get("margin") or {}
-        acct.equity_usd += _f(margin.get("portfolioValue"))
+        sub_equity = _f(margin.get("portfolioValue"))
+        acct.equity_usd += sub_equity
+        deposit_slot = int(_f((sub.get("cooldownStatus") or {}).get("lastDepositSlot"))) or None
+        isolated = idx > 0 and len([p for p in sub.get("positions") or [] if _f(p.get("basePositionLots"))]) == 1
         if idx == 0:
             acct.free_usd = _f(margin.get("withdrawableQuoteCollateral"))
         tier = str(margin.get("riskTier") or "safe")
@@ -216,6 +231,7 @@ def parse_trader(authority: str, body: Any, markets: dict[str, PerpMarket]) -> T
                 or _trigger(p.get("conditionalStopLossTriggers"), tick),
                 take_profit_price=_trigger(p.get("takeProfitTriggers"), tick)
                 or _trigger(p.get("conditionalTakeProfitTriggers"), tick),
+                sub_equity=sub_equity, isolated=isolated, deposit_slot=deposit_slot if isolated else None,
             ))
     return acct
 
@@ -486,7 +502,12 @@ class PhoenixClient:
                 body = await self.get(f"/v1/funding/overview/{symbol}")
             except Exception:  # noqa: BLE001
                 return None
-            rates = [_f(p.get("fundingRate"), math.nan) for p in (body.get("points") or [])[-168:]]
+            from app.services.yield_ideas import rate_scale
+
+            points = (body.get("points") or [])[-168:]
+            # fundingRate is percent on stock perps but 10^4 x the share on crypto perps: normalise to percent
+            to_pct = 100.0 / rate_scale(points)
+            rates = [_f(p.get("fundingRate"), math.nan) * to_pct for p in points]
             rates = [r for r in rates if math.isfinite(r)]
             return {"rate": sum(rates) / len(rates)} if rates else None
 

@@ -125,6 +125,29 @@ def test_connect_validation_and_failed_sync_is_reported(service):
     assert "KEY" not in raw and "SECRET" not in raw
 
 
+def test_connecting_the_same_wallet_again_resyncs_instead_of_adding(service):
+    class _Wallet:
+        provider = "solana"
+        calls = 0
+
+        async def fetch(self, account):
+            _Wallet.calls += 1
+            return []
+
+    async def no_link(acc):
+        return None
+
+    service.sources["solana"] = _Wallet()
+    service._link_phoenix = no_link
+    addr = "So11111111111111111111111111111111111111112"
+    first = asyncio.run(service.connect("s1", ConnectRequest(provider="solana", address=addr, label="Phantom")))
+    again = asyncio.run(service.connect("s1", ConnectRequest(provider="solana", address=addr, label="Phantom")))
+    assert again.id == first.id and _Wallet.calls == 2
+    assert [a.id for a in service.db.accounts.list("s1") if a.provider == "solana"] == [first.id]
+    other = asyncio.run(service.connect("s2", ConnectRequest(provider="solana", address=addr, label="Phantom")))
+    assert other.id != first.id  # sessions stay separate
+
+
 def test_portfolio_and_account_routes(service):
     from app.api import accounts, portfolio
     from app.deps import get_container

@@ -336,7 +336,7 @@ class MonitorServiceImpl:
             inp = risk.sim_inputs(s, HORIZON)
             inp.pop("events")
             out = risk.engine.run(**inp, paths=SIM_PATHS, seed=SIM_SEED, student_t_df=t_df, **kw)
-            return float(sum(h.value_usd for h in s.holdings)), out
+            return float(sum(h.value_usd for h in s.holdings) + sum(b.value_usd for b in getattr(s, "bets", []))), out
 
         def attribute() -> tuple[tuple[float, dict], tuple[float, dict], list[tuple[str, Any, float, float]]]:
             steps: list[tuple[str, Any, float, float]] = []

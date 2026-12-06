@@ -23,6 +23,7 @@ class SimInputs(BaseModel):
     student_t_df: float
     market_ids: list[str]
     questions: list[str]
+    exit_ratio: list[float] | None = None  # per column exit price ratio (0 = none): end value >= value x ratio
 
 
 class ModelAsset(BaseModel):
@@ -42,6 +43,18 @@ class ModelEvent(BaseModel):
     deltas: list[float]  # N relative moves YES vs NO, before horizon scaling
 
 
+class ModelBet(BaseModel):
+    """A held prediction-market position: a zero-vol column after `values` paying `shares` if `side` wins."""
+
+    holding_id: str
+    symbol: str
+    market_id: str
+    event: int  # index into events
+    value_usd: float
+    shares: float
+    side: str  # "yes" | "no"
+
+
 class RiskModel(BaseModel):
     version: int
     portfolio_key: str
@@ -59,6 +72,8 @@ class RiskModel(BaseModel):
     vol: list[float]  # annual vol per asset, before event variance is taken out
     corr: list[list[float]]
     events: list[ModelEvent]
+    exit_ratio: list[float] | None = None  # per asset exit price ratio (perp stop-loss / liquidation), 0 = none
+    bets: list[ModelBet] = []
     inputs: SimInputs
     # fitted-model details: vol_source / vol_now / vol_long_run / history_weeks per asset, vol_by_horizon and
     # t_df_by_horizon for the model horizons (vol and student_t_df above hold for horizon_days), gamma

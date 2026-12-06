@@ -7,6 +7,9 @@
 //!   event k resolves YES iff Phi(sqrt(rho) M + sqrt(1-rho) eps_k) < p_k
 //!   (optional per-event loadings event_corr_vec: rho -> rho_k, so corr(k, l) = sqrt(rho_k rho_l); absent = scalar)
 //!   J_i = sum_k (YES ? (1-p_k) : -p_k) * delta_ki, end value V_i g_i max(1 + J_i, 0.01)
+//!   optional exit_ratio r_i > 0 (a position that closes at price r_i x today's, e.g. a perp's stop-loss or
+//!   liquidation): end value max(end_i, V_i r_i), i.e. a long's price ratio is floored at r_i and a short's (V_i < 0)
+//!   capped at r_i. Terminal-value bound only: a path that touches the exit and comes back is not closed.
 //!
 //! Path risk on top of the terminal model (no extra time steps):
 //!   certainty equivalent (CRRA gamma, 0 = off): x = max(W, 1e-9 S) / S,
@@ -61,6 +64,8 @@ pub struct Inputs {
     pub student_t_df: f64,
     /// CRRA risk aversion for `certainty_equivalent` (0 = skip, output NaN).
     pub gamma: f64,
+    /// Optional per-asset exit price ratios r_i (len N; 0 = no exit): end value >= V_i r_i (see the module doc).
+    pub exit_ratio: Option<Vec<f64>>,
 }
 
 #[derive(Clone, Debug)]
@@ -164,6 +169,14 @@ pub fn validate(inp: &Inputs) -> Result<(), String> {
     }
     if !inp.gamma.is_finite() {
         return Err(format!("gamma={} must be finite (0 = no certainty equivalent)", inp.gamma));
+    }
+    if let Some(r) = &inp.exit_ratio {
+        if r.len() != n {
+            return Err(format!("exit_ratio has length {} (expected N={n})", r.len()));
+        }
+        if let Some(i) = r.iter().position(|x| !(x.is_finite() && *x >= 0.0)) {
+            return Err(format!("exit_ratio[{i}]={} must be finite and >= 0 (0 = no exit)", r[i]));
+        }
     }
     Ok(())
 }
@@ -353,6 +366,8 @@ struct Model {
     sqrt_1m_rho: Vec<f64>,
     start: f64,
     bridge_var: f64,
+    /// Per-asset lower bound on the end value, V_i r_i (-inf = none); None = no exit ratios given.
+    end_floor: Option<Vec<f64>>,
 }
 
 /// Per-event loadings: `event_corr_vec` when given, else the scalar `event_corr` for every event.
@@ -402,11 +417,14 @@ impl Model {
             sqrt_1m_rho: rho_vec(inp).iter().map(|r| (1.0 - r).sqrt()).collect(),
             start,
             bridge_var,
+            end_floor: inp.exit_ratio.as_ref().map(|r| {
+                r.iter().zip(&inp.values).map(|(&r, &v)| if r > 0.0 { v * r } else { f64::NEG_INFINITY }).collect()
+            }),
         })
     }
 
     /// Simulates one chunk of paths: writes terminal W per path and the K per-event jump P&L
-    /// contributions (sum_i V_i g_i f_k delta_ki, before the jump floor) per path, and the bridge max drawdown
+    /// contributions (sum_i V_i g_i f_k delta_ki, before the jump floor and exit bounds) per path, and the bridge max drawdown
     /// (uniforms from `bridge_rng` only, so `rng`'s stream and W are unchanged by the drawdown model).
     fn run_chunk(&self, rng: &mut Xoshiro256PlusPlus, bridge_rng: &mut Xoshiro256PlusPlus, w_out: &mut [f64],
                  contrib_out: &mut [f64], dd_out: &mut [f64], stride: usize) {
@@ -445,8 +463,17 @@ impl Model {
                 }
             }
             let mut w = 0.0;
-            for i in 0..n {
-                w += vg[i] * (1.0 + jump[i]).max(JUMP_FLOOR);
+            match &self.end_floor {
+                None => {
+                    for i in 0..n {
+                        w += vg[i] * (1.0 + jump[i]).max(JUMP_FLOOR);
+                    }
+                }
+                Some(floor) => {
+                    for i in 0..n {
+                        w += (vg[i] * (1.0 + jump[i]).max(JUMP_FLOOR)).max(floor[i]);
+                    }
+                }
             }
             *w_slot = w;
             let u: f64 = Open01.sample(bridge_rng);
@@ -715,6 +742,7 @@ pub fn synthetic_inputs(paths: i64, seed: u64) -> Inputs {
         seed,
         student_t_df: 5.0,
         gamma: 0.0,
+        exit_ratio: None,
     }
 }
 
@@ -736,6 +764,7 @@ mod tests {
             seed: 7,
             student_t_df: 0.0,
             gamma: 0.0,
+            exit_ratio: None,
         }
     }
 
@@ -1002,5 +1031,48 @@ mod tests {
         let mut inp = base(2);
         inp.paths = 5;
         assert!(simulate(&inp).unwrap_err().contains("paths"));
+        let mut inp = base(2);
+        inp.exit_ratio = Some(vec![1.0]);
+        assert!(simulate(&inp).unwrap_err().contains("exit_ratio has length 1"));
+        inp.exit_ratio = Some(vec![1.0, -0.5]);
+        assert!(simulate(&inp).unwrap_err().contains("exit_ratio[1]"));
+    }
+
+    /// A short perp (value -3.51 at 140.31) with a stop at 189.10 plus 5.25 of cash: the worst end value is the
+    /// stop's loss, whatever the diffusion and the events do. A long with a stop is floored the same way.
+    #[test]
+    fn exit_ratio_bounds_the_worst_end_value() {
+        let mut inp = base(2);
+        let (v, r) = (-0.025 * 140.31, 189.10 / 140.31);
+        inp.values = vec![v, 5.25];
+        inp.cov = vec![vec![0.36, 0.0], vec![0.0, 0.0]];
+        inp.event_probs = vec![0.3];
+        inp.event_deltas = vec![vec![0.4, 0.0]];
+        inp.horizon_days = 365;
+        inp.student_t_df = 4.0;
+        let open = simulate(&inp).unwrap();
+        inp.exit_ratio = Some(vec![r, 0.0]);
+        let capped = simulate(&inp).unwrap();
+        let worst = 5.25 + v * r;
+        assert!(open.percentiles[0].1 < worst - 0.5, "the open short can lose more than the stop");
+        assert!(capped.percentiles[0].1 >= worst - 1e-12);
+        assert!(capped.histogram[0].0 >= worst - 1e-9);
+        assert!(capped.expected > open.expected);
+        // the upside (price falls) is untouched
+        assert_eq!(capped.percentiles[8].1, open.percentiles[8].1);
+        // a long with a stop 20% below: floored at 0.8 x value
+        let mut inp = base(1);
+        inp.cov = vec![vec![0.5]];
+        inp.horizon_days = 365;
+        inp.exit_ratio = Some(vec![0.8]);
+        let long = simulate(&inp).unwrap();
+        assert!(long.percentiles[0].1 >= 800.0 - 1e-9 && long.percentiles[1].1 == 800.0);
+        // 0 = no exit: bit-identical to no exit_ratio at all
+        inp.exit_ratio = Some(vec![0.0]);
+        let zero = simulate(&inp).unwrap();
+        inp.exit_ratio = None;
+        let none = simulate(&inp).unwrap();
+        assert_eq!(zero.percentiles, none.percentiles);
+        assert_eq!(zero.expected, none.expected);
     }
 }

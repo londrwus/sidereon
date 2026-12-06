@@ -49,6 +49,7 @@ KNOWN: dict[str, tuple[str, str, str, str | None]] = {
     "USDT": ("Tether", "stablecoin", "cg:tether", None),
     "PYUSD": ("PayPal USD", "stablecoin", "cg:paypal-usd", None),
     "DAI": ("Dai", "stablecoin", "cg:dai", None),
+    "JUPUSD": ("Jupiter USD", "stablecoin", "usd:1", None),
     "USD": ("US Dollar", "cash", "usd:1", None),
     "GBP": ("British Pound", "cash", "yahoo:GBPUSD=X", None),
     "EUR": ("Euro", "cash", "yahoo:EURUSD=X", None),
@@ -99,6 +100,7 @@ KNOWN_MINTS: dict[str, str] = {
     "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh": "WBTC",
     "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij": "CBBTC",
     "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs": "WETH",
+    "JuprjznTrTSp2UFa3ZBUFgwdAmtZCq4MQCwysN55USD": "JUPUSD",
 }
 
 STABLE_SYMBOLS = {"USDC", "USDT", "PYUSD", "DAI", "USDS", "USDE", "FDUSD", "JUPUSD", "USDG", "USD1"}

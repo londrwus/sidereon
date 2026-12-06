@@ -102,6 +102,7 @@ _FACTORIES: list[tuple[str, Callable[[ConnectorContext], Connector]]] = [
     ("bitcoin", _by_path("app.providers.portfolio.bitcoin_wallet:BitcoinWalletSource")),
     ("polymarket", PolymarketConnector),
     ("phoenix", _by_path("app.providers.portfolio.phoenix_positions:PhoenixPositionsSource")),
+    ("jupiter", _by_path("app.providers.portfolio.jupiter_predictions:JupiterPredictionsSource")),
     ("binance", _by_path("app.providers.portfolio.exchanges:CcxtExchangeSource", "binance")),
     ("coinbase", _by_path("app.providers.portfolio.exchanges:CcxtExchangeSource", "coinbase")),
     ("kraken", _by_path("app.providers.portfolio.exchanges:CcxtExchangeSource", "kraken")),

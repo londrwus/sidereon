@@ -18,9 +18,10 @@ import {
 } from '@phosphor-icons/react'
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut } from '@/components/ui/command'
 import { api } from '@/lib/api'
-import { prob, usd } from '@/lib/format'
+import { prob, usdAmount } from '@/lib/format'
 import { SUGGESTED_QUESTIONS } from '@/lib/suggested'
 import type { Holding, Market } from '@/lib/types'
+import { equityOf } from '../derive'
 import { explorePath, useUi } from '../store/ui'
 import { useRisk } from '../store/risk'
 import { useChat } from '../store/chat'
@@ -139,7 +140,7 @@ export function CommandPalette() {
                   <AssetLogo symbol={h.symbol} logoUrl={h.logo_url} assetClass={h.asset_class} size={20} square={h.asset_class === 'prediction'} />
                   <span className="font-medium">{h.symbol}</span>
                   <span className="truncate text-text-dim">{h.name}</span>
-                  <CommandShortcut className="font-mono tracking-normal text-[#D6D1C9]">{usd(h.value_usd)}</CommandShortcut>
+                  <CommandShortcut className="font-mono tracking-normal text-[#D6D1C9]">{usdAmount(equityOf(h))}</CommandShortcut>
                 </CommandItem>
               ))}
             </CommandGroup>

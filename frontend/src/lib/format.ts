@@ -13,6 +13,11 @@ export function usd(v: number | null | undefined, opts: { sign?: boolean; cents?
   return (opts.sign && v > 0 ? '+' : '') + body
 }
 
+/** A holding or account amount: cents below $1,000 (a $1.69 position is not "$2"), whole dollars above. */
+export function usdAmount(v: number | null | undefined, opts: { sign?: boolean } = {}): string {
+  return usd(v, { ...opts, cents: v != null && Math.abs(v) < 1000 })
+}
+
 /** Splits a dollar amount into its whole and decimal parts for the big-serif style: ["$128,486", ".07"]. */
 export function usdParts(v: number): [string, string] {
   const s = usd2.format(Math.abs(v))

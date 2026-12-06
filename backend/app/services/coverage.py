@@ -448,7 +448,8 @@ class CoverageServiceImpl:
         inp.pop("events")
         values = [float(v) for v in inp.pop("values")]
         n_h = len(a.holdings)
-        base = values[:n_h] + [0.0] * (len(values) - n_h)
+        n_b = len(getattr(a, "bets", []))  # held bets: the last columns, in every run like the holdings
+        base = values[:n_h] + [0.0] * (len(values) - n_h - n_b) + values[len(values) - n_b:]
         kw = {"paths": SIM_PATHS, "seed": SIM_SEED, "student_t_df": t_df}
         exact = risk.sim_inputs(a, HORIZON_DAYS)
         exact.pop("events")

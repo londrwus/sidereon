@@ -11,6 +11,10 @@ so a thin niche book needs a much larger exposure to outrank a deep, clearly rel
 Simulation: covariance from the fitted factor model and live GARCH vols where the model pack provides them
 (services/quant.py), else prior-based with diagonal-target shrinkage; event jumps from the top events oriented so that
 YES is the bad state for the portfolio (a positive copula correlation then means bad outcomes cluster).
+Held prediction-market shares stay out of the factor model and matching (they are event bets, not assets an event
+moves) but are part of the start value and the simulation: one zero-vol column each on its market's event, worth
+`shares` if its side wins and 0 otherwise (PortfolioAnalysis.bets, appended after the holdings and hedge columns).
+Perps with a stop-loss / liquidation price end no worse than that exit (engine `exit_ratio`, terminal bound).
 """
 from __future__ import annotations
 
@@ -22,7 +26,7 @@ import logging
 import math
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -201,10 +205,15 @@ class PortfolioAnalysis:
     matches: dict[str, list[MarketMatch]] = field(default_factory=dict)
     built_at: float = field(default_factory=time.monotonic)
     risks: dict[str, quant.AssetRisk] = field(default_factory=dict)  # holding_id -> live vol / beta estimates
+    # held prediction-market shares (simulated, outside the factor model) and the event each one resolves on
+    bets: list[Holding] = field(default_factory=list)
+    bet_events: dict[str, EventModel] = field(default_factory=dict)
+    bets_tag: str = ""
 
     @property
     def total(self) -> float:
-        return float(sum(h.value_usd for h in self.holdings))
+        """Start value: the factor-model holdings plus the held prediction shares."""
+        return float(sum(h.value_usd for h in self.holdings) + sum(b.value_usd for b in self.bets))
 
     def event(self, market_id: str) -> EventModel | None:
         return next((e for e in self.events if e.market.id == market_id), None)
@@ -241,6 +250,51 @@ def portfolio_hash(p: Portfolio) -> str:
     rows = sorted((h.symbol, h.asset_class, round(h.quantity, 8)) for h in p.holdings if h.asset_class != "prediction")
     return hashlib.sha1(json.dumps(rows).encode()).hexdigest()[:16]
 
+
+
+def held_bets(p: Portfolio) -> list[Holding]:
+    """Prediction-market positions the forecast simulates: shares of a known market with a positive value."""
+    return [h for h in p.holdings if h.asset_class == "prediction" and h.market_id and h.quantity > 0
+            and h.value_usd > 0]
+
+
+def bets_tag(p: Portfolio) -> str:
+    """The held bets' positions (not prices): the risk key leaves prediction shares out, this tracks them."""
+    rows = sorted((h.market_id or "", h.symbol, round(h.quantity, 6)) for h in held_bets(p))
+    return hashlib.sha1(json.dumps(rows).encode()).hexdigest()[:12] if rows else ""
+
+
+def flat_event(m: Market) -> EventModel:
+    """A market no holding moves with, as a simulated event (zero deltas): only a position on it pays."""
+    return EventModel(market=m, factor=None, exposures=[], deltas={}, estimates={}, mechanical=False,
+                      dollar_delta=0.0, impact_yes_usd=0.0, impact_no_usd=0.0, risk_score=0.0)
+
+
+def _market_from_position(h: Holding) -> Market | None:
+    """A stand-in market for a held position whose market is not indexed: its own price as the probability."""
+    from app.services.profile import held_index
+
+    price = min(max(float(h.price_usd), 0.0), 1.0)
+    yes = price if held_index(h, None) == 0 else 1.0 - price
+    try:
+        return Market(id=h.market_id or h.id, venue=(h.market_id or "").split(":")[0], question=h.name or h.symbol,
+                      url="", prob_yes=yes, prob_adj=yes, confidence=0.5)
+    except Exception:  # noqa: BLE001 - unknown venue
+        return None
+
+
+def exit_ratios(holdings: list[Holding]) -> list[float]:
+    """Per holding: exit price / price for a position that closes automatically on the losing side (a perp's
+    stop-loss or liquidation: above the price for a short, below for a long), else 0 (no exit)."""
+    out = []
+    for h in holdings:
+        r = 0.0
+        if h.exit_price_usd and h.exit_price_usd > 0 and h.price_usd > 0 and h.value_usd != 0:
+            x = float(h.exit_price_usd) / float(h.price_usd)
+            if (h.value_usd < 0 and x > 1.0) or (h.value_usd > 0 and x < 1.0):
+                r = x
+        out.append(r)
+    return out
 
 
 def counts(h: Holding) -> bool:
@@ -457,21 +511,21 @@ class RiskServiceImpl:
         key = f"{session}:{portfolio_hash(portfolio)}"
         hit = self._analyses.get(key)
         if hit and time.monotonic() - hit.built_at < ANALYSIS_TTL:
-            return hit
+            return await self._current_bets(key, hit, portfolio)
         if hit and time.monotonic() - hit.built_at < ANALYSIS_STALE:  # stale-while-revalidate
             if key not in self._refreshing:
                 self._refreshing.add(key)
                 task = asyncio.create_task(self._rebuild(key, portfolio))
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
-            return hit
+            return await self._current_bets(key, hit, portfolio)
         if not fast:
             await self._await_warmup()
         lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:
             hit = self._analyses.get(key)
             if hit and time.monotonic() - hit.built_at < ANALYSIS_TTL:
-                return hit
+                return await self._current_bets(key, hit, portfolio)
             analysis = await self._build(key, portfolio, interactive_wait=LLM_WAIT_FAST if fast else None)
             if len(self._analyses) > 200:
                 self._analyses.clear()
@@ -510,6 +564,72 @@ class RiskServiceImpl:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
+    async def _current_bets(self, key: str, a: PortfolioAnalysis, portfolio: Portfolio) -> PortfolioAnalysis:
+        """The cached analysis with the portfolio's current prediction positions (bought or sold since the build:
+        the risk key leaves them out, so they never trigger a full rebuild)."""
+        if a.bets_tag == bets_tag(portfolio):
+            return a
+        fresh = await self._with_bets(a, portfolio)
+        if self._analyses.get(key) is a:
+            self._analyses[key] = fresh
+        return fresh
+
+    async def _with_bets(self, a: PortfolioAnalysis, portfolio: Portfolio) -> PortfolioAnalysis:
+        """Attach the held prediction shares and the event each resolves on (see `_bet_event`)."""
+        bets = held_bets(portfolio)
+        events: dict[str, EventModel] = {}
+        for b in bets:
+            mid = b.market_id or ""
+            if mid in events:
+                continue
+            try:
+                ev = await self._bet_event(a, b)
+            except Exception:
+                log.warning("held bet on %s could not be modelled", mid, exc_info=True)
+                ev = None
+            if ev is not None:
+                events[mid] = ev
+        return replace(a, portfolio=portfolio, bets=[b for b in bets if b.market_id in events], bet_events=events,
+                       bets_tag=bets_tag(portfolio))
+
+    async def _bet_event(self, a: PortfolioAnalysis, h: Holding) -> EventModel | None:
+        """The event a held bet resolves on: the analysis' own event for its market, else one built from the same
+        priors and cached LLM views as any other market (the holdings it moves), else a flat event (no holding moves
+        with it). Price-level markets are flat too: their link to the holdings is the diffusion itself."""
+        mid = h.market_id or ""
+        own = next((e for e in a.events if e.market.id == mid), None)
+        if own is not None and not own.mechanical:
+            return own
+        market = own.market if own is not None else await self._lookup_market(mid)
+        if market is None:
+            market = _market_from_position(h)
+        if market is None:
+            return None
+        if own is None and a.holdings:
+            ests, rel = self.estimates_for(market, a.holdings, a.profiles, a.matches)
+            hids = [hid for hid, e in ests.items() if abs(e.delta) >= MIN_DELTA]
+            if hids:
+                refined = await self.impact.refine([(market, a.profiles[hid], ests[hid]) for hid in hids], wait=0)
+                for hid, e in zip(hids, refined):
+                    ests[hid] = e
+            ev = self.builder.build_event(market, a.holdings, a.profiles, ests, rel)
+            if ev is not None and not ev.mechanical:
+                return ev
+        return flat_event(market)
+
+    async def _lookup_market(self, market_id: str) -> Market | None:
+        idx = getattr(self.c, "market_index", None)
+        if idx is None:
+            return None
+        getter = getattr(idx, "get_cached", None)
+        m = getter(market_id) if getter else None
+        if m is None:
+            try:
+                m = await idx.get(market_id)
+            except Exception:  # noqa: BLE001
+                m = None
+        return m
+
     def estimates_for(self, market: Market, holdings: list[Holding], profiles: dict[str, TickerProfile],
                       matches: dict[str, list[MarketMatch]] | dict[str, MarketMatch]
                       ) -> tuple[dict[str, DeltaEstimate], dict[str, float]]:
@@ -544,7 +664,7 @@ class RiskServiceImpl:
         holdings = [h for h in portfolio.holdings if counts(h) and h.asset_class != "prediction"]
         profiles = {h.id: self.graph.profile(h) for h in holdings}
         if not holdings:
-            return PortfolioAnalysis(key, portfolio, holdings, profiles, [])
+            return await self._with_bets(PortfolioAnalysis(key, portfolio, holdings, profiles, []), portfolio)
         risks = await self._quant(key, holdings, profiles, quant_wait)  # first: impact priors read the betas
         matches = await self.matcher.match_holdings(holdings)
         per_market: dict[str, dict[str, MarketMatch]] = {}
@@ -591,7 +711,8 @@ class RiskServiceImpl:
         final = self.builder.select(final, 30)
         if pending is not None and llm_wait is None:
             self._rebuild_when_done(key, portfolio, pending)
-        return PortfolioAnalysis(key, portfolio, holdings, profiles, final, matches, risks=risks)
+        return await self._with_bets(PortfolioAnalysis(key, portfolio, holdings, profiles, final, matches, risks=risks),
+                                     portfolio)
 
     # ------------------------------------------------------------ RiskService
     async def event_risks(self, session: str, limit: int = 12, fast: bool = False) -> list[EventRisk]:
@@ -664,13 +785,27 @@ class RiskServiceImpl:
                    extra_events: list[EventModel] | None = None) -> dict[str, Any]:
         """Build engine arguments. hedges: [{"market_id", "side": "yes"|"no", "shares", "price"}] as extra assets.
 
+        Columns: the holdings, a (token, premium cash) pair per hedge, then one column per held bet (a.bets).
+        Events: the top events, `extra_events`, then the held bets' markets not already among them. A held bet's
+        market no holding moves with gets copula loading 0 (independent of the rest). `exit_ratio` (only when a
+        holding has an exit price): the perps' stop-loss / liquidation as a ratio to today's price, 0 elsewhere.
+
         Price-level markets are excluded: they describe the diffusion itself and would double count it.
         """
+        from app.services.profile import held_index
+
         overrides = prob_overrides or {}
         holdings = a.holdings
         n_h = len(holdings)
         events = [e for e in a.events if not e.mechanical][:max_events]
         events += [e for e in extra_events or [] if e.market.id not in {x.market.id for x in events}]
+        bets = list(a.bets)
+        for b in bets:
+            mid = b.market_id or ""
+            if all(e.market.id != mid for e in events):
+                ev = next((e for e in a.events if e.market.id == mid and not e.mechanical), None) or a.bet_events.get(mid)
+                if ev is not None:
+                    events.append(ev)
         t = max(horizon_days, 1) / 365.0
         values = [h.value_usd for h in holdings]
         mu = [a.profiles[h.id].premium for h in holdings]
@@ -723,7 +858,28 @@ class RiskServiceImpl:
             col = [0.0] * len(events)
             col[k] = dk
             hedge_cols.append((token, -shares * price, col))
-        n_extra = 2 * len(hedge_cols)
+        # held bets: the same token as a hedge without the premium leg (paid already; its value today is part of the
+        # start value). Value V = shares x p0 today; the drift takes its expected end value from p0 to the simulated
+        # chance m of its side (partly for late events: e = p0 + (m - p0) s), so it ends at `shares` or 0 when the
+        # event resolves inside the horizon (engine/src/whatif.rs builds the same columns in the browser).
+        bet_cols: list[tuple[float, float, list[float]]] = []
+        for b in bets:
+            k = next((j for j, ev in enumerate(events) if ev.market.id == b.market_id), None)
+            if k is None:
+                continue
+            ev = events[k]
+            q = min(max(probs[k], 1e-3), 1.0 - 1e-3)
+            yes = held_index(b, ev.market) == 0
+            if yes != (ev.dollar_delta > 0):  # pays on the oriented YES
+                m, dk = q, scales[k] / q
+            else:
+                m, dk = 1.0 - q, -scales[k] / (1.0 - q)
+            p0 = min(max(b.value_usd / b.quantity, 1e-6), 1.0)
+            e = p0 + (m - p0) * scales[k]
+            col = [0.0] * len(events)
+            col[k] = dk
+            bet_cols.append((float(b.value_usd), math.log(e / p0) / t, col))
+        n_extra = 2 * len(hedge_cols) + len(bet_cols)
         if n_extra:
             n = n_h + n_extra
             cov_full = np.zeros((n, n))
@@ -734,10 +890,23 @@ class RiskServiceImpl:
                 mu += [0.0, 0.0]
                 for k, row in enumerate(rows):
                     row += [col[k], 0.0]
+            for value, drift, col in bet_cols:
+                values.append(value)
+                mu.append(drift)
+                for k, row in enumerate(rows):
+                    row.append(col[k])
         out = {"values": values, "mu": mu, "cov": cov.tolist(), "event_probs": probs, "event_deltas": rows,
                "event_corr": EVENT_CORR, "horizon_days": horizon_days, "events": events}
+        flat = [not any(ev.deltas.get(h.id, 0.0) for h in holdings) for ev in events]
+        if bet_cols and any(flat):
+            # a market no holding moves with has no known link to the others: loading 0 (independent), else its YES
+            # would cluster with the portfolio's bad outcomes
+            loadings = [0.0 if f else (EVENT_CORR if x is None else x) for f, x in zip(flat, loadings)]
         if loadings and all(x is not None for x in loadings):  # fitted per-category copula loadings (Tier B)
             out["event_corr_vec"] = [float(x) for x in loadings]
+        exits = exit_ratios(holdings)
+        if any(exits):
+            out["exit_ratio"] = exits + [0.0] * (len(values) - n_h)
         return out
 
     async def simulate(self, session: str, req: SimulationRequest, fast: bool = False) -> Simulation:
@@ -747,7 +916,7 @@ class RiskServiceImpl:
         hedges = await self._default_hedges(session, a) if req.include_hedges else []
         extra = await self._override_events(session, a, req.prob_overrides)
         key = "risk:sim:" + hashlib.sha1(json.dumps(
-            [a.key, round(a.built_at, 3), horizon, paths, sorted(req.prob_overrides.items()), hedges],
+            [a.key, round(a.built_at, 3), a.bets_tag, horizon, paths, sorted(req.prob_overrides.items()), hedges],
             default=str).encode()).hexdigest()
 
         async def compute() -> dict:
@@ -778,7 +947,7 @@ class RiskServiceImpl:
         horizon = int(min(max(horizon_days or 90, 1), 1825))
         ids = list(dict.fromkeys(m for m in market_ids or [] if m))[:6]
         extra = await self._override_events(session, a, dict.fromkeys(ids, 0.0)) if ids else []
-        key = f"risk:model:{a.key}:{a.built_at:.3f}:{horizon}:{','.join(e.market.id for e in extra)}"
+        key = f"risk:model:{a.key}:{a.built_at:.3f}:{a.bets_tag}:{horizon}:{','.join(e.market.id for e in extra)}"
 
         async def compute() -> dict:
             return self._model(a, horizon, extra)
@@ -786,6 +955,8 @@ class RiskServiceImpl:
         return await cached(key, 300, compute)
 
     def _model(self, a: PortfolioAnalysis, horizon: int, extra: list[EventModel] | None = None) -> dict[str, Any]:
+        from app.services.profile import held_index
+
         holdings = a.holdings
         inp = self.sim_inputs(a, horizon, extra_events=extra)
         events: list[EventModel] = inp.pop("events")
@@ -807,6 +978,12 @@ class RiskServiceImpl:
             })
             if "event_corr_vec" in inp:
                 spec[-1]["corr_loading"] = inp["event_corr_vec"][len(spec) - 1]
+        index = {ev.market.id: k for k, ev in enumerate(events)}
+        bets = [{"holding_id": b.id, "symbol": b.symbol, "market_id": b.market_id, "event": index[b.market_id],
+                 "value_usd": float(b.value_usd), "shares": float(b.quantity),
+                 "side": "yes" if held_index(b, events[index[b.market_id]].market) == 0 else "no"}
+                for b in a.bets if b.market_id in index]
+        exits = exit_ratios(holdings)
         return {
             "version": 1,
             "portfolio_key": a.key,
@@ -825,6 +1002,8 @@ class RiskServiceImpl:
             "vol": [float(x) for x in vol],
             "corr": [[float(x) for x in row] for row in corr],
             "events": spec,
+            **({"exit_ratio": exits} if any(exits) else {}),
+            "bets": bets,
             "inputs": {
                 "values": [float(x) for x in inp["values"]],
                 "mu": [float(x) for x in inp["mu"]],
@@ -833,6 +1012,7 @@ class RiskServiceImpl:
                 "event_deltas": [[float(x) for x in row] for row in inp["event_deltas"]],
                 "event_corr": float(inp["event_corr"]),
                 **({"event_corr_vec": inp["event_corr_vec"]} if "event_corr_vec" in inp else {}),
+                **({"exit_ratio": inp["exit_ratio"]} if "exit_ratio" in inp else {}),
                 "horizon_days": horizon,
                 "paths": SIM_PATHS,
                 "seed": SIM_SEED,
@@ -865,7 +1045,8 @@ class RiskServiceImpl:
                                overrides: dict[str, float]) -> list[EventModel]:
         """What-ifs on markets outside the simulated top events ("what if the Fed cuts in March?") are modelled on the
         fly: exposures from the same priors + cached LLM views, so the override actually moves the distribution."""
-        simulated = {e.market.id for e in [e for e in a.events if not e.mechanical][:SIM_EVENTS]}
+        simulated = {e.market.id for e in [e for e in a.events if not e.mechanical][:SIM_EVENTS]} | {
+            b.market_id for b in a.bets}  # a held bet's market is always simulated
         out: list[EventModel] = []
         for mid in list(overrides)[:6]:
             if mid in simulated:

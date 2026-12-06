@@ -1,4 +1,39 @@
+import { usd } from '@/lib/format'
 import type { EventRisk, Exposure, Holding, Portfolio, Simulation } from '@/lib/types'
+
+/** What the user owns of a holding. A perp's value_usd is its signed exposure (negative for a short) and its
+ *  collateral sits in a separate cash leg; equity_usd is the collateral + P&L, and the cash leg only its free part. */
+export const equityOf = (h: Holding) => h.equity_usd ?? h.value_usd
+
+/** A Phoenix perp position (not the account's cash leg). */
+export const isPerp = (h: Holding) => h.source === 'phoenix' && h.asset_class !== 'stablecoin' && h.asset_class !== 'cash'
+
+/** The 24h price move as it lands on the user (fraction): a short gains when the price falls. */
+export const userMove = (h: Holding) => ((h.change_24h_pct ?? 0) / 100) * (isPerp(h) && h.quantity < 0 ? -1 : 1)
+
+/** P&L since entry as a share of the money put in: a bet's cost, a perp's collateral. Null without an entry. */
+export function pnlShare(h: Holding): number | null {
+  if (h.pnl_usd == null) return null
+  const cost = isPerp(h) ? equityOf(h) - h.pnl_usd : h.entry_price_usd != null ? Math.abs(h.quantity) * h.entry_price_usd : 0
+  return cost > 0 ? h.pnl_usd / cost : null
+}
+
+const qty = (n: number) => Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: Math.abs(n) >= 100 ? 0 : 4 })
+const px = (n: number) => usd(n, { cents: n < 1000 })
+
+/** "Short 0.025 at $139.32 · closes at $189.10" */
+export function perpLine(h: Holding): string {
+  const side = `${h.quantity < 0 ? 'Short' : 'Long'} ${qty(h.quantity)}`
+  return [h.entry_price_usd != null ? `${side} at ${px(h.entry_price_usd)}` : side, h.exit_price_usd != null && `closes at ${px(h.exit_price_usd)}`]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+/** "18.19 shares · pays $18.19 if YES" (a winning share pays $1). */
+export function betLine(h: Holding): string {
+  const shares = h.quantity.toLocaleString('en-US', { maximumFractionDigits: h.quantity >= 100 ? 0 : 2 })
+  return `${shares} shares · pays ${usd(h.quantity, { cents: h.quantity < 1000 })} if ${h.symbol}`
+}
 
 export interface HoldingRisk {
   level: 0 | 1 | 2 | 3
@@ -26,7 +61,7 @@ export function holdingRisks(holdings: Holding[], events: EventRisk[]): Map<stri
         best = { event: e, exposure: x }
       }
     }
-    out.set(h.id, { level: 0, top: best, events: n, ratio: h.value_usd > 0 ? total / h.value_usd : 0 })
+    out.set(h.id, { level: 0, top: best, events: n, ratio: h.value_usd !== 0 ? total / Math.abs(h.value_usd) : 0 })
   }
   // Meter is relative to the most event-exposed holding, so it spreads out on any portfolio.
   const max = Math.max(0, ...[...out.values()].map((r) => r.ratio))

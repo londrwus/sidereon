@@ -68,12 +68,14 @@ JS API (all synchronous after `init()`; errors throw `Error` with the engine's v
 | `version()`, `benchmark(paths)` | version string; ms for one synthetic 10 x 8 run |
 
 `SimInput = {values, mu, cov: number[][], event_probs?, event_deltas?, event_corr? = 0.25, event_corr_vec?, horizon_days? = 90,
-paths? = 20000, seed? = 7, student_t_df? = 5, gamma? = 0, market_ids?, questions?}` with the backend's `SimulationEngine.run`
+paths? = 20000, seed? = 7, student_t_df? = 5, gamma? = 0, exit_ratio?, market_ids?, questions?}` with the backend's `SimulationEngine.run`
 clamps (paths 100..2,000,000, horizon 1..3650, event_corr 0..0.999, probabilities 0..1). `WhatIf = {horizon_days?,
 paths?, seed?, gamma?, prob_overrides?: {market_id: P(YES)}}`. `RiskModel` = GET /api/risk/model (docs/ARCHITECTURE.md),
 optionally with `gamma` (the what-if's `gamma` wins). Its events may carry `info_c` (information-arrival exponent:
 late events scale by `sqrt(1 - (1 - T/tau)^c)`, default 1 = `sqrt(T/tau)`) and `corr_loading` (when every event has
-one, `event_corr_vec` = the loadings; fitted in model_pack.json by backend/scripts/fit_tier_b.py).
+one, `event_corr_vec` = the loadings; fitted in model_pack.json by backend/scripts/fit_tier_b.py). Optional
+`exit_ratio` (N, 0 = none) passes through to the inputs; optional `bets: [{event, value_usd, shares, side}]` (held
+prediction-market shares) become zero-vol columns after `values` that end at `shares` or 0 on their event.
 
 Parity and speed (Node 24, Windows 11, synthetic 10 assets / 8 events, df 5, 90 days):
 
@@ -93,7 +95,8 @@ node ../engine/tests/wasm_run.mjs --bench
 
 ```python
 sidereon_engine.simulate(values, mu, cov, event_probs, event_deltas, event_corr,
-                         horizon_days, paths, seed, student_t_df, gamma=0.0, event_corr_vec=None) -> dict
+                         horizon_days, paths, seed, student_t_df, gamma=0.0, event_corr_vec=None,
+                         exit_ratio=None) -> dict
 sidereon_engine.version() -> str
 sidereon_engine.benchmark(paths: int) -> float   # ms for one run, synthetic 10 assets / 8 events
 ```
@@ -107,6 +110,7 @@ sidereon_engine.benchmark(paths: int) -> float   # ms for one run, synthetic 10 
 | `event_deltas: list[list[float]]` (K x N) | relative move of asset i if event k resolves YES vs NO |
 | `event_corr: float` | Gaussian-copula common-factor correlation rho in [0, 1] |
 | `event_corr_vec: list[float] \| None` (K) | optional per-event loadings rho_k in [0, 1]: latent_k = sqrt(rho_k) M + sqrt(1 - rho_k) eps_k, so corr(k, l) = sqrt(rho_k rho_l); None = `event_corr` for every event (bit-identical to the scalar path) |
+| `exit_ratio: list[float] \| None` (N) | optional exit price ratios r_i >= 0 (0 = none), e.g. a perp's stop-loss or liquidation / today's price: end value = max(end_i, V_i r_i), so a long's price ratio is floored and a short's capped at r_i (terminal bound, path-dependence ignored); None = bit-identical to before |
 | `horizon_days: int` | 1..3650, T = horizon_days / 365 |
 | `paths: int` | 100..5,000,000 |
 | `seed: int` | 0..2**64-1 |

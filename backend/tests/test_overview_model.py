@@ -64,12 +64,13 @@ def _build_from_model(m: dict, horizon: int, overrides: dict[str, float]) -> dic
     n = len(m["values"])
     mu = np.array(m["mu"], dtype=float)
     ev_var = np.zeros(n)
-    probs, rows = [], []
+    probs, rows, scales = [], [], []
     for e in m["events"]:
         q = min(max(overrides.get(e["market_id"], e["prob"]), 0.0), 1.0)
         frac = min(1.0, t / max(e["years_to_resolution"], 1e-6))
         c = e.get("info_c", 1.0)  # Tier B information arrival: F = 1 - (1 - T/tau)^c
-        d = np.array(e["deltas"]) * math.sqrt(frac if c == 1.0 else 1.0 - (1.0 - frac) ** c)
+        scales.append(math.sqrt(frac if c == 1.0 else 1.0 - (1.0 - frac) ** c))
+        d = np.array(e["deltas"]) * scales[-1]
         mu += (q - e["prob_market"]) * d / t
         ev_var += q * (1 - q) * d**2
         if e["flip"]:
@@ -80,8 +81,27 @@ def _build_from_model(m: dict, horizon: int, overrides: dict[str, float]) -> dic
     vol = np.sqrt(np.maximum(vol**2 - ev_var / t, 0.5 * vol**2))
     cov = np.array(m["corr"]) * np.outer(vol, vol)
     cov = (1 - m["shrink"]) * cov + m["shrink"] * np.diag(np.diag(cov))
-    return {"values": m["values"], "mu": mu.tolist(), "cov": cov.tolist(), "event_probs": probs,
-            "event_deltas": [r.tolist() for r in rows]}
+    # held bets: zero-vol columns after the values, paying `shares` or 0 on their event
+    values, mu, rows = list(m["values"]), mu.tolist(), [r.tolist() for r in rows]
+    for b in m.get("bets", []):
+        k, e = b["event"], m["events"][b["event"]]
+        q = min(max(probs[k], 1e-3), 1 - 1e-3)
+        if (b["side"] == "yes") != e["flip"]:
+            side, dk = q, scales[k] / q
+        else:
+            side, dk = 1 - q, -scales[k] / (1 - q)
+        p0 = min(max(b["value_usd"] / b["shares"], 1e-6), 1.0)
+        values.append(b["value_usd"])
+        mu.append(math.log((p0 + (side - p0) * scales[k]) / p0) / t)
+        for j, row in enumerate(rows):
+            row.append(dk if j == k else 0.0)
+    n_all = len(values)
+    full = np.zeros((n_all, n_all))
+    full[:n, :n] = cov
+    out = {"values": values, "mu": mu, "cov": full.tolist(), "event_probs": probs, "event_deltas": rows}
+    if m.get("exit_ratio"):
+        out["exit_ratio"] = list(m["exit_ratio"]) + [0.0] * (n_all - n)
+    return out
 
 
 def _assert_inputs_close(got: dict, want: dict) -> None:
@@ -91,6 +111,9 @@ def _assert_inputs_close(got: dict, want: dict) -> None:
     for key in ("cov", "event_deltas"):
         np.testing.assert_allclose(np.array(got[key]).reshape(-1), np.array(want[key]).reshape(-1), rtol=1e-6,
                                    atol=1e-12, err_msg=key)
+    assert ("exit_ratio" in got) == ("exit_ratio" in want)
+    if "exit_ratio" in want:
+        np.testing.assert_allclose(got["exit_ratio"], want["exit_ratio"], rtol=1e-12, err_msg="exit_ratio")
 
 
 def test_risk_model_matches_server_inputs():

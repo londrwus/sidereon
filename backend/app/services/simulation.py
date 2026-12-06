@@ -3,7 +3,7 @@
 Spec (shared with the Rust crate `sidereon_engine`, engine/README.md):
 
     run(values, mu, cov, event_probs, event_deltas, event_corr, horizon_days, paths, seed, student_t_df,
-        gamma=0.0) -> dict
+        gamma=0.0, event_corr_vec=None, exit_ratio=None) -> dict
 
     values        N start values in USD (negative = short exposure)
     mu            N annual drifts
@@ -13,6 +13,9 @@ Spec (shared with the Rust crate `sidereon_engine`, engine/README.md):
     event_corr    Gaussian-copula common-factor correlation rho in [0, 1]
     event_corr_vec  optional K per-event loadings rho_k (run(..., event_corr_vec=...)); latent_k uses rho_k, so
                   corr(k, l) = sqrt(rho_k rho_l); None = event_corr for every event (bit-identical to before)
+    exit_ratio    optional N exit price ratios r_i (0 = none): a position that closes at r_i x today's price (a perp's
+                  stop-loss or liquidation) ends at max(end_i, V_i r_i): a long's price ratio floored at r_i, a short's
+                  capped at r_i. Terminal bound only (a path that touches the exit and comes back is not closed).
     T = horizon_days / 365
 
     per path:  z = sqrt(T) L n (L L' = cov, n ~ N(0, I)); Student-t if 2 < df < inf: z *= sqrt((df-2)/chi2_df)
@@ -20,6 +23,7 @@ Spec (shared with the Rust crate `sidereon_engine`, engine/README.md):
                event k YES iff sqrt(rho) M + sqrt(1-rho) eps_k < Phi^-1(p_k)
                f_k = 1 - p_k if YES else -p_k            (centred: the market price already embeds p)
                J_i = sum_k f_k Delta_ki ;  end_i = V_i g_i max(1 + J_i, 0.01)   (jump floored at -99%)
+               end_i = max(end_i, V_i r_i) where exit_ratio r_i > 0
                W = sum_i end_i
 
     output:    percentiles p1..p99 of W (linear), histogram (40 bins between p0.5 and p99.5), expected,
@@ -92,6 +96,14 @@ def certainty_equivalent(w: np.ndarray, start: float, gamma: float) -> float | N
     return float(start * math.exp((hi + math.log(np.exp(e - hi).mean())) / a))
 
 
+def _end_floor(values: np.ndarray, exit_ratio: list[float] | None) -> np.ndarray | None:
+    """Per-asset lower bound on the end value, V_i r_i (-inf where r_i = 0); None without exit ratios."""
+    if exit_ratio is None:
+        return None
+    r = np.asarray(exit_ratio, dtype=float).reshape(values.size)
+    return np.where(r > 0, values * r, -np.inf)
+
+
 def _ppf(p: float) -> float:
     if p <= 0.0:
         return -math.inf
@@ -152,9 +164,11 @@ class NumpySimulator:
             yield vg, f, ts
 
     def simulate(self, values, mu, cov, event_probs, event_deltas, event_corr, horizon_days, paths, seed,
-                 student_t_df, gamma: float = 0.0, event_corr_vec: list[float] | None = None) -> dict[str, Any]:
+                 student_t_df, gamma: float = 0.0, event_corr_vec: list[float] | None = None,
+                 exit_ratio: list[float] | None = None) -> dict[str, Any]:
         t0 = time.perf_counter()
         v, p, d, factor, drift, thr = self._prepare(values, mu, cov, event_probs, event_deltas, horizon_days)
+        floor = _end_floor(v, exit_ratio)
         w = np.empty(paths)
         contrib = np.empty((paths, p.size))
         dd = np.empty(paths)
@@ -167,7 +181,10 @@ class NumpySimulator:
             jump = f @ d if p.size else 0.0
             if p.size:
                 contrib[s:s + m] = f * (vg @ d.T)
-            wc = (vg * np.maximum(1.0 + jump, JUMP_FLOOR)).sum(axis=1)
+            end = vg * np.maximum(1.0 + jump, JUMP_FLOOR)
+            if floor is not None:
+                end = np.maximum(end, floor)
+            wc = end.sum(axis=1)
             w[s:s + m] = wc
             u = 1.0 - bridge.random(m)
             if start > 0:
@@ -178,17 +195,25 @@ class NumpySimulator:
         return out
 
     def scenarios(self, values, mu, cov, event_probs, event_deltas, event_corr, horizon_days, paths, seed,
-                  student_t_df, event_corr_vec: list[float] | None = None) -> np.ndarray:
-        """Per-asset gross returns (paths x N): end_i / V_i. Used by the CVaR optimiser."""
+                  student_t_df, event_corr_vec: list[float] | None = None,
+                  exit_ratio: list[float] | None = None) -> np.ndarray:
+        """Per-asset gross returns (paths x N): end_i / V_i. Used by the CVaR optimiser. With exit ratios a long's
+        return is floored at r_i and a short's (V_i < 0) capped at r_i, as in `simulate`."""
         v, p, d, factor, drift, thr = self._prepare(values, mu, cov, event_probs, event_deltas, horizon_days)
         unit = np.ones_like(v)
+        lo = hi = None
+        if exit_ratio is not None:
+            r = np.asarray(exit_ratio, dtype=float).reshape(v.size)
+            lo = np.where((r > 0) & (v > 0), r, -np.inf)
+            hi = np.where((r > 0) & (v < 0), r, np.inf)
         out = np.empty((paths, v.size))
         s = 0
         for g, f, _ in self._chunks(unit, p, d, factor, drift, thr, event_corr, paths, seed, student_t_df,
                                     event_corr_vec):
             m = g.shape[0]
             jump = f @ d if p.size else 0.0
-            out[s:s + m] = g * np.maximum(1.0 + jump, JUMP_FLOOR)
+            ratio = g * np.maximum(1.0 + jump, JUMP_FLOOR)
+            out[s:s + m] = ratio if lo is None else np.clip(ratio, lo, hi)
             s += m
         return out
 
@@ -252,7 +277,7 @@ class SimulationEngine:
     def run(self, values: list[float], mu: list[float], cov: list[list[float]], event_probs: list[float],
             event_deltas: list[list[float]], event_corr: float = 0.25, horizon_days: int = 90, paths: int = 20000,
             seed: int = 7, student_t_df: float = 5.0, gamma: float = 0.0,
-            event_corr_vec: list[float] | None = None) -> dict[str, Any]:
+            event_corr_vec: list[float] | None = None, exit_ratio: list[float] | None = None) -> dict[str, Any]:
         paths = int(min(max(paths, 100), 2_000_000))
         horizon_days = int(min(max(horizon_days, 1), 3650))
         event_corr = float(min(max(event_corr, 0.0), 0.999))
@@ -275,6 +300,10 @@ class SimulationEngine:
         kw: dict[str, Any] = {"gamma": gamma}
         if vec is not None:
             kw["event_corr_vec"] = vec
+        if exit_ratio is not None and len(exit_ratio) == len(values):
+            ratios = [r if math.isfinite(r := float(x or 0.0)) and r > 0 else 0.0 for x in exit_ratio]
+            if any(ratios):
+                kw["exit_ratio"] = ratios
         if self._rust is not None:
             try:
                 out = dict(self._rust.simulate(*args, **kw))

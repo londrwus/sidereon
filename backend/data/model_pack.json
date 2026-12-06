@@ -2228,6 +2228,220 @@
   "note": "pooled over portfolios (correlated): p-values overstate the effective sample; scalar hyperparameters (k, n0, half-life, t df) chosen on the full sample, GARCH and class priors refit yearly on data before each year, VIX blend weights fitted on data up to 2014"
  },
  "calibration": {
+  "cells": {},
+  "default": {
+   "a": 0.0,
+   "b": 1.0
+  },
+  "buckets_days": [
+   1,
+   7,
+   30,
+   90
+  ],
+  "bucket_edges_days": [
+   3,
+   14,
+   60
+  ],
+  "form": "logit q = a + b * logit(clip(p, 0.005, 0.995)); cell = category|bucket; others identity",
+  "note": "clamp q to [bid, ask] at use time",
+  "fit": {
+   "script": "scripts/fit_calibration.py",
+   "fitted_at": "2026-12-06",
+   "choice": "identity",
+   "data": "Polymarket resolved binary markets, volume >= $10k, no sports / crypto price ladders",
+   "rows": 73635,
+   "events": 11870,
+   "close_range": [
+    "2023-02-13",
+    "2026-12-05"
+   ],
+   "oos": {
+    "test_from": "2026-06-30",
+    "test_rows": 16216,
+    "logloss_refit_minus_live": [
+     0.0006,
+     -0.0003,
+     0.0015
+    ],
+    "logloss_refit_minus_raw": [
+     0.002,
+     0.0004,
+     0.0037
+    ],
+    "logloss_live_minus_raw_fresh": [
+     0.0015,
+     0.0008,
+     0.0023
+    ],
+    "logloss_live_minus_raw_test": [
+     0.0014,
+     0.0003,
+     0.0026
+    ],
+    "edge_rule_kelly_roi_refit": 0.074,
+    "edge_rule_kelly_roi_live": 0.0227,
+    "near_certain_carry_live_fresh_return_per_bet": [
+     -0.0175,
+     -0.0289,
+     -0.0064
+    ]
+   },
+   "penalties": {
+    "lam_h": 1,
+    "lam_c": 10
+   },
+   "persistent_edges": [
+    {
+     "pb": "35-65",
+     "h": 30,
+     "side": "no",
+     "train": [
+      0.0957,
+      0.0301,
+      0.1592
+     ],
+     "train_events": 753,
+     "test": [
+      0.1477,
+      0.0747,
+      0.2249
+     ],
+     "test_events": 389
+    },
+    {
+     "pb": "35-65",
+     "h": 90,
+     "side": "no",
+     "train": [
+      0.1022,
+      0.0005,
+      0.1978
+     ],
+     "train_events": 332,
+     "test": [
+      0.3159,
+      0.1456,
+      0.4795
+     ],
+     "test_events": 72
+    },
+    {
+     "pb": "<5",
+     "cat": "geopolitics",
+     "side": "no",
+     "train": [
+      0.0127,
+      0.0021,
+      0.0228
+     ],
+     "train_events": 1166,
+     "test": [
+      0.0183,
+      0.0039,
+      0.0296
+     ],
+     "test_events": 298
+    },
+    {
+     "pb": "15-35",
+     "cat": "crypto",
+     "side": "no",
+     "train": [
+      0.103,
+      0.0468,
+      0.1553
+     ],
+     "train_events": 208,
+     "test": [
+      0.196,
+      0.0389,
+      0.3069
+     ],
+     "test_events": 21
+    },
+    {
+     "pb": "35-65",
+     "cat": "economy",
+     "side": "no",
+     "train": [
+      0.0969,
+      0.0313,
+      0.1591
+     ],
+     "train_events": 680,
+     "test": [
+      0.1183,
+      0.0351,
+      0.2058
+     ],
+     "test_events": 290
+    },
+    {
+     "pb": "35-65",
+     "cat": "crypto",
+     "side": "no",
+     "train": [
+      0.1892,
+      0.0043,
+      0.3713
+     ],
+     "train_events": 160,
+     "test": [
+      0.6003,
+      0.1202,
+      1.0062
+     ],
+     "test_events": 17
+    }
+   ]
+  }
+ },
+ "info_arrival": {
+  "default": 1.0,
+  "crypto": {
+   "c": 3.6577,
+   "se": 0.8131,
+   "n": 15574
+  },
+  "form": "F(T) = 1 - (1 - min(T/tau, 1))^c; late-event delta scale = sqrt(F) (c = 1: sqrt(T/tau))",
+  "score": "Gaussian log score of p_(t+h) - p_t with variance F p (1 - p) (QLIKE), event-weighted"
+ },
+ "event_corr": {
+  "loadings": {
+   "politics": 0.1092,
+   "economy": 0.0008,
+   "crypto": 0.0056,
+   "tech": 0.1154,
+   "geopolitics": 0.0032,
+   "culture": 0.2437,
+   "other": 0.2525
+  },
+  "se": {
+   "politics": 0.0197,
+   "economy": 0.0026,
+   "crypto": 0.0074,
+   "tech": 0.0451,
+   "geopolitics": 0.005,
+   "culture": 0.3111,
+   "other": 0.2725
+  },
+  "default": 0.25,
+  "form": "latent_k = sqrt(rho_k) M + sqrt(1 - rho_k) eps_k; corr(k, l) = sqrt(rho_k rho_l); events oriented so YES = bad state"
+ },
+ "tier_b": {
+  "fitted_at": "2026-12-06T13:28Z",
+  "data": {
+   "markets": 25843,
+   "events": 8710,
+   "cutoff_utc": "2025-11-05",
+   "test_events": 2613
+  },
+  "source": "Polymarket resolved markets 2023-2025 (non-commercial ML use)",
+  "report": "docs/research/quant/07-tier-b-report.md"
+ },
+ "calibration_prev": {
   "cells": {
    "culture|1": {
     "a": 0.0191,
@@ -2433,47 +2647,838 @@
   "form": "logit q = a + b * logit(clip(p, 0.005, 0.995)); cell = category|bucket; others identity",
   "note": "clamp q to [bid, ask] at use time"
  },
- "info_arrival": {
-  "default": 1.0,
-  "crypto": {
-   "c": 3.6577,
-   "se": 0.8131,
-   "n": 15574
-  },
-  "form": "F(T) = 1 - (1 - min(T/tau, 1))^c; late-event delta scale = sqrt(F) (c = 1: sqrt(T/tau))",
-  "score": "Gaussian log score of p_(t+h) - p_t with variance F p (1 - p) (QLIKE), event-weighted"
- },
- "event_corr": {
-  "loadings": {
-   "politics": 0.1092,
-   "economy": 0.0008,
-   "crypto": 0.0056,
-   "tech": 0.1154,
-   "geopolitics": 0.0032,
-   "culture": 0.2437,
-   "other": 0.2525
-  },
-  "se": {
-   "politics": 0.0197,
-   "economy": 0.0026,
-   "crypto": 0.0074,
-   "tech": 0.0451,
-   "geopolitics": 0.005,
-   "culture": 0.3111,
-   "other": 0.2725
-  },
-  "default": 0.25,
-  "form": "latent_k = sqrt(rho_k) M + sqrt(1 - rho_k) eps_k; corr(k, l) = sqrt(rho_k rho_l); events oriented so YES = bad state"
- },
- "tier_b": {
-  "fitted_at": "2026-12-06T13:28Z",
-  "data": {
-   "markets": 25843,
-   "events": 8710,
-   "cutoff_utc": "2025-11-05",
-   "test_events": 2613
-  },
-  "source": "Polymarket resolved markets 2023-2025 (non-commercial ML use)",
-  "report": "docs/research/quant/07-tier-b-report.md"
+ "trailing_returns": {
+  "fitted_at": "2026-12-06",
+  "years": 10,
+  "tickers": {
+   "NVDA": {
+    "mean": 0.5094,
+    "vol": 0.4708,
+    "years": 10.0,
+    "source": "NVDA"
+   },
+   "AMD": {
+    "mean": 0.5586,
+    "vol": 0.6241,
+    "years": 10.0,
+    "source": "AMD"
+   },
+   "TSM": {
+    "mean": 0.3235,
+    "vol": 0.3329,
+    "years": 10.0,
+    "source": "TSM"
+   },
+   "AVGO": {
+    "mean": 0.3608,
+    "vol": 0.3421,
+    "years": 10.0,
+    "source": "AVGO"
+   },
+   "INTC": {
+    "mean": 0.2013,
+    "vol": 0.5603,
+    "years": 10.0,
+    "source": "INTC"
+   },
+   "ASML": {
+    "mean": 0.3115,
+    "vol": 0.3545,
+    "years": 10.0,
+    "source": "ASML"
+   },
+   "MU": {
+    "mean": 0.4865,
+    "vol": 0.564,
+    "years": 10.0,
+    "source": "MU"
+   },
+   "QCOM": {
+    "mean": 0.2202,
+    "vol": 0.4225,
+    "years": 10.0,
+    "source": "QCOM"
+   },
+   "ARM": {
+    "mean": 0.6943,
+    "vol": 0.9004,
+    "years": 3.25,
+    "source": "ARM"
+   },
+   "AAPL": {
+    "mean": 0.2904,
+    "vol": 0.2712,
+    "years": 10.0,
+    "source": "AAPL"
+   },
+   "MSFT": {
+    "mean": 0.2331,
+    "vol": 0.2311,
+    "years": 10.0,
+    "source": "MSFT"
+   },
+   "GOOGL": {
+    "mean": 0.2338,
+    "vol": 0.2767,
+    "years": 10.0,
+    "source": "GOOGL"
+   },
+   "GOOG": {
+    "mean": 0.2352,
+    "vol": 0.2756,
+    "years": 10.0,
+    "source": "GOOG"
+   },
+   "META": {
+    "mean": 0.2253,
+    "vol": 0.3645,
+    "years": 10.0,
+    "source": "META"
+   },
+   "AMZN": {
+    "mean": 0.2299,
+    "vol": 0.3098,
+    "years": 10.0,
+    "source": "AMZN"
+   },
+   "NFLX": {
+    "mean": 0.2247,
+    "vol": 0.3965,
+    "years": 10.0,
+    "source": "NFLX"
+   },
+   "TSLA": {
+    "mean": 0.5057,
+    "vol": 0.6361,
+    "years": 10.0,
+    "source": "TSLA"
+   },
+   "ORCL": {
+    "mean": 0.1676,
+    "vol": 0.3613,
+    "years": 10.0,
+    "source": "ORCL"
+   },
+   "CRM": {
+    "mean": 0.1438,
+    "vol": 0.3544,
+    "years": 10.0,
+    "source": "CRM"
+   },
+   "PLTR": {
+    "mean": 0.8049,
+    "vol": 0.9869,
+    "years": 6.25,
+    "source": "PLTR"
+   },
+   "COIN": {
+    "mean": 0.1671,
+    "vol": 0.8578,
+    "years": 5.67,
+    "source": "COIN"
+   },
+   "MSTR": {
+    "mean": 0.4603,
+    "vol": 0.9012,
+    "years": 10.0,
+    "source": "MSTR"
+   },
+   "HOOD": {
+    "mean": 0.3143,
+    "vol": 0.7173,
+    "years": 5.42,
+    "source": "HOOD"
+   },
+   "JPM": {
+    "mean": 0.1872,
+    "vol": 0.2391,
+    "years": 10.0,
+    "source": "JPM"
+   },
+   "BAC": {
+    "mean": 0.1339,
+    "vol": 0.2766,
+    "years": 10.0,
+    "source": "BAC"
+   },
+   "GS": {
+    "mean": 0.1884,
+    "vol": 0.2825,
+    "years": 10.0,
+    "source": "GS"
+   },
+   "V": {
+    "mean": 0.1934,
+    "vol": 0.2027,
+    "years": 10.0,
+    "source": "V"
+   },
+   "MA": {
+    "mean": 0.2164,
+    "vol": 0.2269,
+    "years": 10.0,
+    "source": "MA"
+   },
+   "XOM": {
+    "mean": 0.1503,
+    "vol": 0.2888,
+    "years": 10.0,
+    "source": "XOM"
+   },
+   "CVX": {
+    "mean": 0.1471,
+    "vol": 0.2874,
+    "years": 10.0,
+    "source": "CVX"
+   },
+   "BP": {
+    "mean": 0.1139,
+    "vol": 0.275,
+    "years": 10.0,
+    "source": "BP"
+   },
+   "SHEL": {
+    "mean": 0.1347,
+    "vol": 0.2483,
+    "years": 10.0,
+    "source": "SHEL"
+   },
+   "LMT": {
+    "mean": 0.15,
+    "vol": 0.2592,
+    "years": 10.0,
+    "source": "LMT"
+   },
+   "RTX": {
+    "mean": 0.166,
+    "vol": 0.259,
+    "years": 10.0,
+    "source": "RTX"
+   },
+   "NOC": {
+    "mean": 0.1379,
+    "vol": 0.2353,
+    "years": 10.0,
+    "source": "NOC"
+   },
+   "BA": {
+    "mean": 0.0907,
+    "vol": 0.3958,
+    "years": 10.0,
+    "source": "BA"
+   },
+   "DAL": {
+    "mean": 0.1421,
+    "vol": 0.3799,
+    "years": 10.0,
+    "source": "DAL"
+   },
+   "UAL": {
+    "mean": 0.1405,
+    "vol": 0.442,
+    "years": 10.0,
+    "source": "UAL"
+   },
+   "WMT": {
+    "mean": 0.211,
+    "vol": 0.1987,
+    "years": 10.0,
+    "source": "WMT"
+   },
+   "COST": {
+    "mean": 0.2341,
+    "vol": 0.2106,
+    "years": 10.0,
+    "source": "COST"
+   },
+   "KO": {
+    "mean": 0.1283,
+    "vol": 0.1646,
+    "years": 10.0,
+    "source": "KO"
+   },
+   "PG": {
+    "mean": 0.1111,
+    "vol": 0.1722,
+    "years": 10.0,
+    "source": "PG"
+   },
+   "NKE": {
+    "mean": 0.0155,
+    "vol": 0.289,
+    "years": 10.0,
+    "source": "NKE"
+   },
+   "F": {
+    "mean": 0.1235,
+    "vol": 0.3932,
+    "years": 10.0,
+    "source": "F"
+   },
+   "GM": {
+    "mean": 0.1579,
+    "vol": 0.3363,
+    "years": 10.0,
+    "source": "GM"
+   },
+   "DIS": {
+    "mean": 0.0689,
+    "vol": 0.3072,
+    "years": 10.0,
+    "source": "DIS"
+   },
+   "LLY": {
+    "mean": 0.3501,
+    "vol": 0.2867,
+    "years": 10.0,
+    "source": "LLY"
+   },
+   "NVO": {
+    "mean": 0.1537,
+    "vol": 0.296,
+    "years": 10.0,
+    "source": "NVO"
+   },
+   "UNH": {
+    "mean": 0.139,
+    "vol": 0.292,
+    "years": 10.0,
+    "source": "UNH"
+   },
+   "JNJ": {
+    "mean": 0.1282,
+    "vol": 0.1713,
+    "years": 10.0,
+    "source": "JNJ"
+   },
+   "PFE": {
+    "mean": 0.067,
+    "vol": 0.2286,
+    "years": 10.0,
+    "source": "PFE"
+   },
+   "NEE": {
+    "mean": 0.1534,
+    "vol": 0.216,
+    "years": 10.0,
+    "source": "NEE"
+   },
+   "O": {
+    "mean": 0.0747,
+    "vol": 0.2098,
+    "years": 10.0,
+    "source": "O"
+   },
+   "AMT": {
+    "mean": 0.1114,
+    "vol": 0.229,
+    "years": 10.0,
+    "source": "AMT"
+   },
+   "BABA": {
+    "mean": 0.0747,
+    "vol": 0.4229,
+    "years": 10.0,
+    "source": "BABA"
+   },
+   "SPY": {
+    "mean": 0.144,
+    "vol": 0.1537,
+    "years": 10.0,
+    "source": "SPY"
+   },
+   "VOO": {
+    "mean": 0.1446,
+    "vol": 0.1538,
+    "years": 10.0,
+    "source": "VOO"
+   },
+   "IVV": {
+    "mean": 0.1446,
+    "vol": 0.1539,
+    "years": 10.0,
+    "source": "IVV"
+   },
+   "VTI": {
+    "mean": 0.1403,
+    "vol": 0.1577,
+    "years": 10.0,
+    "source": "VTI"
+   },
+   "QQQ": {
+    "mean": 0.1919,
+    "vol": 0.1925,
+    "years": 10.0,
+    "source": "QQQ"
+   },
+   "SOXX": {
+    "mean": 0.287,
+    "vol": 0.317,
+    "years": 10.0,
+    "source": "SOXX"
+   },
+   "SMH": {
+    "mean": 0.3019,
+    "vol": 0.2989,
+    "years": 10.0,
+    "source": "SMH"
+   },
+   "VT": {
+    "mean": 0.1192,
+    "vol": 0.1485,
+    "years": 10.0,
+    "source": "VT"
+   },
+   "ACWI": {
+    "mean": 0.1198,
+    "vol": 0.1463,
+    "years": 10.0,
+    "source": "ACWI"
+   },
+   "IWM": {
+    "mean": 0.1049,
+    "vol": 0.2061,
+    "years": 10.0,
+    "source": "IWM"
+   },
+   "EFA": {
+    "mean": 0.093,
+    "vol": 0.1492,
+    "years": 10.0,
+    "source": "EFA"
+   },
+   "VEA": {
+    "mean": 0.0993,
+    "vol": 0.1554,
+    "years": 10.0,
+    "source": "VEA"
+   },
+   "VGK": {
+    "mean": 0.1015,
+    "vol": 0.1674,
+    "years": 10.0,
+    "source": "VGK"
+   },
+   "EEM": {
+    "mean": 0.0818,
+    "vol": 0.1732,
+    "years": 10.0,
+    "source": "EEM"
+   },
+   "VWO": {
+    "mean": 0.0753,
+    "vol": 0.1554,
+    "years": 10.0,
+    "source": "VWO"
+   },
+   "FXI": {
+    "mean": 0.0336,
+    "vol": 0.242,
+    "years": 10.0,
+    "source": "FXI"
+   },
+   "KWEB": {
+    "mean": 0.0206,
+    "vol": 0.3465,
+    "years": 10.0,
+    "source": "KWEB"
+   },
+   "TLT": {
+    "mean": -0.0026,
+    "vol": 0.1344,
+    "years": 10.0,
+    "source": "TLT"
+   },
+   "IEF": {
+    "mean": 0.0112,
+    "vol": 0.0655,
+    "years": 10.0,
+    "source": "IEF"
+   },
+   "SHY": {
+    "mean": 0.0172,
+    "vol": 0.0166,
+    "years": 10.0,
+    "source": "SHY"
+   },
+   "BND": {
+    "mean": 0.0179,
+    "vol": 0.0522,
+    "years": 10.0,
+    "source": "BND"
+   },
+   "AGG": {
+    "mean": 0.0173,
+    "vol": 0.052,
+    "years": 10.0,
+    "source": "AGG"
+   },
+   "TIP": {
+    "mean": 0.0227,
+    "vol": 0.0511,
+    "years": 10.0,
+    "source": "TIP"
+   },
+   "GLD": {
+    "mean": 0.1222,
+    "vol": 0.1549,
+    "years": 10.0,
+    "source": "GLD"
+   },
+   "IAU": {
+    "mean": 0.1237,
+    "vol": 0.1545,
+    "years": 10.0,
+    "source": "IAU"
+   },
+   "SGLN": {
+    "mean": 14.8635,
+    "vol": 31.9426,
+    "years": 10.0,
+    "source": "SGLN"
+   },
+   "SLV": {
+    "mean": 0.1385,
+    "vol": 0.3085,
+    "years": 10.0,
+    "source": "SLV"
+   },
+   "GDX": {
+    "mean": 0.1909,
+    "vol": 0.3469,
+    "years": 10.0,
+    "source": "GDX"
+   },
+   "USO": {
+    "mean": 0.1426,
+    "vol": 0.4269,
+    "years": 10.0,
+    "source": "USO"
+   },
+   "GOLD": {
+    "mean": 0.2884,
+    "vol": 0.4777,
+    "years": 10.0,
+    "source": "GOLD"
+   },
+   "XLE": {
+    "mean": 0.1413,
+    "vol": 0.3049,
+    "years": 10.0,
+    "source": "XLE"
+   },
+   "XLF": {
+    "mean": 0.1252,
+    "vol": 0.1911,
+    "years": 10.0,
+    "source": "XLF"
+   },
+   "XLK": {
+    "mean": 0.22,
+    "vol": 0.2153,
+    "years": 10.0,
+    "source": "XLK"
+   },
+   "XLV": {
+    "mean": 0.124,
+    "vol": 0.1462,
+    "years": 10.0,
+    "source": "XLV"
+   },
+   "XLU": {
+    "mean": 0.102,
+    "vol": 0.1554,
+    "years": 10.0,
+    "source": "XLU"
+   },
+   "XLP": {
+    "mean": 0.092,
+    "vol": 0.1345,
+    "years": 10.0,
+    "source": "XLP"
+   },
+   "XLY": {
+    "mean": 0.1346,
+    "vol": 0.2044,
+    "years": 10.0,
+    "source": "XLY"
+   },
+   "XLI": {
+    "mean": 0.1337,
+    "vol": 0.1888,
+    "years": 10.0,
+    "source": "XLI"
+   },
+   "XLRE": {
+    "mean": 0.0841,
+    "vol": 0.1702,
+    "years": 10.0,
+    "source": "XLRE"
+   },
+   "VNQ": {
+    "mean": 0.0694,
+    "vol": 0.1758,
+    "years": 10.0,
+    "source": "VNQ"
+   },
+   "ITA": {
+    "mean": 0.1462,
+    "vol": 0.2153,
+    "years": 10.0,
+    "source": "ITA"
+   },
+   "ARKK": {
+    "mean": 0.1985,
+    "vol": 0.384,
+    "years": 10.0,
+    "source": "ARKK"
+   },
+   "IBIT": {
+    "mean": 0.0266,
+    "vol": 0.4839,
+    "years": 2.92,
+    "source": "IBIT"
+   },
+   "FBTC": {
+    "mean": 0.027,
+    "vol": 0.4836,
+    "years": 2.92,
+    "source": "FBTC"
+   },
+   "ETHA": {
+    "mean": 0.0398,
+    "vol": 0.7336,
+    "years": 2.42,
+    "source": "ETHA"
+   },
+   "BTC": {
+    "mean": 0.6494,
+    "vol": 0.7507,
+    "years": 10.0,
+    "source": "BTC-USD"
+   },
+   "WBTC": {
+    "mean": 0.6494,
+    "vol": 0.7507,
+    "years": 10.0,
+    "source": "BTC-USD"
+   },
+   "CBBTC": {
+    "mean": 0.6494,
+    "vol": 0.7507,
+    "years": 10.0,
+    "source": "BTC-USD"
+   },
+   "ETH": {
+    "mean": 0.4615,
+    "vol": 0.9171,
+    "years": 9.08,
+    "source": "ETH-USD"
+   },
+   "WETH": {
+    "mean": 0.4615,
+    "vol": 0.9171,
+    "years": 9.08,
+    "source": "ETH-USD"
+   },
+   "STETH": {
+    "mean": 0.4615,
+    "vol": 0.9171,
+    "years": 9.08,
+    "source": "ETH-USD"
+   },
+   "SOL": {
+    "mean": 1.8534,
+    "vol": 1.9058,
+    "years": 6.67,
+    "source": "SOL-USD"
+   },
+   "JITOSOL": {
+    "mean": 1.8534,
+    "vol": 1.9058,
+    "years": 6.67,
+    "source": "SOL-USD"
+   },
+   "MSOL": {
+    "mean": 1.8534,
+    "vol": 1.9058,
+    "years": 6.67,
+    "source": "SOL-USD"
+   },
+   "SOL-STAKED": {
+    "mean": 1.8534,
+    "vol": 1.9058,
+    "years": 6.67,
+    "source": "SOL-USD"
+   },
+   "BSOL": {
+    "mean": 1.8534,
+    "vol": 1.9058,
+    "years": 6.67,
+    "source": "SOL-USD"
+   },
+   "INF": {
+    "mean": 1.8534,
+    "vol": 1.9058,
+    "years": 6.67,
+    "source": "SOL-USD"
+   },
+   "JUPSOL": {
+    "mean": 1.8534,
+    "vol": 1.9058,
+    "years": 6.67,
+    "source": "SOL-USD"
+   },
+   "HSOL": {
+    "mean": 1.8534,
+    "vol": 1.9058,
+    "years": 6.67,
+    "source": "SOL-USD"
+   },
+   "BNSOL": {
+    "mean": 1.8534,
+    "vol": 1.9058,
+    "years": 6.67,
+    "source": "SOL-USD"
+   },
+   "DSOL": {
+    "mean": 1.8534,
+    "vol": 1.9058,
+    "years": 6.67,
+    "source": "SOL-USD"
+   },
+   "VSOL": {
+    "mean": 1.8534,
+    "vol": 1.9058,
+    "years": 6.67,
+    "source": "SOL-USD"
+   },
+   "BONKSOL": {
+    "mean": 1.8534,
+    "vol": 1.9058,
+    "years": 6.67,
+    "source": "SOL-USD"
+   },
+   "PICOSOL": {
+    "mean": 1.8534,
+    "vol": 1.9058,
+    "years": 6.67,
+    "source": "SOL-USD"
+   },
+   "JUP": {
+    "mean": 8.4252,
+    "vol": 12.5947,
+    "years": 9.0,
+    "source": "JUP-USD"
+   },
+   "JTO": {
+    "mean": -0.3159,
+    "vol": 0.9977,
+    "years": 3.0,
+    "source": "JTO-USD"
+   },
+   "PYTH": {
+    "mean": -0.1923,
+    "vol": 0.9872,
+    "years": 3.08,
+    "source": "PYTH-USD"
+   },
+   "RAY": {
+    "mean": 0.8723,
+    "vol": 1.8919,
+    "years": 5.83,
+    "source": "RAY-USD"
+   },
+   "RENDER": {
+    "mean": 2.6211,
+    "vol": 3.9052,
+    "years": 6.5,
+    "source": "RENDER-USD"
+   },
+   "HNT": {
+    "mean": 1.0788,
+    "vol": 1.999,
+    "years": 6.5,
+    "source": "HNT-USD"
+   },
+   "BONK": {
+    "mean": 1.5087,
+    "vol": 2.2987,
+    "years": 3.67,
+    "source": "BONK-USD"
+   },
+   "WIF": {
+    "mean": 1.5622,
+    "vol": 3.0166,
+    "years": 3.0,
+    "source": "WIF-USD"
+   },
+   "DOGE": {
+    "mean": 1.5632,
+    "vol": 3.0678,
+    "years": 9.08,
+    "source": "DOGE-USD"
+   },
+   "XRP": {
+    "mean": 0.6042,
+    "vol": 1.5486,
+    "years": 9.08,
+    "source": "XRP-USD"
+   },
+   "ADA": {
+    "mean": 0.5705,
+    "vol": 1.587,
+    "years": 9.08,
+    "source": "ADA-USD"
+   },
+   "AVAX": {
+    "mean": 1.0172,
+    "vol": 1.8741,
+    "years": 6.33,
+    "source": "AVAX-USD"
+   },
+   "LINK": {
+    "mean": 0.9401,
+    "vol": 1.3517,
+    "years": 9.08,
+    "source": "LINK-USD"
+   },
+   "DOT": {
+    "mean": 0.1448,
+    "vol": 1.1068,
+    "years": 6.33,
+    "source": "DOT-USD"
+   },
+   "BNB": {
+    "mean": 0.9669,
+    "vol": 1.4635,
+    "years": 9.08,
+    "source": "BNB-USD"
+   },
+   "TRX": {
+    "mean": 0.5146,
+    "vol": 0.9236,
+    "years": 9.08,
+    "source": "TRX-USD"
+   },
+   "LTC": {
+    "mean": 0.6718,
+    "vol": 1.0895,
+    "years": 10.0,
+    "source": "LTC-USD"
+   },
+   "TON": {
+    "mean": 2.1415,
+    "vol": 3.7515,
+    "years": 6.33,
+    "source": "TON-USD"
+   },
+   "AAVE": {
+    "mean": 0.5561,
+    "vol": 1.2887,
+    "years": 6.17,
+    "source": "AAVE-USD"
+   }
+  }
  }
 }

@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     world_platform_fee_scale: int = 0  # 0..999, k = scale / 1000 in k * p * (1 - p) * contracts; 0 = off
 
     market_refresh_seconds: int = 300
-    market_ingest_limit: int = 1500
+    market_ingest_limit: int = 5000  # ~3.7k Polymarket (21 pages of events by 24h volume) + 25% Kalshi; World on top
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     public_base_url: str | None = None  # public https origin for Blinks / Solana Pay links (else the request host)
     http_timeout_seconds: float = 12.0

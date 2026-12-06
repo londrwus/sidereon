@@ -20,6 +20,22 @@ asset_classes:
   cash:       {vol: 0.0,  beta: 0.0, crypto_beta: 0.0, premium: 0.035}
   other:      {vol: 0.25, beta: 0.5, crypto_beta: 0.0, premium: 0.04}
 
+# Expected annual returns (the simulation's drift mu) for risky holdings, per holding:
+#   prior = risk_free + beta x equity_premium + crypto_beta x crypto_premium (CAPM-style)
+#   then blended with the holding's own 10-year record (model_pack trailing_returns, scripts/fit_trailing_returns.py):
+#   weight = tau^2 / (tau^2 + vol^2 / years); clipped to [min, max].
+# risk_free = the cash premium above; equity_premium ~ the long-run implied equity risk premium (4-5.5%);
+# crypto_premium is a prior (no consensus); tau = how far a holding's true expected return may sit from its prior.
+# Result (10y to Dec 2026): S&P 500 ~12%, Nasdaq-100 ~14%, NVDA ~18%, BTC ~19%.
+expected_returns:
+  risk_free: 0.035
+  equity_premium: 0.05
+  crypto_premium: 0.07
+  tau_equity: 0.06
+  tau_crypto: 0.10
+  min: 0.0
+  max: 0.25
+
 # beta of a sector to the broad equity market (used when a factor has no explicit sector prior)
 sector_betas:
   tech: 1.2

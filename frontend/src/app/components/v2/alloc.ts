@@ -1,4 +1,5 @@
 import type { Holding } from '@/lib/types'
+import { equityOf } from '../../derive'
 
 // Allocation grouping without recharts, so screens can use it without pulling the charts chunk.
 /** Fixed categorical order (validated on the dark card surface #161514; legend + % labels as secondary encoding). */
@@ -16,10 +17,11 @@ export function groupOf(assetClass: string): AllocKey {
   return ALLOC_GROUPS.find((g) => (g.classes as readonly string[]).includes(assetClass))?.key ?? 'other'
 }
 
+/** Where the user's money sits: by what they own of each holding (a perp counts its collateral + P&L, not its exposure). */
 export function allocation(holdings: Holding[]) {
-  const total = holdings.reduce((s, h) => s + Math.max(0, h.value_usd), 0)
+  const total = holdings.reduce((s, h) => s + Math.max(0, equityOf(h)), 0)
   return ALLOC_GROUPS.map((g) => {
-    const value = holdings.filter((h) => groupOf(h.asset_class) === g.key).reduce((s, h) => s + Math.max(0, h.value_usd), 0)
+    const value = holdings.filter((h) => groupOf(h.asset_class) === g.key).reduce((s, h) => s + Math.max(0, equityOf(h)), 0)
     return { key: g.key, label: g.label, color: g.color, value, share: total > 0 ? value / total : 0 }
   }).filter((g) => g.value > 0)
 }

@@ -565,7 +565,7 @@ export async function* chat(messages: ChatMessage[]): AsyncGenerator<ChatEvent> 
     const s = simulateLocal(p.holdings, ev, { paths: 4000 })
     yield { type: 'tool', name: 'simulate_portfolio', input: { horizon_days: 90 }, result_preview: `VaR95 ${fmt(s.var95_usd)}` }
     await delay(200)
-    text = `I ran **${s.paths.toLocaleString()} futures** over the next 90 days.\n\n- Most likely you end around **${fmt(s.percentiles.p50)}**\n- In a bad case (1 in 20) you'd be at **${fmt(s.percentiles.p5)}**, a loss of ${fmt(s.var95_usd)}\n- Chance of losing 10% or more: **${Math.round(s.prob_loss_10pct * 100)}%**\n\nThe events that drive the bad tail most: ${s.event_contributions.slice(0, 2).map((c) => `*${c.question}*`).join(' and ')}.`
+    text = `I ran **${s.paths.toLocaleString()} futures** over the next 90 days.\n\n- On average you end around **${fmt(s.expected_usd)}**\n- In a bad case (1 in 20) you'd be at **${fmt(s.percentiles.p5)}**, a loss of ${fmt(s.var95_usd)}\n- Chance of losing 10% or more: **${Math.round(s.prob_loss_10pct * 100)}%**\n\nThe events that drive the bad tail most: ${s.event_contributions.slice(0, 2).map((c) => `*${c.question}*`).join(' and ')}.`
   } else {
     const top = ev[0]
     const worst = [...ev].sort((a, b) => Math.min(a.portfolio_impact_yes_usd, a.portfolio_impact_no_usd) - Math.min(b.portfolio_impact_yes_usd, b.portfolio_impact_no_usd))[0]

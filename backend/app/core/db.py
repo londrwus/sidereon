@@ -53,7 +53,11 @@ CREATE TABLE IF NOT EXISTS holdings (
     logo_url       TEXT,
     source         TEXT NOT NULL,
     price_key      TEXT,
-    market_id      TEXT
+    market_id      TEXT,
+    entry_price    REAL,
+    exit_price     REAL,
+    cash_usd       REAL,
+    opened_at      REAL
 );
 CREATE INDEX IF NOT EXISTS ix_holdings_session ON holdings(session);
 CREATE INDEX IF NOT EXISTS ix_holdings_account ON holdings(account_id);
@@ -132,6 +136,10 @@ class HoldingRow:
     source: str = "manual"
     price_key: str | None = None
     market_id: str | None = None
+    entry_price: float | None = None
+    exit_price: float | None = None
+    cash_usd: float | None = None
+    opened_at: float | None = None
 
 
 class SecretBox:
@@ -191,6 +199,16 @@ class Database:
         cols = {r[1] for r in self._conn.execute("PRAGMA table_info(holdings)")}
         if "market_id" not in cols:
             self._conn.execute("ALTER TABLE holdings ADD COLUMN market_id TEXT")
+        for col in ("entry_price", "exit_price", "cash_usd", "opened_at"):
+            if col not in cols:
+                self._conn.execute(f"ALTER TABLE holdings ADD COLUMN {col} REAL")
+        # older builds could add the same wallet twice to a session (repeat connects, overlapping Phoenix links),
+        # counting it twice: keep the first account per (session, provider, address); holdings cascade
+        self._conn.execute(
+            "DELETE FROM accounts WHERE address IS NOT NULL AND address != '' AND rowid NOT IN ("
+            "SELECT MIN(rowid) FROM accounts WHERE address IS NOT NULL AND address != '' "
+            "GROUP BY session, provider, address)"
+        )
         acols = {r[1] for r in self._conn.execute("PRAGMA table_info(accounts)")}
         if "note" not in acols:
             self._conn.execute("ALTER TABLE accounts ADD COLUMN note TEXT")

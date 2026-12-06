@@ -19,3 +19,4 @@ backend/.img_cache/
 
 # one-off data probes (raw downloads, never committed)
 data_probe/raw/
+.backups/

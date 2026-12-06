@@ -15,7 +15,7 @@ use serde::ser::SerializeMap;
 use wasm_bindgen::prelude::*;
 
 use crate::sim::{self, Inputs, Output, Timer};
-use crate::whatif::{self, EventSpec, ModelSpec};
+use crate::whatif::{self, BetSpec, EventSpec, ModelSpec};
 
 const DEFAULT_PATHS: i64 = 20_000;
 const DEFAULT_SEED: u64 = 7;
@@ -39,6 +39,7 @@ export interface SimInput {
   seed?: number;                  // default 7
   student_t_df?: number;          // default 5 (<= 2 = Gaussian)
   gamma?: number;                 // CRRA risk aversion for certainty_equivalent, default 0 (= null output)
+  exit_ratio?: number[];          // optional N exit price ratios (0 = none): end value >= value x ratio (stop-loss)
   market_ids?: string[];          // K, for event_contributions
   questions?: string[];           // K
 }
@@ -108,6 +109,17 @@ export interface ModelEvent {
   deltas: number[];               // N raw relative moves YES vs NO (before horizon scaling)
 }
 
+/** A held prediction-market position, simulated as a column after `values`: pays `shares` if its side wins. */
+export interface ModelBet {
+  event: number;                  // index into `events`
+  value_usd: number;              // worth today (part of the start value)
+  shares: number;
+  side: "yes" | "no";
+  holding_id?: string;
+  symbol?: string;
+  market_id?: string;
+}
+
 /** GET /api/risk/model */
 export interface RiskModel {
   values: number[];
@@ -117,6 +129,8 @@ export interface RiskModel {
   shrink: number;
   event_corr: number;
   events: ModelEvent[];
+  exit_ratio?: number[];          // N exit price ratios (0 = none), e.g. a perp's stop-loss / liquidation
+  bets?: ModelBet[];              // held prediction-market shares
   horizon_days?: number;
   paths?: number;
   seed?: number;
@@ -177,6 +191,8 @@ struct SimInput {
     student_t_df: f64,
     #[serde(default)]
     gamma: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exit_ratio: Option<Vec<f64>>,
     #[serde(default)]
     market_ids: Vec<String>,
     #[serde(default)]
@@ -199,6 +215,7 @@ impl SimInput {
             seed: self.seed,
             student_t_df: self.student_t_df,
             gamma: self.gamma,
+            exit_ratio: self.exit_ratio.clone(),
         }
     }
 }
@@ -222,6 +239,14 @@ struct EventIn {
 }
 
 #[derive(Deserialize)]
+struct BetIn {
+    event: usize,
+    value_usd: f64,
+    shares: f64,
+    side: String,
+}
+
+#[derive(Deserialize)]
 struct ModelIn {
     values: Vec<f64>,
     mu: Vec<f64>,
@@ -233,6 +258,10 @@ struct ModelIn {
     event_corr: f64,
     #[serde(default)]
     events: Vec<EventIn>,
+    #[serde(default)]
+    exit_ratio: Option<Vec<f64>>,
+    #[serde(default)]
+    bets: Vec<BetIn>,
     #[serde(default = "d_horizon")]
     horizon_days: i64,
     #[serde(default = "d_paths")]
@@ -452,6 +481,7 @@ pub fn simulate_typed(values: Vec<f64>, mu: Vec<f64>, cov: Vec<f64>, event_probs
         seed: seed as u64,
         student_t_df,
         gamma: gamma.unwrap_or(0.0),
+        exit_ratio: None,
     };
     raw(&sim::simulate(&inp).map_err(err)?)
 }
@@ -482,6 +512,12 @@ fn model_inputs(model: JsValue, what_if: Option<JsValue>) -> Result<(SimInput, I
                 deltas: e.deltas.clone(),
             })
             .collect(),
+        exit_ratio: m.exit_ratio,
+        bets: m
+            .bets
+            .iter()
+            .map(|b| BetSpec { event: b.event, value: b.value_usd, shares: b.shares, yes: !b.side.eq_ignore_ascii_case("no") })
+            .collect(),
     };
     let overrides: Vec<Option<f64>> = m.events.iter().map(|e| w.prob_overrides.get(&e.market_id).copied()).collect();
     let horizon = w.horizon_days.unwrap_or(m.horizon_days);
@@ -502,6 +538,7 @@ fn model_inputs(model: JsValue, what_if: Option<JsValue>) -> Result<(SimInput, I
         seed: inp.seed,
         student_t_df: inp.student_t_df,
         gamma: inp.gamma,
+        exit_ratio: inp.exit_ratio.clone(),
         market_ids: m.events.iter().map(|e| e.market_id.clone()).collect(),
         questions: m.events.iter().map(|e| e.question.clone()).collect(),
     };

@@ -1,7 +1,7 @@
 // One plan step (Pen v3 / Decision Card n6QIzs): image strip (event painting, or a logo pair for a rebalance) with kind
 // + "30% LIKELY" chips, serif title, mono caption, a PAY -> GET box, BAD CASE now/after bars, "+$3,584 BETTER", actions.
 import { memo } from 'react'
-import { ArrowRightIcon, ArrowsLeftRightIcon, ShieldCheckIcon, TrendUpIcon } from '@phosphor-icons/react'
+import { ArrowRightIcon, ArrowsLeftRightIcon, ShieldCheckIcon, SparkleIcon, TrendUpIcon } from '@phosphor-icons/react'
 import type { PlanStep } from '@/lib/types'
 import { usd } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -22,6 +22,11 @@ export interface DecisionCardProps {
 
 /** The default `onReview` (ui store): protection opens the ticket for the step's event, a rebalance its sheet. */
 export const useStepReview = () => reviewStep
+
+/** Gain steps (a positive-EV bet, cash into a holding, a locked gain): judged by what they add on average. */
+const isGainStep = (step: PlanStep) => step.kind === 'bet' || step.kind === 'add' || step.kind === 'gain'
+
+const KIND_LABEL: Record<PlanStep['kind'], string> = { protect: 'Protect', rebalance: 'Rebalance', bet: 'Upside', add: 'Add', gain: 'Upside' }
 
 /** Chance the step's protection pays: the event's YES odds, or NO's when the cover is on NO. */
 export function payChance(step: PlanStep): number | null {
@@ -50,7 +55,9 @@ function BadBar({ k, v, scale, tone, i }: { k: string; v: number; scale: number;
 }
 
 export const DecisionCard = memo(function DecisionCard({ step, onReview, onDismiss, scaleUsd, className }: DecisionCardProps) {
-  const rebalance = step.kind === 'rebalance'
+  const add = step.kind === 'add'
+  const rebalance = step.kind === 'rebalance' || add
+  const gainStep = isGainStep(step)
   const chance = payChance(step)
   const scale = Math.max(1, Math.abs(scaleUsd ?? step.before.bad_case_usd), Math.abs(step.after.bad_case_usd))
   const into = step.trade?.into ?? step.symbols[1] ?? 'USDC'
@@ -62,7 +69,7 @@ export const DecisionCard = memo(function DecisionCard({ step, onReview, onDismi
           <div className="flex h-full items-center justify-center gap-5" style={{ background: 'radial-gradient(70% 120% at 50% 30%, #2A2219 0%, #161514 100%)' }}>
             <AssetLogo symbol={from} size={52} />
             <ArrowRightIcon className="size-5 text-[#A9A49B]" />
-            <AssetLogo symbol={into} assetClass="stablecoin" size={52} />
+            <AssetLogo symbol={into} assetClass={add ? undefined : 'stablecoin'} size={52} />
           </div>
         ) : (
           <>
@@ -72,8 +79,8 @@ export const DecisionCard = memo(function DecisionCard({ step, onReview, onDismi
         )}
         <div className="absolute inset-x-3 top-3 flex items-start justify-between gap-2">
           <Chip>
-            {rebalance ? <ArrowsLeftRightIcon className="size-3" /> : <ShieldCheckIcon className="size-3" />}
-            {rebalance ? 'Rebalance' : 'Protect'}
+            {rebalance ? <ArrowsLeftRightIcon className="size-3" /> : gainStep ? <SparkleIcon className="size-3" /> : <ShieldCheckIcon className="size-3" />}
+            {KIND_LABEL[step.kind] ?? 'Step'}
           </Chip>
           {chance != null && <Chip className="text-text-light">{Math.round(chance * 100)}% likely</Chip>}
         </div>
@@ -87,7 +94,7 @@ export const DecisionCard = memo(function DecisionCard({ step, onReview, onDismi
 
         <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 rounded-[10px] border border-[#2A2724] bg-[#121110] px-4 py-3">
           <div className="min-w-0">
-            <div className="truncate font-mono text-[9px] tracking-[0.1em] text-[#8C8880] uppercase">{rebalance ? `Sell ${from}` : 'You pay'}</div>
+            <div className="truncate font-mono text-[9px] tracking-[0.1em] text-[#8C8880] uppercase">{rebalance ? `${add ? 'From' : 'Sell'} ${from}` : 'You pay'}</div>
             <div className="tabular mt-1 truncate font-display text-[23px] leading-none text-text-light">{usd(rebalance ? (step.trade?.amount_usd ?? 0) : step.cost_usd)}</div>
           </div>
           <ArrowRightIcon className="size-4 text-[#8C8880]" />
@@ -106,7 +113,7 @@ export const DecisionCard = memo(function DecisionCard({ step, onReview, onDismi
         <div className="mt-auto flex items-center gap-2 pt-1">
           <span className="inline-flex items-center gap-1.5 rounded-[6px] bg-[#1A2219] px-2 py-1.5 font-mono text-[10px] tracking-[0.08em] text-up">
             <TrendUpIcon className="size-3" />
-            {usd(step.gain_usd, { sign: true })} BETTER
+            {gainStep ? `${usd(step.expected_gain_usd ?? 0, { sign: true })} ON AVERAGE` : `${usd(step.gain_usd, { sign: true })} BETTER`}
           </span>
           <span className="flex-1" />
           {onDismiss && (

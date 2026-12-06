@@ -157,6 +157,10 @@ SYNONYMS: dict[str, list[str]] = {
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9&\.]*")
 
 
+EXTRA_TTL_S = 600.0  # an on-demand market's details; its live price comes from `get`'s quote path anyway
+EXTRA_MISS_TTL_S = 120.0
+EXTRA_TIMEOUT_S = 6.0
+
 def _stem(t: str) -> str:
     t = t.strip(".")
     if len(t) > 4 and t.endswith("ies"):
@@ -236,6 +240,9 @@ class MarketIndexImpl:
         self._qvecs_loaded = False
         self._qvecs_saved_at = 0.0
         self._quotes: dict[str, tuple[float, Market]] = {}
+        # markets outside the loaded pages, fetched on demand by id (links, held positions): id -> (when, market|None)
+        self._extra: dict[str, tuple[float, Market | None]] = {}
+        self._extra_tasks: dict[str, asyncio.Task] = {}
         self._searches: dict[tuple[str, int], tuple[float, list[str]]] = {}
         self._explore_pool: tuple[int, float, list[Market]] | None = None
         self._inflight: asyncio.Task | None = None
@@ -761,11 +768,40 @@ class MarketIndexImpl:
             counts[normalize_category(m.category)] += 1
         return [{"key": k, "label": CATEGORY_LABELS[k], "count": counts[k]} for k in CATEGORY_KEYS]
 
+    async def _fetch_extra(self, market_id: str) -> Market | None:
+        """A market the loaded pages miss (low recent volume, deep in an event), straight from its venue."""
+        hit = self._extra.get(market_id)
+        if hit and time.monotonic() - hit[0] < (EXTRA_TTL_S if hit[1] else EXTRA_MISS_TTL_S):
+            return hit[1]
+        venue, _, native = market_id.partition(":")
+        provider = self.providers.get(venue)
+        fetch_one = getattr(provider, "fetch_one", None)
+        if fetch_one is None or not native:
+            return None
+        task = self._extra_tasks.get(market_id)
+        if task is None:  # concurrent lookups of one id share a single venue call
+            task = asyncio.ensure_future(fetch_one(native))
+            self._extra_tasks[market_id] = task
+        try:
+            m = await asyncio.wait_for(asyncio.shield(task), EXTRA_TIMEOUT_S)
+        except Exception:  # noqa: BLE001 - timeouts and venue errors read as "not found" for now
+            return None
+        finally:
+            if task.done():
+                self._extra_tasks.pop(market_id, None)
+        if m is not None:
+            m = self._normalize(m)
+            if venue == "polymarket":
+                await self.jupiter.lookup(native)  # tradable on Solana? the Jupiter listing is partial
+            m = self._with_tradable(m)
+        self._extra[market_id] = (time.monotonic(), m)
+        return m
+
     async def get(self, market_id: str) -> Market | None:
         await self._ensure_loaded()
         m = self._by_id.get(market_id)
         if m is None:
-            return None
+            return await self._fetch_extra(market_id)
         hit = self._quotes.get(market_id)
         if hit and time.monotonic() - hit[0] < QUOTE_TTL_S:
             return hit[1]
@@ -781,8 +817,11 @@ class MarketIndexImpl:
         return out
 
     def get_cached(self, market_id: str) -> Market | None:
-        """Indexed market without a network round trip (None when unknown)."""
-        return self._by_id.get(market_id)
+        """Indexed (or already fetched on demand) market without a network round trip (None when unknown)."""
+        m = self._by_id.get(market_id)
+        if m is None and (hit := self._extra.get(market_id)):
+            m = hit[1]
+        return m
 
     async def history(self, market_id: str, interval: str = "1w") -> list[PricePoint]:
         venue, _, native = market_id.partition(":")

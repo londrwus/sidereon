@@ -92,7 +92,7 @@ function HistogramImpl({ sim, grid, height = 220, baselineP5, showMarkers = fals
   const markers = showMarkers && !compact
     ? [
         { key: 'p5', label: 'BAD CASE', v: sim.percentiles.p5, color: '#D9775C' },
-        { key: 'p50', label: 'MOST LIKELY', v: sim.percentiles.p50, color: '#E3C79A' },
+        { key: 'p50', label: 'EXPECTED', v: sim.expected_usd, color: '#E3C79A' },
         { key: 'p95', label: 'GOOD CASE', v: sim.percentiles.p95, color: '#8FBF8A' },
       ]
     : []

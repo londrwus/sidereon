@@ -69,7 +69,7 @@ def _json_list(v) -> list:
 class PolymarketProvider:
     venue = "polymarket"
 
-    def __init__(self, http: httpx.AsyncClient, max_pages: int = 10) -> None:
+    def __init__(self, http: httpx.AsyncClient, max_pages: int = 21) -> None:  # Gamma rejects offset >= 2100 (422)
         self._http = http
         self._max_pages = max_pages
         self._tokens: dict[str, str] = {}  # gamma market id -> YES token id
@@ -91,6 +91,12 @@ class PolymarketProvider:
         }
         try:
             data = await self._get(f"{GAMMA}/events", params)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 422:  # past Gamma's deepest offset: the listing simply ends here
+                log.info("polymarket events offset=%s is past the listing's end", offset)
+            else:
+                log.warning("polymarket events offset=%s failed: %s", offset, exc)
+            return []
         except (httpx.HTTPError, ValueError) as exc:
             log.warning("polymarket events offset=%s failed: %s", offset, exc)
             return []
@@ -110,6 +116,33 @@ class PolymarketProvider:
                         out.append(m)
         out.sort(key=lambda m: m.volume_24h_usd, reverse=True)
         return out[:limit]
+
+    async def fetch_one(self, native_id: str) -> Market | None:
+        """One market by Gamma id, built like an indexed one (its event's tags, category, siblings), for markets
+        outside the top-volume pages the index loads. None when unknown, closed or not tradable on the order book."""
+        try:
+            rows = await self._get(f"{GAMMA}/markets", {"id": native_id})
+            m = rows[0] if isinstance(rows, list) and rows else None
+            if not m or str(m.get("id")) != str(native_id):
+                return None
+            ev_id = ((m.get("events") or [{}])[0] or {}).get("id")
+            ev = await self._get(f"{GAMMA}/events/{ev_id}") if ev_id is not None else {}
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            log.info("polymarket market %s lookup failed: %s", native_id, exc)
+            return None
+        ev = ev if isinstance(ev, dict) else {}
+        if not m.get("active") or m.get("closed"):
+            return None
+        full = next((x for x in ev.get("markets") or [] if str(x.get("id")) == str(native_id)), m)
+        tags = [t.get("label") or t.get("slug") for t in ev.get("tags") or [] if isinstance(t, dict)]
+        slugs = [t.get("slug") for t in ev.get("tags") or [] if isinstance(t, dict)]
+        category = pick_category([*(s or "" for s in slugs), *(t or "" for t in tags)]) or "other"
+        try:
+            return self._to_market({**m, **full}, ev or (m.get("events") or [{}])[0], tags, category,
+                                   len(ev.get("markets") or []) > 1, datetime.now(UTC))
+        except Exception:
+            log.info("polymarket market %s malformed", native_id, exc_info=True)
+            return None
 
     def _event_markets(self, ev: dict, now: datetime) -> list[Market]:
         raw = [
@@ -309,6 +342,24 @@ class JupiterTradableIndex:
         if native_id in self._closed or self._complete:
             return False
         return None
+
+    async def lookup(self, native_id: str) -> bool | None:
+        """Point check of one market on Jupiter (the listing is partial); records the verdict. None if unreachable."""
+        known = self.known(native_id)
+        if known is not None:
+            return known
+        try:
+            async with jupiter_throttle:
+                r = await self._http.get(f"{JUP_PREDICTION}/markets/POLY-{native_id}", timeout=10.0)
+            if r.status_code == 404:
+                self.mark(native_id, False)
+                return False
+            r.raise_for_status()
+            open_ = (r.json() or {}).get("status") in (None, "open")
+        except (httpx.HTTPError, ValueError):
+            return None
+        self.mark(native_id, open_)
+        return open_
 
     def mark(self, native_id: str, open_: bool) -> None:
         if open_:

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { AnimatePresence } from 'motion/react'
 import { ArrowUpRightIcon, ArrowsClockwiseIcon, InfoIcon, PlusIcon, TrashIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog'
-import { prob, relativeTime, shortAddress, usd } from '@/lib/format'
+import { prob, relativeTime, shortAddress, usdAmount } from '@/lib/format'
 import { explorerAddress } from '@/lib/solana-lite'
 import type { Account } from '@/lib/types'
 import { ConnectOptions } from '../components/ConnectOptions'
@@ -15,7 +15,7 @@ import { AccountsStack } from '../components/v3/AccountsStack'
 import { usePortfolio } from '../store/portfolio'
 import { EASE, Orbit, Reveal, Stagger, StaggerItem, Ticker, useFlash } from '../motion'
 
-const fmtUsd = (v: number) => usd(v)
+const fmtUsd = (v: number) => usdAmount(v)
 
 function ProviderIcon({ a }: { a: Account }) {
   // wallet-extension accounts are labelled by their wallet (Phantom, Solflare, ...): show that logo first
@@ -94,7 +94,7 @@ function AccountRow({ a, i, total, onRemove }: { a: Account; i: number; total: n
       <div className="flex items-center justify-between gap-4 pl-14 sm:justify-end sm:pl-0">
         <div className="text-left sm:text-right">
           <div ref={valueRef} className="w-fit font-mono text-[14px] text-text-light tabular sm:ml-auto">
-            {usd(a.value_usd)}
+            {usdAmount(a.value_usd)}
           </div>
           <div className="font-mono text-[11px] text-[#6B6862]">{total > 0 ? prob(a.value_usd / total) : '—'} of total</div>
         </div>

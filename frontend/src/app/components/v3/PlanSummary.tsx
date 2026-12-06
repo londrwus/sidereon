@@ -20,6 +20,7 @@ const BG = 'radial-gradient(90% 70% at 85% 0%, rgba(198,154,91,0.20), rgba(22,21
 
 /** Short row label: "Recession cover", "AI-stock crash cover", "Trim NVDA → USDC". */
 export function stepLabel(s: PlanStep): string {
+  if (s.kind === 'bet' || s.kind === 'add' || s.kind === 'gain') return s.title
   if (s.kind === 'rebalance') return `Trim ${s.trade?.symbol ?? s.symbol ?? ''} → ${s.trade?.into ?? 'USDC'}`
   const what = s.title.replace(/^cover\s+(an?\s+|the\s+)?/i, '').replace(/^(\d{4})\s+/, '')
   const cap = what.charAt(0).toUpperCase() + what.slice(1)
@@ -29,6 +30,7 @@ export function stepLabel(s: PlanStep): string {
 /** Thumbnail for a step row: the event painting (protect) or the asset logo (rebalance). */
 export function StepThumb({ step, size = 28 }: { step: PlanStep; size?: number }) {
   if (step.kind === 'rebalance') return <AssetLogo symbol={step.trade?.symbol ?? step.symbol ?? step.symbols[0] ?? '?'} size={size} />
+  if (step.kind === 'add') return <AssetLogo symbol={step.trade?.into ?? step.symbol ?? step.symbols[0] ?? '?'} size={size} />
   return <MarketThumb market={{ id: step.market_id ?? step.id, image: step.image ?? null, category: step.category ?? null }} size={size} className="rounded-md" />
 }
 
@@ -150,7 +152,9 @@ export function PlanSummary({ plan, steps, loading, onReview, onStep, ctaLabel =
 
   const scale = Math.max(1, Math.abs(plan.baseline.bad_case_usd))
   const empty = steps.length === 0
-  const gain = empty ? 0 : plan.gain_usd
+  // a plan of gain steps only (bets, adds) leaves the bad case where it is: its headline number is what it adds on average
+  const upside = !empty && plan.gain_usd <= 0 && (plan.expected_gain_usd ?? 0) > 0
+  const gain = empty ? 0 : upside ? (plan.expected_gain_usd ?? 0) : plan.gain_usd
   // 'fine' (most days): nothing urgent, the steps are optional small improvements
   const calm = empty || plan.verdict === 'fine'
   const marginals = empty ? [] : stackMarginals(plan, steps)
@@ -182,7 +186,7 @@ export function PlanSummary({ plan, steps, loading, onReview, onStep, ctaLabel =
           <Ticker value={gain} format={fmtGain} memoryKey="v3-plan-gain" className="font-display text-[40px] leading-none text-up tabular" />
         )}
         <span className="mt-1 font-mono text-[10px] tracking-[0.08em] text-text-dim uppercase">
-          {empty ? 'Your bad case is covered' : calm ? `Optional · ${fmtGain(gain)} better bad case` : 'Better bad case'}
+          {empty ? 'Your bad case is covered' : calm ? `Optional · ${fmtGain(gain)} ${upside ? 'more on average' : 'better bad case'}` : upside ? 'More on average' : 'Better bad case'}
         </span>
         {!calm && plan.headline && <span className="max-w-[62%] text-[13px] leading-snug text-[#D6D1C9]">{plan.headline}</span>}
       </div>

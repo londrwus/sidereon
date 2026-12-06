@@ -160,7 +160,8 @@ def test_polymarket_parsing_and_history():
             assert [m.id for m in ms] == ["polymarket:11"]  # closed market dropped
             m = ms[0]
             assert m.prob_yes == pytest.approx(0.62) and m.spread == pytest.approx(0.02)
-            assert m.prob_adj < m.prob_yes or m.prob_adj > m.prob_yes  # 40 days out -> mild correction
+            # the fitted calibration (identity since the 2026 out-of-sample check) never leaves the quoted band
+            assert 0.61 - 1e-9 <= m.prob_adj <= 0.63 + 1e-9
             assert m.url == "https://polymarket.com/event/fed-decision-in-december/fed-cut-25"
             assert m.category == "economy" and "fed" in m.tags
             assert [o.name for o in m.outcomes] == ["Yes", "No"]
@@ -243,6 +244,10 @@ def test_index_search_trending_and_speed(tmp_path):
         assert "polymarket:4" not in [m.id for m in trending]  # sports excluded by default
         assert (await idx.trending(5, "sports"))[0].id == "polymarket:4"
         assert (await idx.get("polymarket:2")).question.startswith("Will Bitcoin")
+        async def unknown(native_id):
+            return None
+
+        idx.polymarket.fetch_one = unknown  # the venue fallback stays offline here (tests/test_market_lookup.py)
         assert await idx.get("polymarket:nope") is None
         await idx.search("warm up")
         t = time.perf_counter()

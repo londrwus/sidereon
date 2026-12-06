@@ -69,11 +69,11 @@ export function useExplore(q: Query) {
   return { data, loading: !data && !error, error }
 }
 
-/** Live market count: the backend's index size, else the explore total. */
+/** Live market count = what Explore actually lists (open, undecided, no duplicate twins, two outcomes per event),
+ * not the raw index size (which also holds decided markets and every rung of a ladder). */
 export function useLiveCount(): number | null {
-  const indexed = useBackend((s) => s.health?.markets_indexed)
   const { data } = useExplore({ sort: 'trending', limit: 4 })
-  return indexed || data?.total || null
+  return data?.total || null
 }
 
 // ------------------------------------------------------------------------------------------------ tape

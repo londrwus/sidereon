@@ -5,10 +5,10 @@ import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type CSSPr
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { motion } from 'motion/react'
 import { ArrowRightIcon, CaretDownIcon, ClockCounterClockwiseIcon } from '@phosphor-icons/react'
-import { PROVIDER_LABEL, pct, prob, relativeTime, usd } from '@/lib/format'
+import { PROVIDER_LABEL, pct, prob, relativeTime, usd, usdAmount } from '@/lib/format'
 import type { Account, Holding, HistoryRange, Portfolio as P, PlanStep } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { holdingRisks, shortQuestion } from '../derive'
+import { betLine, equityOf, holdingRisks, isPerp, perpLine, pnlShare, shortQuestion, userMove } from '../derive'
 import { BigMoney, EmptyState, GhostButton, useNarrow } from '../components/kit'
 import { groupOf, type AllocKey } from '../components/v2/alloc'
 import { AssetLogo, venueLogo } from '../components/v2/AssetLogo'
@@ -25,7 +25,7 @@ import { ComingUp } from '../components/v3/ComingUp'
 import { AccountsStack } from '../components/v3/AccountsStack'
 import { WhatChanged } from '../components/v3/WhatChanged'
 import { useMonitorChanges } from '../store/monitor'
-import { timelineEvents, useForecast, type Horizons } from '../hooks/useForecast'
+import { expectedOf, timelineEvents, useForecast, type Horizons } from '../hooks/useForecast'
 import { usePortfolioKey } from '../hooks/useWhatIf'
 import { personaName, usePortfolio } from '../store/portfolio'
 import { ForYouCard } from '../components/ForYou'
@@ -61,12 +61,26 @@ const useMd = () => !useNarrow(767)
 // Ticker formatters (run per frame while a number counts: keep them cheap, Intl formatters are cached in lib/format)
 const fmtSignedCents = (v: number) => usd(v, { sign: true, cents: true })
 const fmtNegUsd = (v: number) => usd(-Math.abs(v))
+const fmtSignedUsd = (v: number) => usd(v, { sign: true })
 const fmtPctInt = (v: number) => `${Math.round(v)}%`
 /** Literal classes so Tailwind emits them: CSS stagger index for components that only take a className. */
 const I_VAR = ['[--i:0]', '[--i:1]', '[--i:2]', '[--i:3]'] as const
 
 /** change_24h_pct is in percent (1.66 = +1.66%). */
 const chg = (h: Holding) => (h.change_24h_pct ?? 0) / 100
+
+/** "−$2.34 · −42%": gain or loss since the user got in (bets: vs cost; perps: vs the collateral put in). */
+function pnlLabel(h: Holding): string | null {
+  if (h.pnl_usd == null) return null
+  const share = pnlShare(h)
+  return usdAmount(h.pnl_usd, { sign: true }) + (share != null ? ` · ${pct(share, { sign: true, digits: 0 })}` : '')
+}
+
+/** The 24h cell's hover: for a short, say why a rising price shows red. */
+function moveTitle(h: Holding): string | undefined {
+  if (!isPerp(h) || h.quantity >= 0 || h.change_24h_pct == null) return undefined
+  return `Price ${pct(chg(h), { sign: true })} in 24h. You are short, so a rise costs you and a fall pays you.`
+}
 
 function Card({ className, children }: { className?: string; children: ReactNode }) {
   return <section className={cn('rounded-xl border border-[#2A2724] bg-[#161514]', className)}>{children}</section>
@@ -98,7 +112,8 @@ function greeting() {
 
 function accountKind(a: Account): string {
   if (a.provider === 'solana') return `Solana wallet · ${a.address ? 'live' : 'synced'}`
-  if (a.provider === 'polymarket') return 'Prediction market · live'
+  if (a.provider === 'polymarket' || a.provider === 'jupiter') return 'Prediction market · live'
+  if (a.provider === 'phoenix') return 'Perps · live'
   if (a.provider === 'trading212') return 'Broker · API key'
   if (a.provider === 'ibkr') return 'Broker · CSV import'
   if (a.provider === 'evm') return 'EVM wallet · live'
@@ -228,10 +243,9 @@ function NetWorth({ p }: { p: P }) {
   const coverage = useCoverage()
   const start = f.start ?? p.total_value_usd
   const last = f.base[f.base.length - 1] ?? null
-  const pins = useMemo(() => {
-    const max = CONE[h][3]
-    return timelineEvents(events).filter((e) => e.days_away != null && e.days_away >= 0 && e.days_away <= max)
-  }, [events, h])
+  // every upcoming event: the cone keeps the biggest ones spread across its width (not just the soonest, which on 1Y
+  // all land in the first weeks and stack into one pin) and parks the ones decided after the horizon at its edge
+  const pins = useMemo(() => timelineEvents(events, Infinity).filter((e) => e.days_away != null && e.days_away >= 0), [events])
   const first = monthHistory[0]?.value_usd
   const monthCh = first != null ? p.total_value_usd - first : null
   const todayPct = p.change_24h_pct / 100
@@ -239,8 +253,9 @@ function NetWorth({ p }: { p: P }) {
   const firstVisit = useFirstVisit('today-money')
   const countFrom = firstVisit ? undefined : false
   const ready = !!last
-  const likelyPct = last ? last.p50 / start - 1 : 0
+  const expectedPct = last ? expectedOf(last) / start - 1 : 0
   const bad = last ? last.p5 - start : 0
+  const good = last ? last.p95 - start : 0
   const cone = (height: number, compact?: boolean) => (
     <Reveal ready={ready} skeleton={<Skeleton className="w-full" style={{ height }} />}>
       <ForecastCone base={f.base} start={start} history={history} events={pins} height={height} compact={compact} onEvent={(e) => navigate(explorePath(e.market_id))} />
@@ -271,16 +286,19 @@ function NetWorth({ p }: { p: P }) {
           </div>
         </div>
         {cone(262)}
-        <div className="grid grid-cols-3 gap-x-5 gap-y-4 border-t border-[#2A2724] pt-5 md:grid-cols-5 lg:grid-cols-3 xl:grid-cols-5">
-          <StatCell label={`Likely ${IN_WORD[h]}`}>
+        <div className="grid grid-cols-3 gap-x-5 gap-y-4 border-t border-[#2A2724] pt-5 md:grid-cols-6 lg:grid-cols-3 xl:grid-cols-6">
+          <StatCell label={`Expected ${IN_WORD[h]}`}>
             {last ? (
               <>
-                <Ticker value={last.p50} format={fmtUsd} memoryKey="today-likely" duration={DUR.data * 0.6} />
-                &nbsp;&nbsp;<Signed v={likelyPct}>{`${likelyPct >= 0 ? '▲' : '▼'}${Math.abs(likelyPct * 100).toFixed(1)}%`}</Signed>
+                <Ticker value={expectedOf(last)} format={fmtUsd} memoryKey="today-expected" duration={DUR.data * 0.6} />
+                &nbsp;&nbsp;<Signed v={expectedPct}>{`${expectedPct >= 0 ? '▲' : '▼'}${Math.abs(expectedPct * 100).toFixed(1)}%`}</Signed>
               </>
             ) : (
               <Skeleton className="mt-0.5 h-3.5 w-28" />
             )}
+          </StatCell>
+          <StatCell label="Good case · 1 in 20">
+            {last ? <Ticker value={good} format={fmtSignedUsd} memoryKey="today-good" duration={DUR.data * 0.6} className="text-up" /> : <Skeleton className="mt-0.5 h-3.5 w-20" />}
           </StatCell>
           <StatCell label="Bad case · 1 in 20">
             {last ? <Ticker value={Math.abs(bad)} format={fmtNegUsd} memoryKey="today-bad" duration={DUR.data * 0.6} className="text-down" /> : <Skeleton className="mt-0.5 h-3.5 w-20" />}
@@ -321,10 +339,11 @@ function NetWorth({ p }: { p: P }) {
       </div>
       <div className="-mx-1">{cone(150, true)}</div>
       <HorizonTabs value={h} onChange={setH} />
-      <div className="grid grid-cols-3 gap-4 border-y border-[#2A2724] py-4">
+      <div className="grid grid-cols-4 gap-3 border-y border-[#2A2724] py-4">
         {(
           [
-            ['Likely', last ? fmtCompact(last.p50) : null, 'text-text-light'],
+            ['Expected', last ? fmtCompact(expectedOf(last)) : null, 'text-text-light'],
+            ['Good case', last ? `+${fmtCompact(Math.max(good, 0))}` : null, 'text-up'],
             ['Bad case', last ? fmtLossCompact(bad) : null, 'text-down'],
             ['−10%', last ? `${Math.round(last.prob_loss_10pct * 100)}%` : null, 'text-text-light'],
           ] as const
@@ -491,7 +510,7 @@ function Accounts({ p }: { p: P }) {
                 </span>
               </span>
               <FlashNum value={a.value_usd} className="font-mono text-[13px] text-text-light tabular">
-                {usd(a.value_usd)}
+                {usdAmount(a.value_usd)}
               </FlashNum>
             </Link>
           </li>
@@ -569,7 +588,7 @@ function Holdings({ p }: { p: P }) {
       bar: on,
     }
   }
-  const rows = p.holdings.filter((h) => tab === 'all' || groupOf(h.asset_class) === tab).sort((a, b) => b.value_usd - a.value_usd)
+  const rows = p.holdings.filter((h) => tab === 'all' || groupOf(h.asset_class) === tab).sort((a, b) => equityOf(b) - equityOf(a))
   const shown = all ? rows : rows.slice(0, 8)
   const accountName = (id: string) => p.accounts.find((a) => a.id === id)?.label ?? ''
 
@@ -640,6 +659,9 @@ function Holdings({ p }: { p: P }) {
                 const r = risks.get(h.id)
                 const ra = rowAnim(i)
                 const pred = h.asset_class === 'prediction'
+                const perp = isPerp(h)
+                const eq = equityOf(h)
+                const pnl = pnlLabel(h)
                 const top = r?.top?.event.market
                 const clickable = !!(h.market_id || top)
                 return (
@@ -666,8 +688,8 @@ function Holdings({ p }: { p: P }) {
                               </>
                             )}
                           </div>
-                          <div className="truncate text-[12px] text-text-dim">
-                            {pred ? `${Math.round(h.quantity).toLocaleString('en-US')} shares` : h.name} · {accountName(h.account_id)}
+                          <div className="truncate text-[12px] text-text-dim" title={pred || perp ? h.name : undefined}>
+                            {pred ? betLine(h) : perp ? perpLine(h) : h.name} · {accountName(h.account_id)}
                           </div>
                         </div>
                       </div>
@@ -675,14 +697,19 @@ function Holdings({ p }: { p: P }) {
                     <td className="py-2.5 text-right font-mono text-[12.5px] text-[#D6D1C9] tabular">
                       <FlashNum value={h.price_usd}>{priceLabel(h)}</FlashNum>
                     </td>
-                    <td className="py-2.5 text-right font-mono text-[12.5px]">
-                      {h.change_24h_pct == null ? <span className="text-text-dim">—</span> : <Signed v={Math.round(chg(h) * 1000)}>{pct(chg(h), { sign: true })}</Signed>}
+                    <td className="py-2.5 text-right font-mono text-[12.5px]" title={moveTitle(h)}>
+                      {h.change_24h_pct == null ? <span className="text-text-dim">—</span> : <Signed v={Math.round(userMove(h) * 1000)}>{pct(chg(h), { sign: true })}</Signed>}
                     </td>
                     <td className="py-2.5 pl-4">
-                      <DayBar v={chg(h)} i={i >= 8 ? i - 8 : i} anim={ra.bar} />
+                      <DayBar v={userMove(h)} i={i >= 8 ? i - 8 : i} anim={ra.bar} />
                     </td>
                     <td className="py-2.5 text-right font-mono text-[13px] text-text-light tabular">
-                      <FlashNum value={h.value_usd}>{usd(h.value_usd)}</FlashNum>
+                      <FlashNum value={eq}>{usdAmount(eq)}</FlashNum>
+                      {pnl && (
+                        <Signed v={h.pnl_usd ?? 0} className="block text-[11px]">
+                          <span title={pred ? 'Gain or loss vs what you paid' : 'Gain or loss since you opened it'}>{pnl}</span>
+                        </Signed>
+                      )}
                     </td>
                     <td className="py-2.5 text-right font-mono text-[12.5px] text-text-dim tabular">{h.weight < 0.01 ? '<1%' : `${Math.round(h.weight * 100)}%`}</td>
                     <td className="py-2.5 pl-5">
@@ -723,15 +750,21 @@ function Holdings({ p }: { p: P }) {
                   {h.asset_class === 'prediction' ? h.name : h.symbol}
                   {isSolanaStock(h) && <OnSolanaChip />}
                 </div>
-                <div className="truncate text-[12px] text-text-dim">{h.asset_class === 'prediction' ? `${h.symbol} · ${accountName(h.account_id)}` : h.name}</div>
+                <div className="truncate text-[12px] text-text-dim">{h.asset_class === 'prediction' ? betLine(h) : isPerp(h) ? perpLine(h) : h.name}</div>
               </div>
               <div className="text-right">
-                <FlashNum value={h.value_usd} className="block font-mono text-[13px] text-text-light tabular">
-                  {usd(h.value_usd)}
+                <FlashNum value={equityOf(h)} className="block font-mono text-[13px] text-text-light tabular">
+                  {usdAmount(equityOf(h))}
                 </FlashNum>
-                <Signed v={Math.round(chg(h) * 1000)} className="font-mono text-[11.5px]">
-                  {h.change_24h_pct == null ? '—' : pct(chg(h), { sign: true })}
-                </Signed>
+                {pnlLabel(h) ? (
+                  <Signed v={h.pnl_usd ?? 0} className="font-mono text-[11.5px]">
+                    {pnlLabel(h)}
+                  </Signed>
+                ) : (
+                  <Signed v={Math.round(userMove(h) * 1000)} className="font-mono text-[11.5px]">
+                    {h.change_24h_pct == null ? '—' : pct(chg(h), { sign: true })}
+                  </Signed>
+                )}
               </div>
             </li>
           ))}

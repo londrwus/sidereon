@@ -162,6 +162,29 @@ class KalshiProvider:
         boosted.sort(key=lambda m: (m.volume_24h_usd, m.liquidity_usd), reverse=True)
         return (boosted + rest)[:limit]
 
+    async def fetch_one(self, ticker: str) -> Market | None:
+        """One market by ticker, built like an indexed one (event, series, category), for markets outside the pages
+        the index loads. None when unknown or no longer open."""
+        try:
+            m = (await self._get(f"/markets/{ticker}")).get("market") or {}
+            ev_ticker = m.get("event_ticker")
+            ev = ((await self._get(f"/events/{ev_ticker}", {"with_nested_markets": "true"})).get("event") or {}
+                  if ev_ticker else {})
+        except (httpx.HTTPError, ValueError) as exc:
+            log.info("kalshi market %s lookup failed: %s", ticker, exc)
+            return None
+        if not m.get("ticker") or m.get("status") not in ("active", "open"):
+            return None
+        cat_label = ev.get("category") or ""
+        siblings = ev.get("markets") or [m]
+        series = ev.get("series_ticker") or (ev.get("event_ticker") or ticker).split("-")[0]
+        try:
+            return self._to_market(m, ev, series, pick_category([cat_label]) or "other", cat_label,
+                                   Counter(x.get("title") for x in siblings), datetime.now(UTC))
+        except Exception:
+            log.info("kalshi market %s malformed", ticker, exc_info=True)
+            return None
+
     def _event_markets(self, ev: dict, now: datetime) -> list[Market]:
         cat_label = ev.get("category") or ""
         if cat_label in SKIP_CATEGORIES:

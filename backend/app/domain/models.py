@@ -9,6 +9,7 @@ AssetClass = Literal["equity", "etf", "crypto", "stablecoin", "cash", "predictio
 Provider = Literal[
     "solana", "trading212", "ibkr", "csv", "coingecko", "evm", "manual", "demo", "polymarket",
     "alpaca", "tradier", "etoro", "bitcoin", "binance", "coinbase", "kraken", "okx", "bybit", "phoenix",
+    "jupiter",
 ]
 Venue = Literal["polymarket", "kalshi", "dflow", "jupiter", "phoenix", "world"]
 Severity = Literal["low", "moderate", "high"]
@@ -45,6 +46,13 @@ class Holding(BaseModel):
     logo_url: str | None = None
     source: Provider
     market_id: str | None = None  # prediction positions: the indexed market ("polymarket:<id>") the shares belong to
+    # What you own of it, in USD: value_usd except for perps, whose value_usd is the exposure (negative for a short)
+    # while their collateral sits in cash_usd. Weights are shares of the summed equity.
+    equity_usd: float | None = None
+    entry_price_usd: float | None = None  # average cost per unit, fees included
+    pnl_usd: float | None = None  # quantity x (price - entry)
+    exit_price_usd: float | None = None  # perps: closes automatically here (stop-loss, else liquidation)
+    opened_at: datetime | None = None
 
 
 class Portfolio(BaseModel):
@@ -370,9 +378,12 @@ class PlanTrade(BaseModel):
 
 
 class PlanStep(BaseModel):
-    id: str  # "protect:<market_id>" | "rebalance:<symbol>"
+    id: str  # "protect:<market_id>" | "rebalance:<symbol>" | "bet:<market_id>:<side>" | "add:<symbol>" | plug-in ids
     rank: int
-    kind: Literal["protect", "rebalance"]
+    # protect / rebalance cut the bad case; bet (a positive-EV outcome position), add (cash into a holding) and gain
+    # (a plug-in's step: locked arbitrage, yield) raise expected value and are kept only when the certainty
+    # equivalent says the extra risk is worth it at this portfolio's size
+    kind: Literal["protect", "rebalance", "bet", "add", "gain"]
     title: str
     caption: str
     image: str | None = None
@@ -399,6 +410,7 @@ class PlanStep(BaseModel):
     stack_ce_gain_usd: float | None = None  # certainty-equivalent gain of the stack up to and including this step
     stack_bad_case_usd: float | None = None  # bad case (p5 - start) with the stack up to and including this step
     materiality: Materiality | None = None  # protect steps: how much the covered event matters
+    expected_gain_usd: float | None = None  # change in the expected end value this step adds to the stack before it
 
 
 class PlanStackPoint(BaseModel):
@@ -428,6 +440,7 @@ class PlanResponse(BaseModel):
     stack: list[PlanStackPoint] = Field(default_factory=list)  # cumulative points: the start, then after each step
     verdict: Literal["act", "fine"] = "fine"  # 'act' when any step clears the bar
     headline: str = ""  # "Nothing urgent. Your plan is in good shape." | "3 small steps, $1.2k better bad case"
+    expected_gain_usd: float | None = None  # change in the expected end value of all steps together
 
 
 RuleAction = Literal["notify", "prepare_protection"]

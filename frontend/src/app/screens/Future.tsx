@@ -20,7 +20,7 @@ import { BeliefComposer, type BeliefChip } from '../components/v3/BeliefComposer
 import { ForecastCone } from '../components/v3/ForecastCone'
 import { InThatWorld, type WorldHit } from '../components/v3/InThatWorld'
 import { quietClass, TierBadge, tierNote } from '../components/v3/Tier'
-import { horizonsFor, timelineEvents, useForecast } from '../hooks/useForecast'
+import { expectedOf, horizonsFor, timelineEvents, useForecast } from '../hooks/useForecast'
 import { usePortfolioKey, useWhatIf, type WhatIfSource } from '../hooks/useWhatIf'
 import { useEngine } from '@/lib/engine'
 import { usePlan } from '../store/plan'
@@ -161,7 +161,7 @@ function ConeCard({
       <ForecastCone base={base} what={what} start={s} history={history} events={events} onEvent={onEvent} height={300} className="hidden sm:block" />
       <ForecastCone base={base} what={what} start={s} history={history} events={events} onEvent={onEvent} height={220} compact className="sm:hidden" />
       <div className="grid grid-cols-2 gap-x-4 gap-y-4 border-t border-[#24221F] pt-4 lg:grid-cols-5" data-testid="future-compare" data-p5={b?.p5} data-what-p5={w?.p5}>
-        <Compare label="Most likely" a={b?.p50 ?? null} b={w?.p50 ?? null} fmt={compactUsd} goodWhenUp />
+        <Compare label="Expected" a={b ? expectedOf(b) : null} b={w ? expectedOf(w) : null} fmt={compactUsd} goodWhenUp />
         <Compare label="Bad case · 1 in 20" a={b ? b.p5 - s : null} b={w ? w.p5 - s : null} fmt={signedCompact} goodWhenUp />
         <Compare label="Chance of −10%" a={b?.prob_loss_10pct ?? null} b={w?.prob_loss_10pct ?? null} fmt={pct0} goodWhenUp={false} />
         <Compare label="Chance of ending up" a={b?.prob_gain ?? null} b={w?.prob_gain ?? null} fmt={pct0} goodWhenUp />
@@ -275,7 +275,7 @@ const ExposureMap = memo(function ExposureMap({ events, holdings }: { events: Ev
   const cols = useMemo(() => [...events].sort((a, b) => downside(b) - downside(a)).slice(0, 6), [events])
   const rows = useMemo(() => {
     const syms = new Set(cols.flatMap((e) => e.exposures.map((x) => x.symbol)))
-    return holdings.filter((h) => syms.has(h.symbol)).sort((a, b) => b.value_usd - a.value_usd).slice(0, 8)
+    return holdings.filter((h) => syms.has(h.symbol)).sort((a, b) => Math.abs(b.value_usd) - Math.abs(a.value_usd)).slice(0, 8)
   }, [cols, holdings])
   const max = useMemo(() => Math.max(0.01, ...cols.flatMap((e) => e.exposures.map((x) => Math.abs(x.impact_yes_pct)))), [cols])
   return (
@@ -435,7 +435,7 @@ export default function Future() {
     if (fc.source === 'wasm' && fc.baseSim && fc.baseSim.horizon_days === storeHorizon) adoptSimulation(fc.baseSim)
   }, [fc.source, fc.baseSim, storeHorizon, adoptSimulation])
 
-  const pins = useMemo(() => timelineEvents(events, 12), [events])
+  const pins = useMemo(() => timelineEvents(events, Infinity), [events])
 
   const chips = useMemo((): BeliefChip[] => {
     const top = [...pins].sort((a, b) => Math.abs(b.impact_usd) - Math.abs(a.impact_usd)).slice(0, 5)

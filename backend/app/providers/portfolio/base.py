@@ -22,6 +22,10 @@ class PositionDraft:
     logo_url: str | None = None
     price_key: str | None = None
     market_id: str | None = None  # prediction positions: indexed market id
+    entry_price: float | None = None  # average cost per unit, fees included (perps, prediction shares)
+    exit_price: float | None = None  # perps: the price that closes it automatically (stop-loss, else liquidation)
+    cash_usd: float | None = None  # perps: the position's own collateral leg; what you own = value + cash_usd
+    opened_at: float | None = None  # unix seconds, when known
 
 
 @dataclass
@@ -48,7 +52,8 @@ def merge_drafts(drafts: list[PositionDraft]) -> list[PositionDraft]:
             merged[key] = PositionDraft(**{**d.__dict__, "symbol": key})
             continue
         cur.quantity += d.quantity
-        for f in ("name", "asset_class", "price_usd", "change_24h_pct", "logo_url", "price_key", "market_id"):
+        for f in ("name", "asset_class", "price_usd", "change_24h_pct", "logo_url", "price_key", "market_id",
+                  "entry_price", "exit_price", "opened_at"):
             if getattr(cur, f) is None and getattr(d, f) is not None:
                 setattr(cur, f, getattr(d, f))
     return [d for d in merged.values() if abs(d.quantity) > 1e-12]

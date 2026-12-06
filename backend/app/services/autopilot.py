@@ -162,7 +162,7 @@ class AutopilotServiceImpl:
                                           student_t_df=STUDENT_T_DF)
             return round(float(out["percentiles"]["p5"]) - a.total, 2)
 
-        value = await cached(f"autopilot:bad:{a.key}:{horizon}", BAD_CASE_TTL, compute)
+        value = await cached(f"autopilot:bad:{a.key}:{getattr(a, 'bets_tag', '')}:{horizon}", BAD_CASE_TTL, compute)
         cache[horizon] = value
         return value
 

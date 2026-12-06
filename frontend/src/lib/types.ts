@@ -4,6 +4,7 @@ export type AssetClass = 'equity' | 'etf' | 'crypto' | 'stablecoin' | 'cash' | '
 export type Provider =
   | 'solana' | 'trading212' | 'ibkr' | 'csv' | 'coingecko' | 'evm' | 'manual' | 'demo' | 'polymarket'
   | 'alpaca' | 'tradier' | 'etoro' | 'bitcoin' | 'binance' | 'coinbase' | 'kraken' | 'okx' | 'bybit' | 'phoenix'
+  | 'jupiter'
 export type Venue = 'polymarket' | 'kalshi' | 'dflow' | 'jupiter' | 'phoenix' | 'world'
 export type Severity = 'low' | 'moderate' | 'high'
 
@@ -34,6 +35,16 @@ export interface Holding {
   source: Provider
   /** prediction positions link to their market */
   market_id?: string | null
+  /** What the user owns of it (sums to the portfolio total). Differs from value_usd only for Phoenix perps, whose
+   *  value_usd is the signed exposure (negative for a short), and the Phoenix cash leg (only its free collateral). */
+  equity_usd?: number | null
+  /** average cost per unit, fees included (perps, prediction shares) */
+  entry_price_usd?: number | null
+  /** quantity x (price - entry) */
+  pnl_usd?: number | null
+  /** perps: the price that closes it automatically (stop-loss, else liquidation) */
+  exit_price_usd?: number | null
+  opened_at?: string | null
 }
 
 export interface Portfolio {
@@ -453,6 +464,8 @@ export interface ForecastPoint {
   prob_gain: number
   /** v3:intel P(a 20% dip at any point before this horizon); null/undefined when the engine does not report it */
   prob_drawdown_20?: number | null
+  /** average value over all paths (above the median when returns are skewed by volatility) */
+  expected?: number | null
 }
 
 /** An event pinned on the forecast timeline / "Coming up" row. Derived from Overview.events (lib/forecast.ts). */
@@ -490,7 +503,9 @@ export interface PlanMetrics {
   prob_loss_10pct: number
 }
 
-export type PlanStepKind = 'protect' | 'rebalance'
+/** protect / rebalance cut the bad case; bet (a positive-EV outcome position), add (cash into a holding) and gain (a
+ * locked arbitrage or yield) add expected value, kept only when the certainty equivalent says the risk is worth it */
+export type PlanStepKind = 'protect' | 'rebalance' | 'bet' | 'add' | 'gain'
 
 export interface PlanStep {
   /** stable id: "protect:<market_id>" | "rebalance:<symbol>" */
@@ -538,6 +553,8 @@ export interface PlanStep {
   theta?: number | null
   /** expected cost (premium minus expected payout), USD */
   expected_cost_usd?: number | null
+  /** change in the expected end value this step adds to the steps before it (gain steps: > 0) */
+  expected_gain_usd?: number | null
 }
 
 /** One bar of the plan's stack: the plan up to this step (step_id null = today, no steps). */
@@ -574,6 +591,8 @@ export interface PlanResponse {
   headline?: string | null
   /** today, then the plan one step at a time (cumulative) */
   stack?: PlanStackItem[] | null
+  /** change in the expected end value of all steps together */
+  expected_gain_usd?: number | null
 }
 
 export type RuleAction = 'notify' | 'prepare_protection'

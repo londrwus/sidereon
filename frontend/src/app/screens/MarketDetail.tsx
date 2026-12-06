@@ -365,7 +365,7 @@ function WhatIf({ market }: { market: Market }) {
         />
         <Kpi label={`${tag} VALUE AT RISK`} base={base ? -base.var95_usd : null} cur={cur ? -cur.var95_usd : null} fmt={(v) => usd(v)} goodWhenUp live={dragging} />
         <Kpi label="CHANCE OF −10%" base={base?.prob_loss_10pct ?? null} cur={cur?.prob_loss_10pct ?? null} fmt={(v) => pct(v, { digits: 0 })} goodWhenUp={false} live={dragging} />
-        <Kpi label={`MOST LIKELY IN ${tag}`} base={base?.percentiles.p50 ?? null} cur={cur?.percentiles.p50 ?? null} fmt={(v) => usd(v)} goodWhenUp live={dragging} />
+        <Kpi label={`EXPECTED IN ${tag}`} base={base?.expected_usd ?? null} cur={cur?.expected_usd ?? null} fmt={(v) => usd(v)} goodWhenUp live={dragging} />
       </div>
       {!wi.covered && !wi.pending && <p className="m-fade-in mt-3 text-[12px] text-[#6B6862]">This market barely moves your holdings in our model, so its odds hardly change your futures.</p>}
       <div className="mt-4 flex justify-end border-t border-[#24221F] pt-4">

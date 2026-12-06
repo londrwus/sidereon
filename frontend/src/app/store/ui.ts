@@ -73,10 +73,17 @@ export const useUi = create<UiState>((set) => ({
 /** Explore paths (platform v3: markets live under Explore). */
 export const explorePath = (marketId?: string | null) => (marketId ? `/app/explore/${encodeURIComponent(marketId)}` : '/app/explore')
 
-/** A plan step's button: protection opens the hedge ticket, a rebalance opens its "Show me" sheet. */
+/**
+ * A plan step's button: protection opens the hedge ticket, a rebalance or add opens its "Show me" sheet, an upside
+ * bet opens its market in Explore (the hedge ticket would quote the protective side, not the bet's).
+ */
 export function reviewStep(step: PlanStep) {
   const ui = useUi.getState()
-  if (step.kind === 'rebalance') ui.openRebalance(step)
+  if (step.kind === 'rebalance' || step.kind === 'add') ui.openRebalance(step)
+  else if ((step.kind === 'bet' || step.kind === 'gain') && step.market_id) {
+    window.history.pushState({}, '', explorePath(step.market_id))
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  } else if (step.kind === 'gain' && step.trade) ui.openRebalance(step)
   else if (step.market_id) ui.openHedge(step.market_id)
 }
 

@@ -15,6 +15,7 @@ export interface SimInput {
     seed?: number;                  // default 7
     student_t_df?: number;          // default 5 (<= 2 = Gaussian)
     gamma?: number;                 // CRRA risk aversion for certainty_equivalent, default 0 (= null output)
+    exit_ratio?: number[];          // optional N exit price ratios (0 = none): end value >= value x ratio (stop-loss)
     market_ids?: string[];          // K, for event_contributions
     questions?: string[];           // K
 }
@@ -84,6 +85,17 @@ export interface ModelEvent {
     deltas: number[];               // N raw relative moves YES vs NO (before horizon scaling)
 }
 
+/** A held prediction-market position, simulated as a column after `values`: pays `shares` if its side wins. */
+export interface ModelBet {
+    event: number;                  // index into `events`
+    value_usd: number;              // worth today (part of the start value)
+    shares: number;
+    side: "yes" | "no";
+    holding_id?: string;
+    symbol?: string;
+    market_id?: string;
+}
+
 /** GET /api/risk/model */
 export interface RiskModel {
     values: number[];
@@ -93,6 +105,8 @@ export interface RiskModel {
     shrink: number;
     event_corr: number;
     events: ModelEvent[];
+    exit_ratio?: number[];          // N exit price ratios (0 = none), e.g. a perp's stop-loss / liquidation
+    bets?: ModelBet[];              // held prediction-market shares
     horizon_days?: number;
     paths?: number;
     seed?: number;

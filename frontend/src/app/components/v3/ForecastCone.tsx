@@ -4,6 +4,7 @@
 // (measured once per resize), so labels never stretch; the bands draw in once per visit (DrawIn), hover snaps to the
 // simulated horizons and only re-renders when the snapped horizon changes.
 import { memo, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { expectedOf } from '../../hooks/useForecast'
 import type { ForecastPoint, TimelineEvent, ValuePoint } from '@/lib/types'
 import { compactUsd } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -29,7 +30,7 @@ export interface ForecastConeProps {
   className?: string
 }
 
-type Q = 'p5' | 'p25' | 'p50' | 'p75' | 'p95'
+type Q = 'p5' | 'p25' | 'p50' | 'p75' | 'p95' | 'exp'
 const DAY = 86_400_000
 const SAMPLES = 36
 
@@ -59,7 +60,7 @@ function valueAt(points: ForecastPoint[], start: number, q: Q, t: number): numbe
   let v0 = start
   for (const p of points) {
     const u1 = Math.sqrt(p.horizon_days)
-    const v1 = p[q]
+    const v1 = q === 'exp' ? expectedOf(p) : p[q]
     if (u <= u1) return v0 + ((v1 - v0) * (u - u0)) / (u1 - u0 || 1)
     u0 = u1
     v0 = v1
@@ -124,15 +125,16 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
     const histPts = [...past.map((p) => [xPast(p.t * 1000), y(p.value_usd)] as const), [xToday, y(start)] as const]
     const histLine = histPts.map(([x, yy], i) => `${i ? 'L' : 'M'}${f(x)} ${f(yy)}`).join('')
     const histArea = histPts.length > 1 ? `${histLine}L${f(xToday)} ${f(top + plotH)}L${f(histPts[0][0])} ${f(top + plotH)}Z` : ''
-    const cone = (pts: ForecastPoint[]) => ({ outer: band(pts, 'p5', 'p95'), inner: band(pts, 'p25', 'p75'), mid: line(pts, 'p50'), bad: line(pts, 'p5'), good: line(pts, 'p95') })
+    const cone = (pts: ForecastPoint[]) => ({ outer: band(pts, 'p5', 'p95'), inner: band(pts, 'p25', 'p75'), mid: line(pts, 'exp'), bad: line(pts, 'p5'), good: line(pts, 'p95') })
     // pins: biggest impact first, no two closer than a pill's width
     const gap = compact ? 30 : 64
     // events landing on the same day stack into one pin (thumbnails overlap) instead of being dropped
     const placed: { e: TimelineEvent; x: number; more: TimelineEvent[] }[] = []
     const cands = (events ?? []).filter((e) => e.days_away != null && e.days_away >= 0 && e.days_away <= H).sort((a, b) => Math.abs(b.impact_usd) - Math.abs(a.impact_usd))
     for (const e of cands) {
-      const x = xDay(e.days_away!)
-      if (x < xToday + gap * 0.6 || x > plotW - (compact ? 12 : 26)) continue
+      // an event days away on a long axis sits on top of TODAY: nudge its pin just clear of it instead of dropping it
+      const x = Math.max(xDay(e.days_away!), xToday + gap * 0.6)
+      if (x > plotW - (compact ? 12 : 26)) continue
       const near = placed.find((p) => Math.abs(p.x - x) < gap)
       if (near) {
         if (near.more.length < 2) near.more.push(e)
@@ -226,9 +228,9 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
       {hp && (
         <g className="m-fade-in" key={`h${hover}`}>
           <line x1={g.xDay(hp.horizon_days)} x2={g.xDay(hp.horizon_days)} y1={top} y2={top + plotH} stroke="#6B6862" strokeDasharray="2 3" />
-          <circle cx={g.xDay(hp.horizon_days)} cy={g.y(hp.p50)} r={3.5} fill={C.median} />
+          <circle cx={g.xDay(hp.horizon_days)} cy={g.y(expectedOf(hp))} r={3.5} fill={C.median} />
           <circle cx={g.xDay(hp.horizon_days)} cy={g.y(hp.p5)} r={3} fill={C.bad} />
-          {hw && <circle cx={g.xDay(hw.horizon_days)} cy={g.y(hw.p50)} r={3.5} fill={C.wLine} />}
+          {hw && <circle cx={g.xDay(hw.horizon_days)} cy={g.y(expectedOf(hw))} r={3.5} fill={C.wLine} />}
         </g>
       )}
       <circle cx={xToday} cy={g.y(start)} r={4.5} fill="#E3C79A" stroke="#121110" strokeWidth={2} />
@@ -243,7 +245,7 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
       onPointerMove={compact ? undefined : onMove}
       onPointerLeave={compact ? undefined : () => setHover(null)}
       role="img"
-      aria-label={ready ? `Portfolio value in ${H} days: most likely ${compactUsd(base[base.length - 1].p50)}, bad case ${compactUsd(base[base.length - 1].p5)}` : 'Forecast loading'}
+      aria-label={ready ? `Portfolio value in ${H} days: good case ${compactUsd(base[base.length - 1].p95)}, expected ${compactUsd(expectedOf(base[base.length - 1]))}, bad case ${compactUsd(base[base.length - 1].p5)}` : 'Forecast loading'}
     >
       {!ready ? (
         <ConeSkeleton height={height} compact={compact} />
@@ -305,8 +307,10 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
         >
           <div className="font-mono text-[9.5px] tracking-[0.08em] text-[#8C8880]">IN {hp.horizon_days} DAYS</div>
           <div className="mt-1 grid grid-cols-[auto_auto] gap-x-3 gap-y-0.5 font-mono text-[11.5px] tabular">
-            <span className="text-[#8C8880]">Likely</span>
-            <span className="text-right text-gold-light">{compactUsd(hp.p50)}{hw && <span className="text-[#E08566]"> → {compactUsd(hw.p50)}</span>}</span>
+            <span className="text-[#8C8880]">Good case</span>
+            <span className="text-right text-[#8FBF88]">{compactUsd(hp.p95)}{hw && <> → {compactUsd(hw.p95)}</>}</span>
+            <span className="text-[#8C8880]">Expected</span>
+            <span className="text-right text-gold-light">{compactUsd(expectedOf(hp))}{hw && <span className="text-[#E08566]"> → {compactUsd(expectedOf(hw))}</span>}</span>
             <span className="text-[#8C8880]">Bad case</span>
             <span className="text-right text-down">{compactUsd(hp.p5)}{hw && <> → {compactUsd(hw.p5)}</>}</span>
           </div>

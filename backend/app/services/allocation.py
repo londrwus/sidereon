@@ -39,9 +39,13 @@ def cvar(losses: np.ndarray, beta: float = BETA) -> float:
 
 
 def solve_min_cvar(r: np.ndarray, w0: np.ndarray, turnover: float = TURNOVER, w_max: float = W_MAX,
-                   eps: float = EPS_RETURN, beta: float = BETA) -> np.ndarray | None:
+                   eps: float = EPS_RETURN, beta: float = BETA,
+                   bounds: list[tuple[float, float]] | None = None) -> np.ndarray | None:
     """min_w CVaR_beta(-r w)  s.t. sum w = 1, w0/2 <= w <= max(w_max, w0), sum |w - w0| <= turnover,
-    mean(r) w >= mean(r) w0 - eps.   Variables [w (N), a, u (S), t (N)]."""
+    mean(r) w >= mean(r) w0 - eps.   Variables [w (N), a, u (S), t (N)].
+
+    bounds: per-holding (lo, hi) weights replacing the default box; with eps < 0 the LP finds the least-CVaR way to
+    RAISE expected return by -eps (the plan's gain-side "add" candidates: buys funded from cash only)."""
     s, n = r.shape
     nv = 2 * n + 1 + s
     c = np.zeros(nv)
@@ -60,7 +64,8 @@ def solve_min_cvar(r: np.ndarray, w0: np.ndarray, turnover: float = TURNOVER, w_
     b_ub = np.concatenate([np.zeros(s), w0, -w0, [turnover], [-(mean_r @ w0 - eps)]])
     a_eq = sparse.hstack([sparse.csr_matrix(np.ones((1, n))), sparse.csr_matrix((1, 1 + s + n))]).tocsr()
     # retail-sized moves: never cut a position by more than half in one suggestion; perp shorts (w < 0) stay put
-    bounds = ([(float(x), float(x)) if x < 0 else (0.5 * float(x), max(w_max, float(x))) for x in w0]
+    box = bounds or [(float(x), float(x)) if x < 0 else (0.5 * float(x), max(w_max, float(x))) for x in w0]
+    bounds = ([(float(lo), float(hi)) for lo, hi in box]
               + [(None, None)] + [(0.0, None)] * s
               + [(0.0, None)] * n)
     try:
@@ -105,7 +110,7 @@ class AllocationAdvisor:
         r_all = await asyncio.to_thread(self.risk.engine.scenarios, inp["values"], inp["mu"], inp["cov"],
                                         inp["event_probs"], inp["event_deltas"], inp["event_corr"], HORIZON,
                                         SCENARIOS, 11, 5.0,
-                                        event_corr_vec=inp.get("event_corr_vec"))
+                                        event_corr_vec=inp.get("event_corr_vec"), exit_ratio=inp.get("exit_ratio"))
         r_all = r_all - 1.0
         n = len(holdings)
         r = r_all[:, :n]

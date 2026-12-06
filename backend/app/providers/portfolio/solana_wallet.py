@@ -8,11 +8,11 @@ Per sync:
 - liquid staking tokens (jitoSOL, mSOL, bSOL, INF, JupSOL, ...) are ordinary SPL tokens priced by Jupiter Price v3;
 - xStocks (tokenized shares, prices/xstocks.py) come back as equity/ETF holdings that match like the underlying.
 Spam handling: tokens without a Jupiter price, or neither well-known nor Jupiter-verified, are hidden; so are
-positions under $1 (dust), positions worth more than the token's whole pool liquidity (unrealisable airdrops) and
-NFTs; the counts come back in the sync note.
+unknown tokens under $1 (dust; known coins count down to a cent), positions worth more than the token's whole pool
+liquidity (unrealisable airdrops) and NFTs; the counts come back in the sync note.
 
 RPC: SOLANA_RPC_URL (public mainnet by default) or Helius when HELIUS_API_KEY is set (both free). Calls run with a
-small concurrency limit and retry with backoff on 429/5xx and RPC rate-limit errors so the public endpoint is not
+small concurrency limit (higher on Helius) and retry with backoff on 429/5xx and RPC rate-limit errors so the public endpoint is not
 hammered; a failing stake lookup never fails the wallet.
 """
 
@@ -50,9 +50,12 @@ STAKE_PROGRAM = "Stake11111111111111111111111111111111111111"
 WSOL_MINT = "So11111111111111111111111111111111111111112"
 STAKER_OFFSET = 12  # StakeStateV2: u32 enum tag, Meta{rent_exempt_reserve u64, staker Pubkey, withdrawer Pubkey}
 WITHDRAWER_OFFSET = 44
-MIN_VALUE_USD = 1.0
+MIN_VALUE_USD = 1.0  # unknown tokens below this are airdrop dust
+MIN_KNOWN_USD = 0.01  # known coins (SOL, USDC, LSTs, xStocks) count down to a cent: small wallets are real money
 MAX_MINTS = 150  # spam-airdropped wallets can hold thousands of junk mints
-RPC_CONCURRENCY = 3
+RPC_CONCURRENCY = 3  # public endpoint
+HELIUS_CONCURRENCY = 4
+HELIUS_MIN_INTERVAL_S = 0.22  # our Helius project allows 5 RPC (and 5 getProgramAccounts) req/s; stay under it
 RPC_ATTEMPTS = 4
 MULTI_ACCOUNTS_BATCH = 100
 
@@ -154,7 +157,11 @@ class SolanaWalletSource(BaseConnector):
         self._url = rpc_url(settings)
         self._http = http
         self._jup = jupiter
-        self._sem = asyncio.Semaphore(RPC_CONCURRENCY)
+        self._concurrency = HELIUS_CONCURRENCY if settings.helius_api_key else RPC_CONCURRENCY
+        self._sem = asyncio.Semaphore(self._concurrency)
+        self._min_interval = HELIUS_MIN_INTERVAL_S if settings.helius_api_key else 0.0
+        self._pace_lock = asyncio.Lock()
+        self._next_slot = 0.0
         self._sleep = sleep or asyncio.sleep
         self._world_key = getattr(settings, "world_api_key", None)
 
@@ -169,12 +176,24 @@ class SolanaWalletSource(BaseConnector):
         return f"Solana {short(addrs[0])}{extra}"
 
     # ------------------------------------------------------------------ RPC
+    async def _pace(self) -> None:
+        """Space request starts by the provider's per-second limit (no-op on the public endpoint)."""
+        if not self._min_interval:
+            return
+        async with self._pace_lock:
+            now = asyncio.get_running_loop().time()
+            wait = self._next_slot - now
+            self._next_slot = max(now, self._next_slot) + self._min_interval
+        if wait > 0:
+            await self._sleep(wait)
+
     async def _rpc(self, method: str, params: list) -> Any:
         payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
         last: Exception | None = None
         for attempt in range(RPC_ATTEMPTS):
             try:
                 async with self._sem:
+                    await self._pace()
                     r = await self._http.post(self._url, json=payload)
                 if r.status_code == 429 or r.status_code >= 500:
                     raise _RpcRateLimited(f"HTTP {r.status_code}")
@@ -247,7 +266,7 @@ class SolanaWalletSource(BaseConnector):
         natives = await self._native_balances(owners)
         jobs = [self._token_balances(o, p) for o in owners for p in (TOKEN_PROGRAM, TOKEN_2022_PROGRAM)]
         stake_jobs = [self._stake_lamports(o) for o in owners]
-        results = await gather_limited(RPC_CONCURRENCY, [*jobs, *stake_jobs])
+        results = await gather_limited(self._concurrency, [*jobs, *stake_jobs])
         token_res, stake_res = results[: len(jobs)], results[len(jobs) :]
 
         amounts: dict[str, float] = {}
@@ -300,8 +319,9 @@ class SolanaWalletSource(BaseConnector):
             info = known(sym) if sym else None
             m = meta.get(mint)
             xs = xstock_from_meta(mint, m.symbol if m else None, m.name if m else None, m.dev if m else None)
+            floor = MIN_KNOWN_USD if mint in trusted or xs else MIN_VALUE_USD
             if xs and q is not None:
-                if q.price_usd * qty < MIN_VALUE_USD:
+                if q.price_usd * qty < floor:
                     dust += 1
                     continue
                 drafts.append(xstock_draft(mint, xs, qty, q, m))
@@ -309,7 +329,7 @@ class SolanaWalletSource(BaseConnector):
             if q is None and not info:
                 unpriced += 1
                 continue
-            if q is not None and q.price_usd * qty < MIN_VALUE_USD:
+            if q is not None and q.price_usd * qty < floor:
                 dust += 1
                 continue
             if not sym and not (m and (m.verified or "lst" in m.tags)):

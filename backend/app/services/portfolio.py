@@ -62,6 +62,14 @@ def draft_key(d: PositionDraft) -> str:
     return d.symbol.upper()
 
 
+DAY_S = 86_400.0
+
+
+def equity_of(h: HoldingRow) -> float:
+    """What the user owns of a holding: its value, plus a perp's collateral leg (its value is the exposure)."""
+    return h.value_usd + (h.cash_usd or 0.0)
+
+
 def _short(addr: str) -> str:
     return f"{addr[:4]}…{addr[-4:]}" if len(addr) > 10 else addr
 
@@ -245,11 +253,16 @@ class PortfolioServiceImpl:
     def _build(self, accounts: list[AccountRow], holdings: list[HoldingRow]) -> Portfolio:
         # perp shorts (and their cash leg) are real negative values; elsewhere a negative value is bad data
         total = sum(h.value_usd if h.source == "phoenix" else max(h.value_usd, 0.0) for h in holdings)
+        now = datetime.now(UTC).timestamp()
         change_usd = 0.0
         out: list[Holding] = []
-        for h in sorted(holdings, key=lambda x: -x.value_usd):
-            if h.change_24h_pct is not None and h.change_24h_pct > -100:
+        for h in sorted(holdings, key=lambda x: -equity_of(x)):
+            pnl = h.quantity * (h.price_usd - h.entry_price) if h.entry_price is not None else None
+            if pnl is not None and h.opened_at and now - h.opened_at < DAY_S:
+                change_usd += pnl  # opened today: its day is the move since entry, not the asset's 24h move
+            elif h.change_24h_pct is not None and h.change_24h_pct > -100:
                 change_usd += h.value_usd - h.value_usd / (1 + h.change_24h_pct / 100)
+            equity = equity_of(h)
             out.append(
                 Holding(
                     id=h.id,
@@ -260,11 +273,16 @@ class PortfolioServiceImpl:
                     quantity=h.quantity,
                     price_usd=round(h.price_usd, 8),
                     value_usd=round(h.value_usd, 2),
-                    weight=round(h.value_usd / total, 6) if total > 0 else 0.0,
+                    weight=round(equity / total, 6) if total > 0 else 0.0,
                     change_24h_pct=round(h.change_24h_pct, 4) if h.change_24h_pct is not None else None,
                     logo_url=h.logo_url,
                     source=h.source,  # type: ignore[arg-type]
                     market_id=h.market_id,
+                    equity_usd=round(equity, 2),
+                    entry_price_usd=h.entry_price,
+                    pnl_usd=round(pnl, 4) if pnl is not None else None,
+                    exit_price_usd=h.exit_price,
+                    opened_at=datetime.fromtimestamp(h.opened_at, UTC) if h.opened_at else None,
                 )
             )
         per_acc: dict[str, list[Holding]] = {}
@@ -291,7 +309,7 @@ class PortfolioServiceImpl:
             error=a.error,
             last_synced=_dt(a.last_synced),
             holdings_count=len(holdings),
-            value_usd=round(sum(h.value_usd for h in holdings), 2),
+            value_usd=round(sum(h.equity_usd if h.equity_usd is not None else h.value_usd for h in holdings), 2),
             note=a.note,
         )
 
@@ -351,6 +369,10 @@ class PortfolioServiceImpl:
                     source=acc.provider,
                     price_key=d.price_key,
                     market_id=d.market_id,
+                    entry_price=d.entry_price,
+                    exit_price=d.exit_price,
+                    cash_usd=d.cash_usd,
+                    opened_at=d.opened_at,
                 )
             )
         self.db.holdings.replace(acc.id, rows)
@@ -386,6 +408,11 @@ class PortfolioServiceImpl:
             raise SourceError(f"Live connection for '{provider}' is not supported yet; export a CSV and import it")
         values = request_values(connector.spec, req.credentials, req.address, req.api_key, req.api_secret)
         prepared = connector.prepare(values, req.label)
+        if prepared.address:
+            same = next((a for a in self.db.accounts.list(session)
+                         if a.provider == provider and a.address == prepared.address), None)
+            if same is not None:
+                return await self.sync(session, same.id)
         acc = AccountRow(
             id=new_id("acc"),
             session=session,
@@ -454,12 +481,14 @@ class PortfolioServiceImpl:
         return await self._account_out(session, account_id)
 
     async def _link_phoenix(self, acc: AccountRow) -> None:
-        """A Solana wallet that trades on Phoenix brings its perp positions along as a linked Phoenix account."""
+        """A Solana wallet that trades on Phoenix or bets on Jupiter brings those positions along as linked accounts."""
         if acc.provider != "solana" or not acc.address or acc.is_demo:
             return
-        from app.providers.portfolio.phoenix_positions import link_wallets
+        from app.providers.portfolio import jupiter_predictions, phoenix_positions
 
-        try:
-            await link_wallets(self, acc.session, acc.address.split(",")[:5])
-        except Exception:
-            log.warning("phoenix link failed for %s", acc.id, exc_info=True)
+        wallets = acc.address.split(",")[:5]
+        for name, link in (("phoenix", phoenix_positions.link_wallets), ("jupiter", jupiter_predictions.link_wallets)):
+            try:
+                await link(self, acc.session, wallets)
+            except Exception:
+                log.warning("%s link failed for %s", name, acc.id, exc_info=True)

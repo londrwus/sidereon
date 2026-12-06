@@ -22,6 +22,9 @@ export function horizonsFor(days: number): Horizons {
   return [30, 90, 180, 365]
 }
 
+/** The expected (average) value at a forecast point; the median when the engine did not report the average. */
+export const expectedOf = (p: ForecastPoint): number => (p.expected != null && Number.isFinite(p.expected) ? p.expected : p.p50)
+
 export function toForecastPoint(sim: Simulation): ForecastPoint {
   const p = sim.percentiles
   return {
@@ -34,6 +37,7 @@ export function toForecastPoint(sim: Simulation): ForecastPoint {
     prob_loss_10pct: sim.prob_loss_10pct,
     prob_gain: sim.prob_gain,
     prob_drawdown_20: sim.prob_drawdown_20 ?? null,
+    expected: Number.isFinite(sim.expected_usd) ? sim.expected_usd : null,
   }
 }
 

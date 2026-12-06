@@ -1,0 +1,104 @@
+{
+ "data": [
+  {
+   "pubkey": "PosPubkey1111111111111111111111111111111111",
+   "owner": "8vvB9j4Lja9Y7LSA3EaX4pVWXqS6mfnp2DaxoCXLi8az",
+   "market": "2Vu9qU22jx87t1ue4mjYLRv9vuiLAKF8tHmaCuv7zzhH",
+   "marketId": "POLY-691340",
+   "marketIdHash": "a1854d8c0af718936053ab91ec8981b5",
+   "isYes": true,
+   "contracts": "18",
+   "contractsMicro": "18190000",
+   "contractsDecimal": "18.19",
+   "totalCostUsd": "5228722",
+   "openOrders": 0,
+   "feesPaidUsd": "290930",
+   "realizedPnlUsd": 0,
+   "claimed": false,
+   "claimedUsd": "0",
+   "openedAt": 1796565172,
+   "updatedAt": 1796565172,
+   "bump": 253,
+   "ownerPubkey": "8vvB9j4Lja9Y7LSA3EaX4pVWXqS6mfnp2DaxoCXLi8az",
+   "eventId": "POLY-85299",
+   "sizeUsd": "5228722",
+   "valueUsd": "3165060",
+   "avgPriceUsd": "287450",
+   "markPriceUsd": "174000",
+   "maxSlippageBps": 2500,
+   "pnlUsd": "-2063662",
+   "pnlUsdPercent": -39.46,
+   "pnlUsdAfterFees": "-2354592",
+   "pnlUsdAfterFeesPercent": -42.65,
+   "eventMetadata": {
+    "eventId": "POLY-85299",
+    "title": "AI bubble burst by...?",
+    "subtitle": "",
+    "isActive": true,
+    "beginAt": "1763598742.146",
+    "category": "tech",
+    "subcategory": "tech",
+    "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/ai-industry-downturn-by-fFNK9rGi-70Y.jpg",
+    "isLive": false,
+    "closeCondition": "",
+    "tags": [
+     "business",
+     "tech",
+     "finance",
+     "big-tech",
+     "ai-bubble"
+    ],
+    "closeTime": 1798779540
+   },
+   "marketMetadata": {
+    "marketId": "POLY-691340",
+    "eventId": "POLY-85299",
+    "provider": "polymarket",
+    "title": "December 31, 2026",
+    "subtitle": "December 31, 2026",
+    "description": "December 31, 2026",
+    "status": "open",
+    "result": null,
+    "closeTime": 1798779540,
+    "openTime": 1763598258,
+    "isTeamMarket": false,
+    "team": null,
+    "sportsLine": null,
+    "providerSportsLine": null,
+    "sportsMarketType": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null,
+    "marketOptions": [
+     {
+      "label": "Yes",
+      "buyYes": true
+     },
+     {
+      "label": "No",
+      "buyYes": false
+     }
+    ]
+   },
+   "claimable": false,
+   "claimableAt": null,
+   "payoutUsd": "18190000",
+   "settlementDate": 1798779540,
+   "sellPriceUsd": "174000",
+   "integratorFeeUsd": "0",
+   "source": "program"
+  }
+ ],
+ "pagination": {
+  "start": 0,
+  "end": 1,
+  "total": 1,
+  "hasNext": false
+ },
+ "summary": {
+  "activePositionsCount": 1,
+  "liveEventsCount": 0,
+  "nextEventStartTime": null,
+  "nextEvent": null
+ }
+}

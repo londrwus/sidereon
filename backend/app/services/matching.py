@@ -137,12 +137,26 @@ class Factor:
         return str(self.raw.get(key) or self.raw.get("mechanism_up") or self.label)
 
 
+def trailing_record(symbol: str) -> tuple[float, float, float] | None:
+    """(mean annual return, annual vol, years) from the model pack's trailing_returns; None when absent."""
+    from app.services import quant
+
+    pack = quant.get_pack()
+    rows = (((pack.raw if pack is not None else {}).get("trailing_returns") or {}).get("tickers") or {})
+    r = rows.get(symbol)
+    try:
+        return (float(r["mean"]), float(r["vol"]), float(r["years"])) if r else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 class FactorGraph:
     """Curated factor taxonomy + ticker table. Pure, no I/O after load; safe to share across requests."""
 
     def __init__(self, data: dict[str, Any]) -> None:
         self.data = data
         self.asset_classes: dict[str, dict[str, float]] = data.get("asset_classes", {})
+        self.expected_returns: dict[str, float] = data.get("expected_returns", {})
         self.sector_betas: dict[str, float] = data.get("sector_betas", {})
         self.loadings: dict[str, dict[str, float]] = data.get("loadings", {})
         self.tickers: dict[str, dict[str, Any]] = {k.upper(): v for k, v in (data.get("tickers") or {}).items()}
@@ -226,22 +240,47 @@ class FactorGraph:
         vol_default = 0.95 if cls_name == "crypto" and not known else defaults.get("vol", 0.25)
         aliases = tuple(dict.fromkeys([*(row.get("aliases") or []), *([holding.name] if holding.name else []),
                                         *([row["name"]] if row.get("name") else [])]))
+        beta = float(row.get("beta", defaults.get("beta", 1.0)))
+        crypto_beta = float(row.get("crypto_beta", crypto_default))
         prof = TickerProfile(
             symbol=sym,
             name=str(row.get("name") or holding.name or sym),
             asset_class=cls_name,
             sector=sector,
             sectors=dict(row.get("sectors") or {}),
-            beta=float(row.get("beta", defaults.get("beta", 1.0))),
-            crypto_beta=float(row.get("crypto_beta", crypto_default)),
+            beta=beta,
+            crypto_beta=crypto_beta,
             vol=float(row.get("vol", vol_default)),
-            premium=float(defaults.get("premium", 0.04)),
+            premium=self.expected_return(cls_name, beta, crypto_beta, defaults,
+                                         trailing_symbol=str(row.get("proxy") or sym).upper() if known else None),
             aliases=tuple(a for a in aliases if a and len(a) >= 3),
             proxy=str(row["proxy"]).upper() if row.get("proxy") else None,
             known=known,
         )
         self._profile_cache[key] = prof
         return prof
+
+    def expected_return(self, cls_name: str, beta: float, crypto_beta: float, defaults: dict,
+                        trailing_symbol: str | None = None) -> float:
+        """Annual expected return (the simulation's mu). Risky holdings: a CAPM-style prior (the cash rate plus the
+        holding's own market beta x the equity risk premium plus its crypto beta x the crypto premium), blended with
+        its own recent track record when the model pack has one (trailing_returns: mean annual return, vol, years):
+        precision-weighted shrinkage, weight on the record = tau^2 / (tau^2 + vol^2 / years), so a long, steady record
+        (S&P 500) counts a lot and a short, wild one (a meme coin) barely moves the prior. Capped at `max`
+        (factors.yaml expected_returns). Cash, stablecoins and a graph without that section: the class premium."""
+        er = self.expected_returns
+        if cls_name in ("cash", "stablecoin") or not er:
+            return float(defaults.get("premium", 0.04))
+        mu = (float(er.get("risk_free", 0.035)) + max(beta, 0.0) * float(er.get("equity_premium", 0.05))
+              + max(crypto_beta, 0.0) * float(er.get("crypto_premium", 0.07)))
+        rec = trailing_record(trailing_symbol) if trailing_symbol else None
+        if rec is not None:
+            mean, vol, years = rec
+            tau = float(er.get("tau_crypto" if cls_name == "crypto" else "tau_equity", 0.06))
+            se2 = (vol * vol) / max(years, 0.5)
+            w = tau * tau / (tau * tau + se2) if se2 > 0 else 0.0
+            mu += w * (mean - mu)
+        return float(min(max(mu, float(er.get("min", 0.0))), float(er.get("max", 0.18))))
 
     def profile_for_symbol(self, symbol: str) -> TickerProfile:
         sym = self.normalize_symbol(symbol)

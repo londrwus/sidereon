@@ -146,3 +146,19 @@ def test_wasm_event_corr_vec_and_info_c(tmp_path):
     assert abs(inp["event_deltas"][0][0] - (-0.05 * f ** 0.5)) < 1e-12
     assert abs(inp0["event_deltas"][0][0] - (-0.05 * t ** 0.5)) < 1e-12
     assert inp["event_deltas"][1] == inp0["event_deltas"][1]
+
+
+def test_wasm_exit_ratio_matches_native(tmp_path):
+    """Per-asset exit ratios (a perp's stop): same bound and the same numbers in both builds."""
+    short = _cases()[-1]
+    ratios = [0.85, 1.3, 0.0]
+    got = _run_wasm([{**short, "exit_ratio": ratios}], tmp_path)[0]["raw"]
+    native = se.simulate(*(short[k] for k in ARGS), exit_ratio=ratios)
+    plain = se.simulate(*(short[k] for k in ARGS))
+    start = sum(short["values"])
+    assert native["percentiles"] != plain["percentiles"]
+    assert native["percentiles"]["p1"] >= 5000.0 * 0.85 - 2000.0 * 1.3 + 800.0 * 0.01 - 1e-9
+    for k, v in native["percentiles"].items():
+        assert _close(got["percentiles"][k], v, start), k
+    for key in ("expected", "var95", "cvar95"):
+        assert _close(got[key], native[key], start), key

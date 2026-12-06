@@ -149,6 +149,12 @@ def test_positions_become_exposure_plus_cash_that_sum_to_equity():
     assert total == pytest.approx(t.equity_usd)
     # the cash leg does not move with NVDA: collateral - qty x entry
     assert cash.quantity == pytest.approx(450.0 + 3.0 * 140.0)
+    # what you own: the isolated short is its subaccount's equity, the cash leg only the free cross collateral
+    own = {k: d.quantity * d.price_usd + (d.cash_usd or 0.0) for k, d in drafts.items()}
+    assert own["NVDA"] == pytest.approx(400.0 + 15.0) and own["USDC"] == pytest.approx(50.0)
+    assert sum(own.values()) == pytest.approx(t.equity_usd)
+    # entry and the auto-close level travel along: a short closes at the lower of stop (187.1) and liquidation (198)
+    assert nvda.entry_price == pytest.approx(140.0) and nvda.exit_price == pytest.approx(187.1)
 
 
 def test_connector_fetch_and_unregistered_wallet():
@@ -243,6 +249,46 @@ def test_link_wallets_adds_a_phoenix_account_once():
     assert run(link_wallets(svc, "s1", [TRADER], c, explicit=True)) == ids  # resync on request
 
 
+def test_overlapping_link_passes_add_the_phoenix_account_once():
+    from app.core.db import AccountRow
+
+    class Accounts:
+        def __init__(self):
+            self.rows: list[AccountRow] = []
+
+        def list(self, session):
+            return [r for r in self.rows if r.session == session]
+
+        def add(self, row):
+            self.rows.append(row)
+            return row
+
+    class Service:
+        def __init__(self):
+            self.db = type("Db", (), {"accounts": Accounts()})()
+
+        async def _sync_row(self, acc):
+            await asyncio.sleep(0)
+
+    class SlowClient:  # a network round trip: the other passes run while this one waits on Phoenix
+        def __init__(self, inner):
+            self.inner = inner
+
+        async def trader(self, addr, fresh=False):
+            await asyncio.sleep(0.01)
+            return await self.inner.trader(addr, fresh)
+
+    svc = Service()
+    inner, _ = client(base_table(nvda_state()))
+    c = SlowClient(inner)
+
+    async def three_syncs():  # e.g. the same wallet connected three times in quick succession
+        return await asyncio.gather(*(link_wallets(svc, "s1", [TRADER], c) for _ in range(3)))
+
+    run(three_syncs())
+    assert [r.provider for r in svc.db.accounts.rows] == ["phoenix"]
+
+
 # ------------------------------------------------------------------------------------------------ terms
 def test_terms_funding_sign_margin_and_auto_close():
     mk = P.parse_markets(fx("markets.json"))["NVDA"]
@@ -273,6 +319,13 @@ def test_venue_terms_use_recorded_funding_and_calendar():
     t = run(v.terms("NVDA", 1000.0, True, 135.0, move=0.1))
     assert t is not None and t.symbol == "NVDA" and t.market_note and t.take_profit_price == pytest.approx(121.5)
     assert run(v.terms("NOPE", 1000.0, True, 1.0)) is None
+
+
+def test_funding_rate_normalises_crypto_units_to_percent():
+    # crypto perps quote fundingRate as 10^4 x the hourly share (BTC 0.1245 = 0.001245 %/h), stocks as percent
+    btc = [{"fundingAmountPerUnit": "0.56", "markPrice": "44994", "fundingRate": "0.1245"}] * 5
+    c, _ = client({"/v1/funding/overview/BTC": (200, {"points": btc})})
+    assert run(c.funding_rate("BTC")) == pytest.approx(0.001245)
 
 
 def test_prices_provider_reads_marks():
