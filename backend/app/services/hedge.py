@@ -248,7 +248,8 @@ class HedgeServiceImpl:
                 f"hurts you) they pay {_usd(shares)}, offsetting {min(shares / abs(d), 1):.0%} of the swing; otherwise "
                 f"you lose the {_usd(cost)} premium, which is roughly what the market already expects.")
         if capped:
-            note += f" Sized down to your {_usd(cap)} budget."
+            note += (f" Sized down to your {_usd(cap)} budget." if budget is not None else
+                     f" Capped at {_usd(cap)}, the default budget of {DEFAULT_BUDGET_SHARE:.0%} of your portfolio.")
         note += " " + exec_note
         return HedgeQuote(
             instrument="outcome", market_id=market.id, question=market.question, side=side,  # type: ignore[arg-type]

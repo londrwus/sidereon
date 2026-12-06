@@ -66,9 +66,10 @@ def test_anthropic_tool_defs():
 
 
 def test_mcp_tools_mirror_registry():
-    from app.mcp_server import MCP_TOOLS
+    from app.mcp_server import MCP_TOOLS, V3_TOOLS
 
-    assert [t.name for t in MCP_TOOLS] == [t.name for t in TOOLS]
+    assert [t.name for t in MCP_TOOLS] == [t.name for t in TOOLS] + [t.name for t in V3_TOOLS]
+    assert len({t.name for t in MCP_TOOLS}) == len(MCP_TOOLS)
     for t in MCP_TOOLS:
         assert "session_id" in t.input_schema["properties"]
         assert "session_id" not in t.input_schema.get("required", [])
