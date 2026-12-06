@@ -2,14 +2,16 @@ import { memo, useCallback, useDeferredValue, useEffect, useRef, useState } from
 import { useNavigate } from 'react-router-dom'
 import {
   BriefcaseIcon,
-  ChartBarIcon,
+  ChartLineUpIcon,
   CodeIcon,
+  CompassIcon,
   HouseIcon,
+  LightningIcon,
   MagicWandIcon,
   PlusIcon,
+  ShieldCheckIcon,
   ShieldIcon,
   SparkleIcon,
-  SquaresFourIcon,
   StampIcon,
   UploadSimpleIcon,
   WalletIcon,
@@ -19,13 +21,13 @@ import { api } from '@/lib/api'
 import { prob, usd } from '@/lib/format'
 import { SUGGESTED_QUESTIONS } from '@/lib/suggested'
 import type { Holding, Market } from '@/lib/types'
-import { useUi } from '../store/ui'
+import { explorePath, useUi } from '../store/ui'
 import { useRisk } from '../store/risk'
 import { useChat } from '../store/chat'
 import { usePortfolio } from '../store/portfolio'
 import { useConnectWallet } from './WalletButton'
 import { AssetLogo } from './v2/AssetLogo'
-import { marketPath, MarketThumb } from './v2/MarketThumb'
+import { MarketThumb } from './v2/MarketThumb'
 
 function useMarketSearch(q: string, open: boolean) {
   const [res, setRes] = useState<Market[]>([])
@@ -89,7 +91,7 @@ export function CommandPalette() {
       setChat(true)
       void send(text)
     })
-  const goMarket = (id: string) => run(() => navigate(marketPath(id)))
+  const goMarket = (id: string) => run(() => navigate(explorePath(id)))
   // Stable callbacks for the memoised static groups, so typing a query doesn't re-render them.
   const latest = useRef({ run, ask, navigate, openHedge, setAttest, connectWallet, loadDemo })
   latest.current = { run, ask, navigate, openHedge, setAttest, connectWallet, loadDemo }
@@ -132,7 +134,7 @@ export function CommandPalette() {
                 <CommandItem
                   key={h.id}
                   value={`holding ${h.symbol} ${h.name}`}
-                  onSelect={() => run(() => (h.market_id ? navigate(marketPath(h.market_id)) : ask(`What could move my ${h.symbol}?`)))}
+                  onSelect={() => run(() => (h.market_id ? navigate(explorePath(h.market_id)) : ask(`What could move my ${h.symbol}?`)))}
                 >
                   <AssetLogo symbol={h.symbol} logoUrl={h.logo_url} assetClass={h.asset_class} size={20} square={h.asset_class === 'prediction'} />
                   <span className="font-medium">{h.symbol}</span>
@@ -205,20 +207,23 @@ const StaticGroups = memo(function StaticGroups({
   return (
     <>
       <CommandGroup heading="Go to">
-        <CommandItem value="home portfolio net worth" onSelect={() => go('/app')}>
-          <HouseIcon /> Home
+        <CommandItem value="today home portfolio net worth plan" onSelect={() => go('/app')}>
+          <HouseIcon /> Today
         </CommandItem>
-        <CommandItem value="markets explore odds" onSelect={() => go('/app/markets')}>
-          <SquaresFourIcon /> Markets
+        <CommandItem value="future forecast what if risk bad case" onSelect={() => go('/app/future')}>
+          <ChartLineUpIcon /> Future
         </CommandItem>
-        <CommandItem value="risk simulation drawdown" onSelect={() => go('/app/risk')}>
-          <ChartBarIcon /> Risk
+        <CommandItem value="protect protection hedges cover" onSelect={() => go('/app/protect')}>
+          <ShieldCheckIcon /> Protect
+        </CommandItem>
+        <CommandItem value="autopilot rules alerts notifications" onSelect={() => go('/app/protect/autopilot')}>
+          <LightningIcon /> Autopilot
         </CommandItem>
         <CommandItem value="ask belief analyst" onSelect={() => go('/app/ask')}>
           <SparkleIcon /> Ask
         </CommandItem>
-        <CommandItem value="hedges protect" onSelect={() => go('/app/hedges')}>
-          <ShieldIcon /> Hedges
+        <CommandItem value="explore markets odds polymarket kalshi" onSelect={() => go('/app/explore')}>
+          <CompassIcon /> Explore markets
         </CommandItem>
         <CommandItem value="accounts manage" onSelect={() => go('/app/accounts')}>
           <BriefcaseIcon /> Accounts
@@ -231,7 +236,7 @@ const StaticGroups = memo(function StaticGroups({
       <CommandGroup heading="Actions">
         {hasTopEvent && (
           <CommandItem value="hedge top risk protect" onSelect={() => action('hedge')}>
-            <ShieldIcon className="text-gold" /> Hedge my biggest risk
+            <ShieldIcon className="text-gold" /> Protect my biggest risk
           </CommandItem>
         )}
         <CommandItem value="connect account broker polymarket" onSelect={() => action('connect')}>

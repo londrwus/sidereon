@@ -16,3 +16,6 @@ backend/market_snapshot.json
 .sidereon_secret.key
 *.secret.key
 backend/.img_cache/
+
+# one-off data probes (raw downloads, never committed)
+data_probe/raw/

@@ -3,10 +3,12 @@
 //! event-probability overrides without a server round trip.
 //!
 //! Per event k (market price p, simulated probability q = override or the model's prob, raw deltas D_k):
-//!   frac = min(1, T / max(years_to_resolution, 1e-6)),  d = D_k sqrt(frac)   (late events: partial information)
+//!   frac = min(1, T / max(years_to_resolution, 1e-6)),  F = 1 - (1 - frac)^c_k (c_k = info_c, 1 -> F = frac),
+//!   d = D_k sqrt(F)                                                           (late events: partial information)
 //!   mu_i += (q - p) d_i / T                                                   (belief drift)
 //!   event_var_i += q (1 - q) d_i^2
 //!   flip (YES is good for the portfolio): q, d = 1 - q, -d                     (orient YES = bad state)
+//! Copula: when every event carries corr_loading rho_k, event_corr_vec = [rho_k] (else the scalar event_corr).
 //! Covariance: vol'_i = sqrt(max(vol_i^2 - event_var_i / T, vol_i^2 / 2)), S = corr * vol' vol'^T,
 //!   cov = (1 - shrink) S + shrink diag(S).
 
@@ -17,6 +19,10 @@ pub struct EventSpec {
     pub prob_market: f64,
     pub prob: f64,
     pub years_to_resolution: f64,
+    /// Information-arrival exponent c (1.0 = linear arrival, today's sqrt(T/tau) scaling).
+    pub info_c: f64,
+    /// Per-event one-factor copula loading rho_k (None = the scalar event_corr).
+    pub corr_loading: Option<f64>,
     pub flip: bool,
     pub deltas: Vec<f64>,
 }
@@ -63,7 +69,9 @@ pub fn build_inputs(m: &ModelSpec, horizon_days: i64, overrides: &[Option<f64>],
         let p_mkt = ev.prob_market;
         let mut q = overrides.get(k).copied().flatten().unwrap_or(ev.prob).clamp(0.0, 1.0);
         let frac = (t / ev.years_to_resolution.max(1e-6)).min(1.0);
-        let scale = frac.sqrt();
+        let c = if ev.info_c.is_finite() && ev.info_c > 0.0 { ev.info_c } else { 1.0 };
+        let f = if c == 1.0 { frac } else { 1.0 - (1.0 - frac).powf(c) };
+        let scale = f.sqrt();
         let mut d: Vec<f64> = ev.deltas.iter().map(|x| x * scale).collect();
         for i in 0..n {
             mu[i] += (q - p_mkt) * d[i] / t;
@@ -104,10 +112,16 @@ pub fn build_inputs(m: &ModelSpec, horizon_days: i64, overrides: &[Option<f64>],
         event_probs: probs,
         event_deltas: rows,
         event_corr: m.event_corr,
+        event_corr_vec: if !m.events.is_empty() && m.events.iter().all(|e| e.corr_loading.is_some()) {
+            Some(m.events.iter().map(|e| e.corr_loading.unwrap_or(m.event_corr).clamp(0.0, 0.999)).collect())
+        } else {
+            None
+        },
         horizon_days,
         paths,
         seed,
         student_t_df,
+        gamma: 0.0,
     })
 }
 
@@ -124,9 +138,9 @@ mod tests {
             shrink: 0.1,
             event_corr: 0.25,
             events: vec![
-                EventSpec { prob_market: 0.4, prob: 0.4, years_to_resolution: 0.1, flip: false,
+                EventSpec { prob_market: 0.4, prob: 0.4, years_to_resolution: 0.1, info_c: 1.0, corr_loading: None, flip: false,
                             deltas: vec![-0.05, -0.1] },
-                EventSpec { prob_market: 0.7, prob: 0.65, years_to_resolution: 1.0, flip: true,
+                EventSpec { prob_market: 0.7, prob: 0.65, years_to_resolution: 1.0, info_c: 1.0, corr_loading: None, flip: true,
                             deltas: vec![0.02, 0.0] },
             ],
         }
@@ -153,6 +167,24 @@ mod tests {
         let ev1 = 0.4 * 0.6 * 0.01;
         let v1 = (0.36 - ev1 / t).max(0.18);
         assert!((inp.cov[0][1] - 0.9 * 0.3 * (v0 * v1).sqrt()).abs() < 1e-15);
+        assert!(crate::sim::simulate(&inp).is_ok());
+    }
+
+    #[test]
+    fn info_c_and_loadings() {
+        let mut m = model();
+        let base = build_inputs(&m, 73, &[], 1000, 7, 5.0).unwrap();
+        assert!(base.event_corr_vec.is_none());
+        m.events[1].info_c = 0.5;
+        let inp = build_inputs(&m, 73, &[], 1000, 7, 5.0).unwrap();
+        let f = 1.0 - (1.0 - 0.2f64).powf(0.5);
+        assert!((inp.event_deltas[1][0] + 0.02 * f.sqrt()).abs() < 1e-15);
+        assert_eq!(inp.event_deltas[0], base.event_deltas[0]);
+        m.events[0].corr_loading = Some(0.1);
+        assert!(build_inputs(&m, 73, &[], 1000, 7, 5.0).unwrap().event_corr_vec.is_none());
+        m.events[1].corr_loading = Some(0.3);
+        let inp = build_inputs(&m, 73, &[], 1000, 7, 5.0).unwrap();
+        assert_eq!(inp.event_corr_vec, Some(vec![0.1, 0.3]));
         assert!(crate::sim::simulate(&inp).is_ok());
     }
 

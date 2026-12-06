@@ -3,8 +3,8 @@
 export type AssetClass = 'equity' | 'etf' | 'crypto' | 'stablecoin' | 'cash' | 'prediction' | 'other'
 export type Provider =
   | 'solana' | 'trading212' | 'ibkr' | 'csv' | 'coingecko' | 'evm' | 'manual' | 'demo' | 'polymarket'
-  | 'alpaca' | 'tradier' | 'etoro' | 'bitcoin' | 'binance' | 'coinbase' | 'kraken' | 'okx' | 'bybit'
-export type Venue = 'polymarket' | 'kalshi' | 'dflow' | 'jupiter' | 'phoenix'
+  | 'alpaca' | 'tradier' | 'etoro' | 'bitcoin' | 'binance' | 'coinbase' | 'kraken' | 'okx' | 'bybit' | 'phoenix'
+export type Venue = 'polymarket' | 'kalshi' | 'dflow' | 'jupiter' | 'phoenix' | 'world'
 export type Severity = 'low' | 'moderate' | 'high'
 
 export interface Account {
@@ -102,6 +102,23 @@ export interface EventRisk {
   swing_usd: number
   severity: Severity
   headline: string
+  /** v3:intel how much this event matters for this portfolio (backend may omit it: treat as unknown) */
+  materiality?: Materiality | null
+}
+
+/** act = worth doing something now; watch = Sidereon keeps an eye on it; quiet = small for this portfolio. */
+export type MaterialityTier = 'act' | 'watch' | 'quiet'
+
+export interface Materiality {
+  tier: MaterialityTier
+  /** probability-weighted loss / portfolio value */
+  loss_share: number
+  /** loss if the bad outcome happens / portfolio value */
+  worst_share: number
+  /** YES probability at which a watched event would start to matter (null: no level) */
+  watch_level: number | null
+  /** short reason, <= 8 words */
+  note: string
 }
 
 export interface SimulationRequest {
@@ -131,6 +148,14 @@ export interface Simulation {
   prob_loss_10pct: number
   prob_gain: number
   event_contributions: { market_id: string; question: string; cvar_share: number }[]
+  /** v3:intel P(a 20% dip at any point within the horizon) */
+  prob_drawdown_20?: number | null
+  /** 95th percentile of the deepest dip within the horizon, fraction of start */
+  drawdown_p95?: number | null
+  drawdown_median?: number | null
+  /** P(back above the start value by the horizon after a dip) */
+  prob_recover?: number | null
+  certainty_equivalent?: number | null
   engine: 'rust' | 'numpy' | 'browser' | 'wasm'
   elapsed_ms: number
 }
@@ -146,7 +171,8 @@ export interface AllocationSuggestion {
   cvar_improvement_usd?: number | null
 }
 
-export type Instrument = 'outcome' | 'perp'
+/** outcome = event token (Jupiter Prediction), perp = Phoenix short, trim = sell part of a Solana wallet position (Jupiter Swap) */
+export type Instrument = 'outcome' | 'perp' | 'trim'
 
 export interface HedgeQuote {
   instrument: Instrument
@@ -165,7 +191,62 @@ export interface HedgeQuote {
   executable_on_solana: boolean
   perp_symbol?: string | null
   perp_notional_usd?: number | null
+  trim_symbol?: string | null
+  trim_usd?: number | null
   note: string
+  /** Phoenix perp protection: funding, margin, auto-close, market hours */
+  phoenix?: PhoenixTerms | null
+}
+
+export interface PhoenixTerms {
+  symbol: string
+  side: 'long' | 'short'
+  notional_usd: number
+  leverage: number
+  margin_usd: number
+  fees_usd: number
+  /** + = you pay, - = you earn (7-day average rate) */
+  funding_usd_per_day: number
+  funding_usd: number
+  horizon_days: number
+  liquidation_price?: number | null
+  stop_price?: number | null
+  take_profit_price?: number | null
+  market_open: boolean
+  market_note?: string | null
+  summary: string
+}
+
+export interface PhoenixPosition {
+  symbol: string
+  name: string
+  logo?: string | null
+  side: 'long' | 'short'
+  size: number
+  entry_price: number
+  mark_price: number
+  notional_usd: number
+  pnl_usd: number
+  liquidation_price?: number | null
+  stop_price?: number | null
+  take_profit_price?: number | null
+  isolated: boolean
+  market_open: boolean
+}
+
+/** GET /api/phoenix/account */
+export interface PhoenixAccount {
+  wallet: string
+  registered: boolean
+  state: string
+  equity_usd: number
+  /** USDC in the Phoenix account free to back a new position */
+  free_usd: number
+  risk_tier: string
+  wallet_sol?: number | null
+  wallet_usdc?: number | null
+  register_rent_sol: number
+  positions: PhoenixPosition[]
 }
 
 export interface HedgeQuoteRequest {
@@ -181,12 +262,36 @@ export interface HedgeTxRequest {
   side: 'yes' | 'no'
   shares: number
   wallet: string
+  /** the quote's venue: 'world' builds the buy through World's order API */
+  venue?: Venue
+}
+
+export interface WorldStatus {
+  venue: 'world'
+  /** false until Sidereon's World API key is live: World rows are hidden and trading shows as "soon" */
+  enabled: boolean
+  trading: boolean
+  builder_fee: boolean
+  settlement_mint: string
 }
 
 export interface HedgeTx {
   transaction_b64?: string | null
   venue: Venue
   note: string
+}
+
+/** Blink (Solana Action) and Solana Pay links for one outcome protection (GET /actions/share/{market_id}). */
+export interface ShareLinks {
+  market_id: string
+  side: 'yes' | 'no'
+  amount_usd: number
+  action_url: string
+  blink_url: string
+  solana_pay_url: string
+  /** false on localhost: wallets and X can only open public https links */
+  public: boolean
+  note?: string | null
 }
 
 export interface BeliefRequest {
@@ -330,4 +435,397 @@ export interface Overview {
   /** may be empty when the price series was slow: fetch /portfolio/history then */
   history: ValuePoint[]
   elapsed_ms: number
+}
+
+// ------------------------------------------------------------------------------------------- platform v3
+// docs/PLATFORM_V3.md "API contract". Forecast cone (computed in the browser), Sidereon's plan, Autopilot rules and
+// notifications. Every caption field is short UI copy (<= 8 words): the screens lead with numbers and images.
+
+/** One horizon of the portfolio-value cone (portfolio VALUES in USD, not P&L). Built client-side by useForecast. */
+export interface ForecastPoint {
+  horizon_days: number
+  p5: number
+  p25: number
+  p50: number
+  p75: number
+  p95: number
+  prob_loss_10pct: number
+  prob_gain: number
+  /** v3:intel P(a 20% dip at any point before this horizon); null/undefined when the engine does not report it */
+  prob_drawdown_20?: number | null
+}
+
+/** An event pinned on the forecast timeline / "Coming up" row. Derived from Overview.events (lib/forecast.ts). */
+export interface TimelineEvent {
+  market_id: string
+  /** plain short title: "BTC below $45k", "US recession" (no "Will …?") */
+  title: string
+  venue: Venue
+  /** market image or category painting (categoryImage(category, 'md')) */
+  image: string
+  category?: string | null
+  /** ISO date the question is decided (market end_date); null when unknown */
+  date: string | null
+  days_away: number | null
+  /** market probability of YES */
+  prob: number
+  /** change of YES over 24h in percentage points */
+  change_24h?: number | null
+  /** portfolio impact of the outcome that hurts most (negative = loss; positive when both outcomes help) */
+  impact_usd: number
+  /** the outcome whose impact is shown */
+  side: 'yes' | 'no'
+  /** holdings moved most, biggest first */
+  symbols: string[]
+  severity: Severity
+  /** v3:intel how much the event matters for this portfolio */
+  materiality?: Materiality | null
+}
+
+/** The numbers every before/after compares, for one horizon. bad_case_usd = p5 value - start value (negative). */
+export interface PlanMetrics {
+  p50_usd: number
+  p5_usd: number
+  bad_case_usd: number
+  prob_loss_10pct: number
+}
+
+export type PlanStepKind = 'protect' | 'rebalance'
+
+export interface PlanStep {
+  /** stable id: "protect:<market_id>" | "rebalance:<symbol>" */
+  id: string
+  rank: number
+  kind: PlanStepKind
+  /** <= 5 words: "Cover a 2027 recession", "Trim Nvidia into USDC" */
+  title: string
+  /** <= 6 words, mono caption: "HITS VWRL · BTC · TSLA", "TRADING 212 · 8% → 5%" */
+  caption: string
+  /** card image: market image / category painting (protect) */
+  image?: string | null
+  category?: string | null
+  /** protect: YES probability of the event (for "30% LIKELY") */
+  prob?: number | null
+  market_id?: string | null
+  symbol?: string | null
+  /** holdings the step is about, biggest first (logos) */
+  symbols: string[]
+  /** portfolio metrics without and with this step alone (same horizon, same paths) */
+  before: PlanMetrics
+  after: PlanMetrics
+  /** after.bad_case_usd - before.bad_case_usd (>= 0 = better) */
+  gain_usd: number
+  /** one-time cost (premium for protection, ~0 for a rebalance) */
+  cost_usd: number
+  /** protection: what it pays if the bad outcome happens */
+  payout_usd?: number | null
+  /** protection: the quote HedgeTicket opens with */
+  quote?: HedgeQuote | null
+  /** rebalance: the trade in plain numbers */
+  trade?: { symbol: string; into: string; amount_usd: number; from_weight: number; to_weight: number; account_label?: string | null } | null
+  venue?: Venue | null
+  /** button label: "Review" | "Show me" */
+  cta: string
+  /** v3:intel certainty-equivalent gain this step adds on top of the steps ranked before it */
+  marginal_ce_gain_usd?: number | null
+  /** cumulative certainty-equivalent gain of the plan up to and including this step */
+  stack_ce_gain_usd?: number | null
+  /** the plan's bad case with the steps up to and including this one */
+  stack_bad_case_usd?: number | null
+  /** one short line, <= 8 words */
+  why?: string | null
+  /** share of the position (protect: of the cover, rebalance: of the trim) the step suggests, 0..1 */
+  theta?: number | null
+  /** expected cost (premium minus expected payout), USD */
+  expected_cost_usd?: number | null
+}
+
+/** One bar of the plan's stack: the plan up to this step (step_id null = today, no steps). */
+export interface PlanStackItem {
+  step_id: string | null
+  label: string
+  cumulative_ce_gain_usd: number
+  cumulative_bad_case_usd: number
+}
+
+/** GET /api/plan?horizon_days=90&coverage=0.5 */
+export interface PlanResponse {
+  horizon_days: number
+  start_value_usd: number
+  baseline: PlanMetrics
+  /** all steps together */
+  with_plan: PlanMetrics
+  /** with_plan.bad_case_usd - baseline.bad_case_usd */
+  gain_usd: number
+  /** sum of step costs */
+  cost_usd: number
+  /** sum of protection payouts */
+  payout_usd: number
+  /** share of the biggest event losses (top 3) paid back by protection already held (0..1) */
+  coverage_now: number
+  coverage_with_plan: number
+  /** share of the upside (p95 - start) kept with the plan (0..1) */
+  upside_kept: number
+  steps: PlanStep[]
+  generated_at: string
+  /** v3:intel 'fine' = nothing urgent (the steps are small improvements); 'act' = worth a look now */
+  verdict?: 'act' | 'fine' | null
+  /** <= 8 words: "Nothing urgent", "Recession cover is worth a look" */
+  headline?: string | null
+  /** today, then the plan one step at a time (cumulative) */
+  stack?: PlanStackItem[] | null
+}
+
+export type RuleAction = 'notify' | 'prepare_protection'
+
+export type RuleTrigger =
+  | { type: 'odds_above'; market_id: string; threshold: number; market_title?: string | null }
+  | { type: 'odds_below'; market_id: string; threshold: number; market_title?: string | null }
+  | { type: 'odds_move'; market_id: string; points: number; window_hours: number; market_title?: string | null }
+  | { type: 'bad_case_below'; usd: number; horizon_days: number }
+  | { type: 'schedule'; every: 'day' | 'week'; weekday?: number | null; hour: number }
+
+export interface AutopilotRuleInput {
+  trigger: RuleTrigger
+  actions: RuleAction[]
+  enabled?: boolean
+}
+
+export interface AutopilotRule {
+  id: string
+  enabled: boolean
+  trigger: RuleTrigger
+  actions: RuleAction[]
+  /** <= 6 words: "Recession odds > 40%", "Every Monday 08:00" */
+  label: string
+  /** mono caption: "PREPARE COVER · NOTIFY" */
+  action_label: string
+  /** live reading chip: "NOW 30%", "MON 8 DEC", "−$20.6K" */
+  status: string
+  /** phosphor icon name for the row: bell-ringing | trend-down | calendar-check | shield-warning */
+  icon: string
+  /** event image for odds rules (thumb in the builder) */
+  image?: string | null
+  created_at: string
+  last_checked_at?: string | null
+  last_fired_at?: string | null
+  /** v3:intel 'auto' = created by Sidereon from a Watch event's watch_level; 'user' (default) = made by the user */
+  source?: 'auto' | 'user' | null
+}
+
+export type NotificationKind = 'trigger' | 'checkup' | 'prepared' | 'info'
+
+export interface AppNotification {
+  id: string
+  kind: NotificationKind
+  rule_id?: string | null
+  /** <= 7 words: "AI-crash cover is ready" */
+  title: string
+  /** mono caption: "PAY $460 → GET $2,000" */
+  caption: string
+  /** thumbnail: event image / category painting; null = gold object by kind */
+  image?: string | null
+  created_at: string
+  read: boolean
+  /** where the notification's button goes */
+  action?: { type: 'open_plan' | 'open_step' | 'open_market'; step_id?: string | null; market_id?: string | null; label: string } | null
+}
+
+/** POST /api/autopilot/run: evaluate every enabled rule now. */
+export interface AutopilotRunResult {
+  checked_at: string
+  checked: number
+  fired: AppNotification[]
+}
+
+// ------------------------------------------------------------------------------------------- monitor (v3:intel)
+// GET /api/monitor/changes: what changed since yesterday in the portfolio's forecast and why, in one line.
+
+export interface ForecastSnapshot {
+  expected_usd: number
+  /** p5 value - start (negative) */
+  bad_case_usd: number
+  prob_dip_20: number
+  prob_recover: number
+}
+
+export interface ChangeSource {
+  title: string
+  url: string
+  domain: string
+}
+
+export interface ChangeDriver {
+  kind: 'odds' | 'price' | 'vol'
+  /** <= 4 words: "Recession odds +3 pts", "BTC −3.1%" */
+  label: string
+  market_id?: string | null
+  symbol?: string | null
+  /** effect on the forecast (expected value), USD; negative = worse */
+  effect_usd: number
+  /** news reason for an odds move, <= 12 words */
+  why?: string | null
+  sources?: ChangeSource[] | null
+}
+
+export interface MonitorChanges {
+  as_of: string
+  horizon_days: number
+  forecast: ForecastSnapshot
+  yesterday: ForecastSnapshot
+  drivers: ChangeDriver[]
+  /** <= 8 words: "Nothing urgent · bad case $310 better" */
+  headline: string
+  tier: MaterialityTier
+}
+
+// ------------------------------------------------------------------------------------------------ for you
+// docs/ARCHITECTURE.md "For you: every portfolio gets its own lens" (GET /profile, GET /foryou, POST /foryou/stake).
+
+/** < $5k, < $50k, < $500k, above */
+export type SizeTier = 'starter' | 'growing' | 'established' | 'large'
+/** >= 60% of value in one bucket, else mixed */
+export type PortfolioMix = 'stocks' | 'crypto' | 'predictions' | 'cash' | 'mixed'
+export type RiskStyle = 'growth' | 'balanced' | 'protect'
+export type FocusKey = 'upside' | 'protect' | 'book' | 'idle'
+
+export interface PortfolioProfile {
+  total_value_usd: number
+  size_tier: SizeTier
+  mix: PortfolioMix
+  style: RiskStyle
+  gamma: number
+  /** max share of the portfolio for one bet or boost */
+  stake_cap_share: number
+  /** 0..1 of value */
+  shares: { stocks: number; crypto: number; predictions: number; cash: number; other: number }
+  /** 0..1 held in Solana wallets */
+  on_solana_share: number
+  /** "Growth · $1.2k · mostly crypto" */
+  label: string
+  /** one short line, <= 12 words */
+  why: string
+  /** the order the app leads with; only keys that have content */
+  focus: FocusKey[]
+}
+
+export interface Boost {
+  side: 'yes' | 'no'
+  /** ask incl. half spread */
+  price: number
+  stake_usd: number
+  shares: number
+  /** shares x $1 */
+  payout_usd: number
+  /** payout / stake */
+  multiple: number
+  /** stake - calibrated chance x payout: what it costs on average (the spread), >= 0 usually */
+  expected_cost_usd: number
+  executable_on_solana: boolean
+  /** "/api/actions/protect/{id}?side=yes&amount=25" (Blink) */
+  action_path?: string | null
+}
+
+export interface UpsideIdea {
+  market_id: string
+  question: string
+  /** <= 30 chars */
+  short: string
+  image?: string | null
+  venue: Venue
+  category?: CategoryKey | null
+  end_date?: string | null
+  /** the outcome that lifts the holdings */
+  side: 'yes' | 'no'
+  /** market chance of that outcome */
+  prob: number
+  /** what the holdings gain if it happens, vs today's expected value */
+  gain_usd: number
+  symbols: string[]
+  logos: (string | null)[]
+  /** growth/balanced only, null when not tradable */
+  boost?: Boost | null
+}
+
+export interface BookPosition {
+  holding_id: string
+  market_id?: string | null
+  question: string
+  image?: string | null
+  /** "YES" / "NO" / team */
+  outcome: string
+  shares: number
+  value_usd: number
+  price: number
+  /** if right */
+  payout_usd: number
+  /** payout - value */
+  profit_if_right_usd: number
+  /** market chance of the held outcome */
+  chance: number
+  /** calibrated (model pack) */
+  fair_chance?: number | null
+  /** fair_chance (else chance) x payout */
+  expected_usd: number
+  ends_in_days?: number | null
+  category?: CategoryKey | null
+  read: 'hold' | 'even' | 'sell'
+  /** "Fair price: no edge either way" */
+  read_line: string
+}
+
+export interface PredictionBook {
+  /** biggest first */
+  positions: BookPosition[]
+  value_usd: number
+  max_payout_usd: number
+  expected_usd: number
+  settling_7d: number
+  settling_7d_usd: number
+  top_category?: CategoryKey | null
+  top_category_share: number
+  headline: string
+}
+
+export interface IdleMoney {
+  holding_id: string
+  symbol: string
+  value_usd: number
+  kind: 'stake_sol'
+  apy: number
+  yearly_usd: number
+  /** "Idle SOL could earn ~$46/yr staked" */
+  line: string
+  /** SOL to stake */
+  amount: number
+  /** "JupSOL" */
+  output_symbol: string
+  wallet?: string | null
+}
+
+export interface ForYou {
+  profile: PortfolioProfile
+  headline: string
+  /** <= 4 */
+  upside: UpsideIdea[]
+  book: PredictionBook | null
+  idle: IdleMoney[]
+  /** p90 - start, 90 days */
+  good_case_usd?: number | null
+  /** start - p5, 90 days */
+  bad_case_usd?: number | null
+}
+
+export type DemoPersona = 'maya' | 'starter' | 'stocks' | 'predictions'
+
+export interface StakeRequest {
+  holding_id: string
+  wallet: string
+  amount?: number | null
+}
+
+/** Unsigned Jupiter swap SOL -> JupSOL (liquid staking); null when it cannot be built (note says why). */
+export interface StakeTx {
+  transaction_b64: string | null
+  note: string
 }

@@ -27,5 +27,7 @@ async def portfolio_history(
 
 
 @router.post("/portfolio/demo", response_model=Portfolio)
-async def load_demo(session: SessionDep, c: ContainerDep) -> Portfolio:
-    return await c.portfolio.load_demo(session)
+async def load_demo(session: SessionDep, c: ContainerDep,
+                    persona: Annotated[str, Query(pattern="^(maya|starter|stocks|predictions)$")] = "maya") -> Portfolio:
+    """Demo personas: maya (~$128k mixed), starter (~$1.2k), stocks (~$100k, no crypto), predictions (Polymarket book)."""
+    return await c.portfolio.load_demo(session, persona)

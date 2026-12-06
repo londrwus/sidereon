@@ -5,6 +5,7 @@ import type { EventRisk } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useFlash } from '../../motion'
 import { cleanQuestion, deltaLabel, deltaTone, marketPath, MarketThumb } from './MarketThumb'
+import { quietClass, TierBadge, tierNote } from '../v3/Tier'
 
 /** The outcome that moves the portfolio most and its dollar impact. */
 export function worstOutcome(e: EventRisk): { outcome: 'YES' | 'NO'; usd: number } | null {
@@ -22,11 +23,13 @@ export const EventRow = memo(function EventRow({ risk, compact, className, style
   // live odds change: 600 ms up/down tint behind the number only (no re-render, no colour swap on the text)
   useFlash(probRef, m.prob_yes)
   const size = compact ? 36 : 44
+  const mat = risk.materiality
+  const note = mat?.tier === 'watch' ? tierNote(mat, m.prob_yes) : null
   return (
     <Link
       to={marketPath(m.id)}
       style={style}
-      className={cn('group m-press flex items-center gap-3 border-b border-[#2A2724] last:border-0', compact ? 'py-2.5' : 'py-3', className)}
+      className={cn('group m-press flex items-center gap-3 border-b border-[#2A2724] last:border-0', compact ? 'py-2.5' : 'py-3', quietClass(mat), className)}
     >
       <MarketThumb market={m} size={size} className="transition-transform duration-[240ms] ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.04] motion-reduce:transition-none" />
       <div className="min-w-0 flex-1 space-y-1">
@@ -34,6 +37,7 @@ export const EventRow = memo(function EventRow({ risk, compact, className, style
           {cleanQuestion(m.question)}
         </div>
         <div className="flex items-center gap-1.5 font-mono text-[10px] tracking-[0.06em] whitespace-nowrap text-text-dim uppercase">
+          {mat && <TierBadge tier={mat.tier} />}
           {leg && (
             <>
               <span>IF {leg.outcome}</span>
@@ -41,7 +45,7 @@ export const EventRow = memo(function EventRow({ risk, compact, className, style
               <span>·</span>
             </>
           )}
-          <span className="truncate">{VENUE_LABEL[m.venue] ?? m.venue}</span>
+          <span className={cn('truncate', note && 'text-[#C9AE84]')}>{note ?? VENUE_LABEL[m.venue] ?? m.venue}</span>
         </div>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-0.5">

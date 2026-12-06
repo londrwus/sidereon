@@ -7,9 +7,11 @@ import { explorerAddress } from '@/lib/solana-lite'
 import type { Account } from '@/lib/types'
 import { ConnectOptions } from '../components/ConnectOptions'
 import { ConnectorLogo, PROVIDER_NAME, cleanError, useConnectorCatalog } from '../components/connectorMeta'
+import { PhoenixPositions } from '../components/PhoenixPositions'
 import { Disclaimer, EmptyState, Eyebrow, GhostButton, GoldButton, PageHeader, Panel } from '../components/kit'
 import { venueLogo } from '../components/v2/AssetLogo'
 import { SkeletonRows } from '../components/v2/Skeleton'
+import { AccountsStack } from '../components/v3/AccountsStack'
 import { usePortfolio } from '../store/portfolio'
 import { EASE, Orbit, Reveal, Stagger, StaggerItem, Ticker, useFlash } from '../motion'
 
@@ -86,6 +88,7 @@ function AccountRow({ a, i, total, onRemove }: { a: Account; i: number; total: n
               </div>
             )
           )}
+          {a.provider === 'phoenix' && a.address && <PhoenixPositions wallet={a.address} syncedAt={a.last_synced} />}
         </div>
       </div>
       <div className="flex items-center justify-between gap-4 pl-14 sm:justify-end sm:pl-0">
@@ -135,12 +138,15 @@ export default function Accounts() {
           animate={false}
           eyebrow="Accounts · read-only"
           title="Your accounts"
-          sub="Sidereon only reads balances. It can never move your money."
+          sub="Read-only. Sidereon never moves your money."
           right={
             accounts.length > 0 && (
-              <GhostButton size="sm" onClick={toGallery} className="self-start sm:self-auto xl:hidden">
-                <PlusIcon /> Add connection
-              </GhostButton>
+              <div className="flex items-center gap-4 self-start sm:self-auto">
+                <AccountsStack accounts={accounts} />
+                <GhostButton size="sm" onClick={toGallery} className="xl:hidden">
+                  <PlusIcon /> Add connection
+                </GhostButton>
+              </div>
             )
           }
         />
@@ -192,7 +198,7 @@ export default function Accounts() {
         <DialogContent className="m-pop border-[#2A2724] bg-[#161514] sm:max-w-md">
           <DialogTitle className="font-display text-2xl font-normal text-text-light">Remove {confirm?.label}?</DialogTitle>
           <DialogDescription className="text-text-dim">
-            Its {confirm?.holdings_count} holdings disappear from your portfolio and risk numbers. Stored keys are deleted. Nothing changes in the account itself.
+            Its {confirm?.holdings_count} holdings leave your portfolio, forecast and plan. Stored keys are deleted. Nothing changes in the account itself.
           </DialogDescription>
           <DialogFooter className="gap-2">
             <GhostButton size="sm" onClick={() => setConfirm(null)}>

@@ -5,7 +5,8 @@ Per sync:
 - SPL Token and Token-2022 balances (`getTokenAccountsByOwner`, jsonParsed) per address and program;
 - native stake accounts (`getProgramAccounts` on the Stake program, memcmp on the staker (offset 12) and withdrawer
   (offset 44) authorities, data sliced to zero bytes) valued in SOL as one "SOL-STAKED" holding;
-- liquid staking tokens (jitoSOL, mSOL, bSOL, INF, JupSOL, ...) are ordinary SPL tokens priced by Jupiter Price v3.
+- liquid staking tokens (jitoSOL, mSOL, bSOL, INF, JupSOL, ...) are ordinary SPL tokens priced by Jupiter Price v3;
+- xStocks (tokenized shares, prices/xstocks.py) come back as equity/ETF holdings that match like the underlying.
 Spam handling: tokens without a Jupiter price, or neither well-known nor Jupiter-verified, are hidden; so are
 positions under $1 (dust), positions worth more than the token's whole pool liquidity (unrealisable airdrops) and
 NFTs; the counts come back in the sync note.
@@ -36,8 +37,10 @@ from app.providers.portfolio.connectors import (
     skip_note,
     split_addresses,
 )
+from app.providers.portfolio.world_positions import scan_wallet
 from app.providers.prices.catalog import KNOWN_MINTS, STABLE_SYMBOLS, known
 from app.providers.prices.jupiter import JupiterPrices
+from app.providers.prices.xstocks import XSTOCKS, xstock_from_meta
 
 log = logging.getLogger(__name__)
 
@@ -93,6 +96,23 @@ SPEC = ConnectorSpec(
 )
 
 
+def xstock_draft(mint: str, xs: tuple[str, str, str], qty: float, q: Any, m: Any) -> PositionDraft:
+    """An xStock as a share of its underlying: symbol 'NVDAx', class equity/etf, priced on Jupiter."""
+    token_symbol, underlying, cls = xs
+    base = known(underlying)
+    name = (m.name if m else None) or f"{base.name if base else underlying} xStock"
+    return PositionDraft(
+        symbol=token_symbol,
+        quantity=qty,
+        name=name,
+        asset_class=cls,
+        price_usd=q.price_usd,
+        change_24h_pct=q.change_24h_pct,
+        logo_url=(m.icon if m else None) or (base.logo_url if base else None),
+        price_key=f"jup:{mint}",
+    )
+
+
 def rpc_url(settings: Settings) -> str:
     if settings.helius_api_key:
         return f"https://mainnet.helius-rpc.com/?api-key={settings.helius_api_key}"
@@ -136,6 +156,7 @@ class SolanaWalletSource(BaseConnector):
         self._jup = jupiter
         self._sem = asyncio.Semaphore(RPC_CONCURRENCY)
         self._sleep = sleep or asyncio.sleep
+        self._world_key = getattr(settings, "world_api_key", None)
 
     # ------------------------------------------------------------------ connect form
     def validate(self, values: dict[str, str]) -> dict[str, str]:
@@ -255,11 +276,16 @@ class SolanaWalletSource(BaseConnector):
         if not amounts and staked_sol <= 0:
             return SyncResult([], note=skip_note(nfts=nfts))
 
-        trusted = set(KNOWN_MINTS) | set(LST_MINTS)
+        trusted = set(KNOWN_MINTS) | set(LST_MINTS) | set(XSTOCKS)
         ranked = sorted(amounts, key=lambda m: (m not in trusted, -amounts[m]))
         mints, unchecked = ranked[:MAX_MINTS], len(ranked) - MAX_MINTS
         quote_mints = list(dict.fromkeys([*mints, WSOL_MINT])) if staked_sol > 0 else mints
         prices = await self._jup.quotes(quote_mints)
+        # World outcome tokens are Token-2022 mints Jupiter does not price (jobs alternate SPL / Token-2022)
+        t22 = {m for i, r in enumerate(token_res) if i % 2 and not isinstance(r, BaseException) for m in r[0]}
+        world = await scan_wallet(self._http, self._world_key, owners, [m for m in mints if m in t22 and m not in prices],
+                                  self._rpc)
+        mints = [m for m in mints if m not in world.mints]
         need_meta = [
             m for m in mints if m not in KNOWN_MINTS and m in prices and prices[m].price_usd * amounts[m] >= MIN_VALUE_USD
         ]
@@ -273,6 +299,13 @@ class SolanaWalletSource(BaseConnector):
             sym = KNOWN_MINTS.get(mint) or (LST_MINTS[mint][0] if mint in LST_MINTS else None)
             info = known(sym) if sym else None
             m = meta.get(mint)
+            xs = xstock_from_meta(mint, m.symbol if m else None, m.name if m else None, m.dev if m else None)
+            if xs and q is not None:
+                if q.price_usd * qty < MIN_VALUE_USD:
+                    dust += 1
+                    continue
+                drafts.append(xstock_draft(mint, xs, qty, q, m))
+                continue
             if q is None and not info:
                 unpriced += 1
                 continue
@@ -323,4 +356,6 @@ class SolanaWalletSource(BaseConnector):
         )
         if stake_failed:
             note = "; ".join(x for x in (note, "stake accounts unavailable from RPC") if x)
-        return SyncResult(drafts, note=note)
+        if world.note:
+            note = "; ".join(x for x in (note, world.note) if x)
+        return SyncResult([*drafts, *world.drafts], note=note)

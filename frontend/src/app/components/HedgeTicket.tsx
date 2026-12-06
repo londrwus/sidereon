@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowUpRightIcon, InfoIcon, ShieldCheckIcon, XIcon } from '@phosphor-icons/react'
+import { ArrowRightIcon, ArrowUpRightIcon, InfoIcon, XIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { useWallet } from '@/lib/wallet'
 import type { Connection, Transaction, VersionedTransaction } from '@solana/web3.js'
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { Popup, PopupContent, PopupDescription, PopupTitle } from '@/components/ui/popup'
 import { Slider } from '@/components/ui/slider'
 import { api } from '@/lib/api'
 import { num, pct, prob, shortAddress, usd, VENUE_LABEL } from '@/lib/format'
@@ -12,24 +12,30 @@ import { explorerTx } from '@/lib/solana-lite'
 import type { HedgeQuote, Instrument } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { peekQuote, quote as cachedQuote } from '../screens/quotes'
-import { useRisk } from '../store/risk'
+import { refreshCoverage } from '../store/coverage'
+import { shortQuestion, useRisk } from '../store/risk'
 import { useUi } from '../store/ui'
-import { DUR, GrowBar, Orbit, Reveal, riseIn, SuccessBurst } from '../motion'
+import { DUR, Orbit, Reveal, riseIn, SuccessBurst } from '../motion'
 import { Eyebrow, Shimmer } from './kit'
 import { SegIndicator, useSegGroup } from './RiskKit'
 import { useConnectWallet } from './WalletButton'
+import { MarketThumb } from './v2/MarketThumb'
+import { ShareProtection } from './ShareProtection'
+import { outcomesFromQuote, ProtectionBars } from './v3/ProtectionBars'
+import { afterPhoenixOrder, PhoenixSetup, PhoenixTermsRows } from './PhoenixSetup'
+
+/** Token amounts: whole numbers above 100, otherwise up to 4 significant digits (0.0312 SOL, not 0 SOL). */
+const qty = (x: number) => (Math.abs(x) >= 100 ? Math.round(x).toLocaleString() : Number(x.toPrecision(4)).toString())
 
 export function useSignAndSend() {
   const { signTransaction, sendTransaction } = useWallet()
   return async (tx: Transaction | VersionedTransaction, conn: Connection) => {
+    const { sendAndConfirm, waitConfirmed } = await import('@/lib/solana')
     if (signTransaction) {
       const signed = await signTransaction(tx)
-      const raw = signed.serialize()
-      const sig = await conn.sendRawTransaction(raw, { skipPreflight: false, maxRetries: 3 })
-      void conn.confirmTransaction(sig, 'confirmed').catch(() => undefined)
-      return sig
+      return sendAndConfirm(conn, signed.serialize())
     }
-    return sendTransaction(tx, conn)
+    return waitConfirmed(conn, await sendTransaction(tx, conn))
   }
 }
 
@@ -40,7 +46,7 @@ export interface HedgeExecution {
 
 /** Builds the venue transaction (Jupiter outcome token or Phoenix perp), has the wallet sign it and records the hedge. */
 export function useExecuteHedge() {
-  const { publicKey, connected, wallet } = useWallet()
+  const { publicKey, connected, wallet, signTransaction } = useWallet()
   const connectWallet = useConnectWallet()
   const signAndSend = useSignAndSend()
   const addHedge = useRisk((s) => s.addHedge)
@@ -66,13 +72,24 @@ export function useExecuteHedge() {
     }
     setSigning(true)
     try {
-      const tx = await api.hedgeTransaction({ instrument: quote.instrument, market_id: quote.market_id, side: quote.side, shares: quote.shares, wallet: publicKey.toBase58() })
+      const tx = await api.hedgeTransaction({
+        instrument: quote.instrument,
+        market_id: quote.market_id,
+        side: quote.side,
+        shares: quote.shares,
+        wallet: publicKey.toBase58(),
+        venue: quote.venue,
+      })
       if (tx.transaction_b64) {
         const { decodeTransaction, mainnetConnection } = await import('@/lib/solana')
         const decoded = decodeTransaction(tx.transaction_b64)
-        const sig = await signAndSend(decoded, mainnetConnection())
+        const sig = tx.venue === 'world' ? await (await import('@/lib/world')).signAndSubmitWorld(decoded, signTransaction) : await signAndSend(decoded, mainnetConnection())
         record(quote, sig)
-        toast.success('Hedge sent to Solana', { description: shortAddress(sig, 6) })
+        refreshCoverage(publicKey.toBase58())
+        if (tx.venue === 'phoenix') void afterPhoenixOrder(publicKey.toBase58())
+        toast.success('Protection confirmed on Solana', {
+          description: shortAddress(sig, 6),
+        })
         return { signature: sig, note: tx.note }
       }
       return { note: tx.note }
@@ -85,57 +102,19 @@ export function useExecuteHedge() {
     }
   }
 
-  return { execute, record, signing, connected: connected && !!publicKey, walletName: wallet?.adapter.name ?? null }
-}
-
-/** One P&L bar (module level so a re-render never remounts it: it grows once, then eases between quotes). */
-function PnlBar({ v, max, hedged }: { v: number; max: number; hedged?: boolean }) {
-  return (
-    <div className="flex items-center gap-2.5">
-      <div className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-[#1F1E1C]">
-        <GrowBar
-          value={Math.max(0.015, Math.abs(v) / max)}
-          delay={hedged ? 120 : 0}
-          className={cn('absolute inset-0 rounded-full', v < 0 ? (hedged ? 'bg-[#D9775C]/55' : 'bg-down') : hedged ? 'bg-[#8FBF8A]/55' : 'bg-up')}
-          style={hedged ? { backgroundImage: 'repeating-linear-gradient(135deg, rgba(255,255,255,0.14) 0 3px, transparent 3px 7px)' } : undefined}
-        />
-      </div>
-      <span className={cn('tabular w-[76px] text-right font-mono text-[12px]', v < 0 ? 'text-down' : 'text-up')}>{usd(v, { sign: true })}</span>
-    </div>
-  )
-}
-
-export function PnlBars({ q, compact }: { q: HedgeQuote; compact?: boolean }) {
-  const rows = [
-    { k: 'IF YES', u: q.unhedged.yes_usd, h: q.hedged.yes_usd },
-    { k: 'IF NO', u: q.unhedged.no_usd, h: q.hedged.no_usd },
-  ]
-  const max = Math.max(1, ...rows.flatMap((r) => [Math.abs(r.u), Math.abs(r.h)]))
-  return (
-    <div className={cn('space-y-3', compact && 'space-y-2')}>
-      {rows.map((r) => (
-        <div key={r.k} className="grid grid-cols-[52px_1fr] items-center gap-x-3 gap-y-1.5">
-          <span className="eyebrow row-span-2 text-[10px] text-text-dim">{r.k}</span>
-          <PnlBar v={r.u} max={max} />
-          <PnlBar v={r.h} max={max} hedged />
-        </div>
-      ))}
-      <div className="flex items-center gap-4 pl-[64px] font-mono text-[10px] tracking-wide text-[#6B6862]">
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-3 rounded-sm bg-[#8C8880]" /> UNHEDGED
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-3 rounded-sm bg-[#8C8880]/55" style={{ backgroundImage: 'repeating-linear-gradient(135deg, rgba(255,255,255,0.2) 0 2px, transparent 2px 5px)' }} /> HEDGED
-        </span>
-      </div>
-    </div>
-  )
+  return {
+    execute,
+    record,
+    signing,
+    connected: connected && !!publicKey,
+    walletName: wallet?.adapter.name ?? null,
+  }
 }
 
 function Row({ k, v, sub }: { k: string; v: React.ReactNode; sub?: React.ReactNode }) {
   return (
-    <div className="flex items-baseline justify-between gap-4 border-b border-[#232323] py-3 last:border-0">
-      <span className="text-[13px] text-text-dim">{k}</span>
+    <div className="flex items-baseline justify-between gap-4 border-b border-[#232323] py-2.5 last:border-0">
+      <span className="font-mono text-[10px] tracking-[0.08em] text-[#8C8880] uppercase">{k}</span>
       <span className="text-right">
         <span className="tabular font-mono text-[13px] text-text-light">{v}</span>
         {sub && <span className="block text-[11px] text-[#6B6862]">{sub}</span>}
@@ -150,12 +129,19 @@ export function HedgeTicket() {
   const events = useRisk((s) => s.events)
   const event = useMemo(() => events.find((e) => e.market.id === target?.marketId), [events, target])
   const [instrument, setInstrument] = useState<Instrument>('outcome')
-  const [coverage, setCoverage] = useState(0.5)
+  // null = automatic, cost-aware size until the user moves the slider
+  const [coverage, setCoverage] = useState<number | null>(null)
   const [quote, setQuote] = useState<HedgeQuote | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [perpOk, setPerpOk] = useState<boolean | null>(null)
-  const [result, setResult] = useState<{ signature?: string; note?: string } | null>(null)
+  const [phoenixReady, setPhoenixReady] = useState(true)
+  // a position this event hits sits in a connected Solana wallet: it can be trimmed into USDC on Jupiter
+  const [trimOk, setTrimOk] = useState(false)
+  const [result, setResult] = useState<{
+    signature?: string
+    note?: string
+  } | null>(null)
   const seq = useRef(0)
   const resultRef = useRef<HTMLDivElement>(null)
   const { execute, record: recordHedge, signing, connected, walletName } = useExecuteHedge()
@@ -163,15 +149,19 @@ export function HedgeTicket() {
   useEffect(() => {
     if (!target) return
     setInstrument(target.instrument ?? 'outcome')
-    setCoverage(0.5)
+    setCoverage(null)
     setQuote(null)
     setResult(null)
     setError(null)
     setPerpOk(null)
+    setTrimOk(false)
     // Shares the 45 s quote cache (and in-flight requests) with Home and Hedges.
-    cachedQuote(target.marketId, 0.5, 'perp')
+    cachedQuote(target.marketId, null, 'perp')
       .then((q) => setPerpOk(!!q && (q.perp_notional_usd ?? 0) > 0))
       .catch(() => setPerpOk(false))
+    cachedQuote(target.marketId, 1, 'trim')
+      .then((q) => setTrimOk(!!q && (q.trim_usd ?? 0) > 0))
+      .catch(() => setTrimOk(false))
   }, [target])
 
   useEffect(() => {
@@ -195,7 +185,7 @@ export function HedgeTicket() {
         .catch((e: unknown) => {
           if (my !== seq.current) return
           setError(e instanceof Error ? e.message : 'Could not price this hedge.')
-          if (instrument === 'perp') setInstrument('outcome')
+          if (instrument !== 'outcome') setInstrument('outcome')
         })
         .finally(() => my === seq.current && setLoading(false))
     }, 140)
@@ -203,7 +193,13 @@ export function HedgeTicket() {
   }, [target, instrument, coverage])
 
   useEffect(() => {
-    if (result) requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }))
+    if (result)
+      requestAnimationFrame(() =>
+        resultRef.current?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'nearest',
+        }),
+      )
   }, [result])
 
   const record = (signature?: string | null) => {
@@ -224,185 +220,263 @@ export function HedgeTicket() {
   const offSolana = !!quote && quote.instrument === 'outcome' && !quote.executable_on_solana
   const seg = useSegGroup()
 
+  const happensProb = quote?.side === 'no' ? 1 - p : p
+  const getUsd = quote ? (quote.payout_usd > 0 ? quote.payout_usd : quote.protected_loss_usd) : 0
+  const thumb = event?.market ?? (quote ? { image: null, category: null, id: quote.market_id } : null)
+  const saved = () =>
+    toast.success('Saved as planned protection', {
+      description: 'Your covered % now includes it',
+    })
+
   return (
-    <Sheet open={!!target} onOpenChange={(o) => !o && close()}>
-      <SheetContent side="right" showCloseButton={false} className="m-sheet flex w-full flex-col gap-0 overflow-y-auto border-line-dark bg-[#121110] p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[480px]">
-        <div className="flex items-start justify-between gap-4 px-6 pt-6">
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 whitespace-nowrap">
-              <Eyebrow>Hedge ticket</Eyebrow>
-              <span className="eyebrow text-[10px] text-gold">{instrument === 'perp' ? 'Phoenix · perps' : offSolana ? `${VENUE_LABEL[quote.venue] ?? quote.venue} · not on Solana yet` : 'Solana · Jupiter'}</span>
-            </div>
-            <SheetTitle className="font-display text-[26px] leading-[1.12] font-normal text-text-light">
-              {quote ? (quote.instrument === 'perp' ? `Short ${(quote.perp_symbol ?? '').replace(/-PERP$/i, '')}-PERP` : `Buy ${quote.side.toUpperCase()}`) : 'Hedge'} — {event?.market.question ?? quote?.question ?? '…'}
-            </SheetTitle>
-            <SheetDescription className="text-[13px] text-text-dim">
-              Markets give this {prob(p)}. The hedge pays in the outcome that hurts you, so that future stops hurting as much.
-            </SheetDescription>
-          </div>
-          <button onClick={close} className="grid size-8 shrink-0 place-items-center rounded-[8px] text-text-dim transition-colors hover:bg-white/5 hover:text-text-light" aria-label="Close">
+    <Popup open={!!target} onOpenChange={(o) => !o && close()}>
+      <PopupContent className="sm:max-w-[760px]">
+        <div className="relative shrink-0 border-b border-[#221F1C] px-6 pt-6 pb-5 sm:px-7">
+          <button
+            onClick={close}
+            className="absolute top-5 right-5 grid size-9 place-items-center rounded-[10px] border border-[#2A2724] bg-[#1C1B19] text-text-dim transition-colors hover:bg-white/5 hover:text-text-light"
+            aria-label="Close"
+          >
             <XIcon className="size-4" />
           </button>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pr-10 whitespace-nowrap">
+            <Eyebrow>Protection</Eyebrow>
+            <span className="eyebrow text-[10px] text-gold">
+              {instrument === 'perp'
+                ? 'Phoenix · perps'
+                : instrument === 'trim'
+                  ? 'Solana · Jupiter Swap'
+                  : offSolana
+                    ? `${VENUE_LABEL[quote.venue] ?? quote.venue} · ${quote.venue === 'world' ? 'soon' : 'not on Solana yet'}`
+                    : quote?.venue === 'world'
+                      ? 'Solana · World'
+                      : 'Solana · Jupiter'}
+            </span>
+          </div>
+          <div className="mt-3 flex items-center gap-3.5 pr-10">
+            {thumb ? <MarketThumb market={thumb} size={52} rounded /> : <span className="size-[52px] shrink-0 rounded-[8px] bg-[#1C1B19]" />}
+            <div className="min-w-0">
+              <PopupTitle className="line-clamp-2 font-display text-[23px] leading-[1.15] font-normal text-text-light">
+                {shortQuestion(event?.market.question ?? quote?.question ?? '…', 60)}
+              </PopupTitle>
+              <PopupDescription className="mt-1 font-mono text-[10px] tracking-[0.08em] text-[#8C8880] uppercase">
+                {event ? `${VENUE_LABEL[event.market.venue] ?? event.market.venue} · ` : ''}
+                {prob(happensProb)} likely
+                {topSymbol ? ` · hits ${topSymbol}` : ''}
+              </PopupDescription>
+            </div>
+          </div>
         </div>
 
-        <div className="space-y-6 px-6 py-6">
-          <div className="isolate grid grid-cols-2 gap-1 rounded-[10px] border border-[#2A2724] bg-[#121110] p-1">
-            {(['outcome', 'perp'] as const).map((k) => {
-              const disabled = k === 'perp' && perpOk === false
-              return (
-                <button
-                  key={k}
-                  disabled={disabled}
-                  onClick={() => setInstrument(k)}
-                  title={disabled ? 'No Phoenix perp for the holdings this event moves' : undefined}
-                  className={cn('relative rounded-[7px] py-2 text-[13px] transition-colors disabled:cursor-not-allowed disabled:opacity-40', instrument === k ? 'text-text-light' : 'text-text-dim hover:text-text-light')}
+        <div className="grid shrink-0 gap-6 px-6 py-6 sm:px-7 md:grid-cols-2 md:gap-7">
+          <div className="min-w-0 space-y-6">
+            <Reveal ready={!!quote || !!error} skeleton={<Shimmer className="h-[84px] rounded-[12px]" />}>
+              {quote ? (
+                <div
+                  className={cn(
+                    'grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-4 rounded-[12px] border border-[#5A4128] bg-gradient-to-br from-[#2A1E12] to-[#1A1612] px-5 py-4 transition-opacity duration-[240ms]',
+                    loading && 'opacity-70',
+                  )}
                 >
-                  {instrument === k && <SegIndicator group={seg} />}
-                  {k === 'outcome' ? 'Outcome token' : 'Perp short'}
-                </button>
-              )
-            })}
-          </div>
-
-          <div className="space-y-3">
-            <div className="flex items-baseline justify-between">
-              <span className="text-[13px] text-text-dim">How much of the hit to cover</span>
-              <span className="font-display text-2xl text-gold-light tabular">{Math.round(coverage * 100)}%</span>
-            </div>
-            <Slider className="gold-slider" min={5} max={100} step={5} value={[Math.round(coverage * 100)]} onValueChange={(v) => setCoverage(v[0] / 100)} />
-            <div className="flex justify-between font-mono text-[10px] text-[#5E5B56]">
-              <span>A LITTLE</span>
-              <span>THE WHOLE HIT</span>
-            </div>
-          </div>
-
-          <div className={cn('rounded-[10px] border border-[#262626] bg-[#171717] px-5 py-2 transition-opacity duration-[240ms]', loading && quote && 'opacity-70')}>
-            <Reveal
-              ready={!!quote || !!error}
-              skeleton={
-                <div className="space-y-3 py-3">
-                  {[0, 1, 2, 3].map((i) => (
-                    <Shimmer key={i} className="h-5" />
-                  ))}
-                </div>
-              }
-            >
-            {quote ? (
-              quote.instrument === 'perp' ? (
-                <>
-                  <Row k="Position" v={`Short ${usd(quote.perp_notional_usd ?? 0)}`} sub={`${(quote.perp_symbol ?? '').replace(/-PERP$/i, '')}-PERP on Phoenix`} />
-                  <Row k="Est. cost (90 days)" v={usd(quote.cost_usd)} sub="funding + fees" />
-                  <Row k="Protects" v={usd(quote.protected_loss_usd)} />
-                  <Row k="Offsets" v={`≈ ${pct(offset, { digits: 0 })} of the bad case`} />
-                </>
-              ) : (
-                <>
-                  <Row k="Shares" v={`${num(quote.shares)} @ $${quote.price.toFixed(2)}`} />
-                  <Row k="Cost" v={usd(quote.cost_usd, { cents: true })} />
-                  <Row k={`Pays if ${quote.side.toUpperCase()}`} v={usd(quote.payout_usd, { cents: true })} />
-                  <Row k="Offsets" v={`≈ ${pct(offset, { digits: 0 })} of the hit`} sub={topSymbol ? `mostly your ${topSymbol}` : undefined} />
-                </>
-              )
-            ) : (
-              <div className="m-fade-in py-4 text-sm text-down">{error}</div>
-            )}
-            </Reveal>
-          </div>
-
-          {quote && quote.instrument === 'outcome' && cents != null && (
-            <div className="m-fade-in flex items-center gap-3 rounded-[10px] border border-[#5A4128] bg-gradient-to-br from-[#2A1E12] to-[#1A1612] px-5 py-4">
-              <ShieldCheckIcon className="size-5 shrink-0 text-gold-light" />
-              <p className="text-[13.5px] text-[#D8D4CC]">
-                About <span className="font-display text-xl text-gold-light">{Math.round(cents)}¢</span> per $1 of protection. You pay {usd(quote.cost_usd)} now; if the bad outcome happens you get {usd(quote.payout_usd)}.
-              </p>
-            </div>
-          )}
-
-          {quote && (
-            <div className="m-fade-in space-y-3">
-              <Eyebrow>Your portfolio in each outcome</Eyebrow>
-              <PnlBars q={quote} />
-            </div>
-          )}
-
-          <div ref={resultRef} className="scroll-mb-48">
-          <AnimatePresence mode="wait">
-            {result ? (
-              <motion.div
-                key="res"
-                {...riseIn}
-                exit={{ opacity: 0, transition: { duration: DUR.fast } }}
-                className={cn('rounded-[10px] border p-4', result.signature ? 'border-[#3E5A3B] bg-[#151B14] py-6' : 'border-[#2E2D2A] bg-[#1A1A1A]')}
-              >
-                {result.signature ? (
-                  <SuccessBurst
-                    title="Hedge executed"
-                    detail={
-                      <span className="inline-flex flex-col items-center gap-1.5">
-                        <span>Sent to Solana · your hedged % now includes it</span>
-                        <a href={explorerTx(result.signature, 'mainnet-beta')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-xs text-gold-light hover:underline">
-                          {shortAddress(result.signature, 10)} <ArrowUpRightIcon className="size-3" />
-                        </a>
-                      </span>
-                    }
-                  />
-                ) : (
-                  <div className="space-y-3">
-                    <div className="flex gap-2.5 text-[13px] text-[#D8D4CC]">
-                      <InfoIcon className="mt-0.5 size-4 shrink-0 text-gold" />
-                      <span>{result.note}</span>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {event?.market.url && (
-                        <a href={event.market.url} target="_blank" rel="noreferrer" className="btn btn-sm btn-secondary-dark">
-                          Open on {VENUE_LABEL[event.market.venue]} <ArrowUpRightIcon className="size-3.5" />
-                        </a>
-                      )}
-                      <button
-                        onClick={() => {
-                          record(null)
-                          toast.success('Saved to your hedges', { description: 'Tracked as planned — your hedged % now includes it.' })
-                          close()
-                        }}
-                        className="btn btn-sm btn-ghost text-gold-light"
-                      >
-                        Track as planned hedge
-                      </button>
-                    </div>
+                  <div className="min-w-0">
+                    <div className="font-mono text-[9.5px] tracking-[0.1em] text-[#A9A49B]">{quote.phoenix ? 'MARGIN · STAYS YOURS' : 'YOU PAY'}</div>
+                    <div className="tabular mt-1.5 truncate font-display text-[30px] leading-none text-text-light">{usd(quote.phoenix ? quote.phoenix.margin_usd : quote.cost_usd)}</div>
                   </div>
+                  <ArrowRightIcon className="size-4 text-[#A9A49B]" />
+                  <div className="min-w-0 text-right">
+                    <div className="truncate font-mono text-[9.5px] tracking-[0.1em] text-[#A9A49B]">{quote.instrument === 'outcome' ? 'YOU GET IF IT HAPPENS' : 'OFFSETS IF IT HAPPENS'}</div>
+                    <div className="tabular mt-1.5 truncate font-display text-[30px] leading-none text-gold-light">{usd(getUsd)}</div>
+                  </div>
+                </div>
+              ) : (
+                <div className="m-fade-in rounded-[12px] border border-[#2A2724] px-5 py-4 text-sm text-down">{error}</div>
+              )}
+            </Reveal>
+
+            <div className={cn('isolate grid gap-1 rounded-[10px] border border-[#2A2724] bg-[#121110] p-1', trimOk ? 'grid-cols-3' : 'grid-cols-2')}>
+              {(trimOk ? (['outcome', 'perp', 'trim'] as const) : (['outcome', 'perp'] as const)).map((k) => {
+                const disabled = k === 'perp' && perpOk === false
+                return (
+                  <button
+                    key={k}
+                    disabled={disabled}
+                    onClick={() => setInstrument(k)}
+                    title={disabled ? 'No Phoenix perp for what this event moves' : undefined}
+                    className={cn(
+                      'relative rounded-[7px] py-2 text-[13px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                      instrument === k ? 'text-text-light' : 'text-text-dim hover:text-text-light',
+                    )}
+                  >
+                    {instrument === k && <SegIndicator group={seg} />}
+                    {k === 'outcome' ? 'Event token' : k === 'perp' ? 'Perp short' : 'Sell part'}
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex items-baseline justify-between">
+                <span className="font-mono text-[10px] tracking-[0.1em] text-[#8C8880]">COVER OF THE HIT</span>
+                <span className="font-display text-2xl text-gold-light tabular">{coverage == null ? `AUTO · ${Math.round((quote?.coverage ?? 0) * 100)}%` : `${Math.round(coverage * 100)}%`}</span>
+              </div>
+              <Slider
+                className="gold-slider"
+                min={5}
+                max={100}
+                step={5}
+                value={[Math.round((coverage ?? quote?.coverage ?? 0.5) * 100)]}
+                onValueChange={(v) => setCoverage(v[0] / 100)}
+                aria-label="Cover"
+              />
+              <div className="flex justify-between font-mono text-[10px] text-[#5E5B56]">
+                <span>A LITTLE</span>
+                <span>THE WHOLE HIT</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="min-w-0 space-y-4">
+            {quote && (
+              <div className="m-fade-in space-y-3">
+                <div className="font-mono text-[10px] tracking-[0.1em] text-[#8C8880]">YOUR MONEY IN EACH OUTCOME</div>
+                <ProtectionBars {...outcomesFromQuote(quote)} compact />
+              </div>
+            )}
+
+            {quote && (
+              <div className={cn('rounded-[10px] border border-[#262626] bg-[#171717] px-4 py-1 transition-opacity duration-[240ms]', loading && 'opacity-70')}>
+                {quote.instrument === 'trim' ? (
+                  <>
+                    <Row k="Sell" v={`${qty(quote.shares)} ${quote.trim_symbol ?? ''}`} sub={`${usd(quote.trim_usd ?? 0)} → USDC · from your Solana wallet`} />
+                    <Row k="Swap cost" v={quote.cost_usd < 0.01 ? '< $0.01' : usd(quote.cost_usd)} sub="Jupiter · fees included" />
+                    <Row k="Takes off the hit" v={`≈ ${pct(offset, { digits: 0 })}`} sub={/x$/.test(quote.trim_symbol ?? '') ? 'xStock · not for US persons' : undefined} />
+                  </>
+                ) : quote.instrument === 'perp' ? (
+                  <>
+                    <Row
+                      k="Position"
+                      v={`${quote.phoenix?.side === 'long' ? 'Long' : 'Short'} ${usd(quote.perp_notional_usd ?? 0)}`}
+                      sub={`${(quote.perp_symbol ?? '').replace(/-PERP$/i, '')}-PERP · Phoenix`}
+                    />
+                    {quote.phoenix ? <PhoenixTermsRows terms={quote.phoenix} /> : <Row k="Cost · 90 days" v={usd(quote.cost_usd)} sub="funding + fees" />}
+                    <Row k="Takes off the bad case" v={`≈ ${pct(offset, { digits: 0 })}`} />
+                  </>
+                ) : (
+                  <>
+                    <Row k="Tokens" v={`${num(quote.shares)} ${quote.side.toUpperCase()} @ $${quote.price.toFixed(2)}`} />
+                    {cents != null && <Row k="Per $1 of cover" v={`${Math.round(cents)}¢`} />}
+                    <Row k="Takes off the hit" v={`≈ ${pct(offset, { digits: 0 })}`} sub={topSymbol ? `mostly your ${topSymbol}` : undefined} />
+                  </>
                 )}
-              </motion.div>
-            ) : null}
-          </AnimatePresence>
+              </div>
+            )}
+
+            {quote?.instrument === 'perp' && quote.phoenix && !result?.signature && <PhoenixSetup terms={quote.phoenix} onReady={setPhoenixReady} />}
+
+            {quote && quote.instrument === 'outcome' && quote.executable_on_solana && quote.shares > 0 && !result?.signature && (
+              <ShareProtection marketId={quote.market_id} side={quote.side} amountUsd={quote.cost_usd} question={quote.question} />
+            )}
+          </div>
+
+          <div ref={resultRef} className="scroll-mb-48 empty:hidden md:col-span-2">
+            <AnimatePresence mode="wait">
+              {result ? (
+                <motion.div
+                  key="res"
+                  {...riseIn}
+                  exit={{ opacity: 0, transition: { duration: DUR.fast } }}
+                  className={cn('rounded-[10px] border p-4', result.signature ? 'border-[#3E5A3B] bg-[#151B14] py-6' : 'border-[#2E2D2A] bg-[#1A1A1A]')}
+                >
+                  {result.signature ? (
+                    <SuccessBurst
+                      title="You’re protected"
+                      detail={
+                        <span className="inline-flex flex-col items-center gap-1.5">
+                          <span>Confirmed on Solana · covered % updated</span>
+                          <a
+                            href={explorerTx(result.signature, 'mainnet-beta')}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 font-mono text-xs text-gold-light hover:underline"
+                          >
+                            {shortAddress(result.signature, 10)} <ArrowUpRightIcon className="size-3" />
+                          </a>
+                        </span>
+                      }
+                    />
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="flex gap-2.5 text-[13px] text-[#D8D4CC]">
+                        <InfoIcon className="mt-0.5 size-4 shrink-0 text-gold" />
+                        <span>{result.note}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {event?.market.url && (
+                          <a href={event.market.url} target="_blank" rel="noreferrer" className="btn btn-sm btn-secondary-dark">
+                            Open on {VENUE_LABEL[event.market.venue]} <ArrowUpRightIcon className="size-3.5" />
+                          </a>
+                        )}
+                        <button
+                          onClick={() => {
+                            record(null)
+                            saved()
+                            close()
+                          }}
+                          className="btn btn-sm btn-ghost text-gold-light"
+                        >
+                          Save as planned
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </motion.div>
+              ) : null}
+            </AnimatePresence>
           </div>
         </div>
 
-        <div className="sticky bottom-0 mt-auto space-y-3 border-t border-line-dark bg-[#121110] px-6 py-5">
+        <div className="sticky bottom-0 mt-auto space-y-3 border-t border-[#221F1C] bg-[#0F0E0D] px-6 py-4 sm:px-7">
           {offSolana && !result && (
-            <p className="flex gap-2 text-[12px] text-text-dim">
-              <InfoIcon className="mt-0.5 size-3.5 shrink-0 text-gold" />
-              <span>
-                {quote.note}
-                {perpOk ? ' A Phoenix perp short hedges the same risk on Solana.' : ''}
-              </span>
+            <p className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.06em] text-text-dim uppercase">
+              <InfoIcon className="size-3.5 shrink-0 text-gold" />
+              Not on Solana yet{perpOk ? ' · a perp short covers it' : ''}
             </p>
           )}
-          {quote?.instrument === 'perp' && !result && <p className="text-[12px] text-text-dim">{quote.note}</p>}
-          <div className="flex gap-2">
+          <div className="flex gap-2 md:justify-end">
             {offSolana && !result ? (
               perpOk ? (
-                <button className="btn btn-lg btn-accent flex-1" onClick={() => setInstrument('perp')}>
-                  Hedge with a perp instead
+                <button className="btn btn-lg btn-accent flex-1 md:order-last md:min-w-[260px] md:flex-none" onClick={() => setInstrument('perp')}>
+                  Use a perp short
                 </button>
               ) : (
-                <button className="btn btn-lg btn-accent flex-1" onClick={() => event?.market.url && window.open(event.market.url, '_blank', 'noopener')} disabled={!event?.market.url}>
+                <button
+                  className="btn btn-lg btn-accent flex-1 md:order-last md:min-w-[260px] md:flex-none"
+                  onClick={() => event?.market.url && window.open(event.market.url, '_blank', 'noopener')}
+                  disabled={!event?.market.url}
+                >
                   Open on {event ? VENUE_LABEL[event.market.venue] : 'venue'} <ArrowUpRightIcon />
                 </button>
               )
+            ) : result?.signature ? (
+              <button className="btn btn-lg btn-accent flex-1 md:order-last md:min-w-[260px] md:flex-none" onClick={close}>
+                Done
+              </button>
             ) : (
-              <button className="btn btn-lg btn-accent flex-1" disabled={!quote || loading || signing} onClick={() => void sign()}>
+              <button
+                className="btn btn-lg btn-accent flex-1 md:order-last md:min-w-[260px] md:flex-none"
+                disabled={!quote || loading || signing || (quote.instrument === 'perp' && !phoenixReady)}
+                onClick={() => void sign()}
+              >
                 {signing && <Orbit label="Signing" className="text-current" />}
-                {!connected ? 'Connect wallet to sign' : `Sign with ${walletName ?? 'wallet'}`}
+                {!connected
+                  ? 'Connect wallet to protect'
+                  : quote?.instrument === 'trim'
+                    ? `Sell ${qty(quote.shares)} ${quote.trim_symbol ?? ''}`
+                    : quote?.instrument === 'perp' && quote.perp_notional_usd
+                      ? `Open a ${usd(quote.perp_notional_usd)} short`
+                      : quote
+                      ? `Protect for ${usd(quote.cost_usd)}`
+                      : `Sign with ${walletName ?? 'wallet'}`}
               </button>
             )}
             <button className="btn btn-lg btn-secondary-dark" onClick={close}>
@@ -413,20 +487,20 @@ export function HedgeTicket() {
             <button
               onClick={() => {
                 record(null)
-                toast.success('Saved to your hedges', { description: 'Tracked as planned — your hedged % now includes it.' })
+                saved()
                 close()
               }}
               className="text-[12px] text-gold-light hover:underline"
             >
-              Track as a planned hedge instead
+              Save as planned instead
             </button>
           )}
-          <p className="text-[10.5px] leading-relaxed text-[#5E5B56]">
-            Sized automatically so the bad outcome stops hurting. Sidereon never holds your funds or keys: your wallet shows the exact Solana mainnet transaction and nothing moves until you approve it.{' '}
-            {quote?.instrument === 'perp' ? 'Perps use margin and can be liquidated if the price moves against you.' : 'Prediction-market tokens can go to $0.'} Not investment advice.
+          <p className="font-mono text-[9.5px] leading-relaxed tracking-[0.06em] text-[#5E5B56] uppercase md:text-center">
+            {connected ? `You sign in ${walletName ?? 'your wallet'}` : 'You sign every trade'} · we never hold funds ·{' '}
+            {quote?.instrument === 'perp' ? 'perps can be liquidated' : quote?.instrument === 'trim' ? 'you give up that upside' : 'tokens can go to $0'} · not advice
           </p>
         </div>
-      </SheetContent>
-    </Sheet>
+      </PopupContent>
+    </Popup>
   )
 }

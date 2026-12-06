@@ -144,7 +144,8 @@ function HowTo({ spec }: { spec: ConnectorSpec }) {
 
 // ------------------------------------------------------------------------------------------------ Solana wallets
 
-const WALLETS = ['Phantom', 'Solflare', 'Backpack'] as const
+// Solflare first: besides its extension it connects through its web wallet, MetaMask Snap or (on phones) its app.
+const WALLETS = ['Solflare', 'Phantom', 'Backpack'] as const
 
 /** Connect a Solana wallet extension (wallet-adapter), then add its public key as a read-only account. */
 function useWalletLink(onDone: (a: Account) => void) {
@@ -195,7 +196,10 @@ function SolanaWallets({ onDone }: { onDone: (a: Account) => void }) {
             type="button"
             onClick={() => void link.start(w)}
             disabled={!!link.pending}
-            className="m-press m-tint flex h-11 items-center justify-center gap-2 rounded-lg border border-[#2A2724] bg-[#1A1917] text-[13px] text-text-light hover:bg-[#1F1D1B] disabled:opacity-60"
+            className={cn(
+              'm-press m-tint flex h-11 items-center justify-center gap-2 rounded-lg border bg-[#1A1917] text-[13px] text-text-light hover:bg-[#1F1D1B] disabled:opacity-60',
+              w === 'Solflare' ? 'border-[#5A4128]' : 'border-[#2A2724]',
+            )}
           >
             {link.pending === w ? <Orbit size={16} label={`Connecting ${w}`} /> : <ConnectorLogo id={w.toLowerCase()} size={20} className="rounded-[6px]" />}
             {w}

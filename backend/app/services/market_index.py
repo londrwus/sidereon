@@ -1,4 +1,4 @@
-"""MarketIndex: ingest Polymarket + Kalshi, dedup, keep in memory (+ cache + disk snapshot), BM25 search blended with
+"""MarketIndex: ingest Polymarket + Kalshi (+ World when WORLD_API_KEY is set), dedup, keep in memory (+ cache + disk snapshot), BM25 search blended with
 embeddings / rerank when those providers are available."""
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from app.domain.models import Market, PricePoint, SolanaMarketInfo
 from app.providers.markets.base import CATEGORY_KEYS, CATEGORY_LABELS, MarketProvider, normalize_category
 from app.providers.markets.kalshi import KalshiProvider
 from app.providers.markets.polymarket import JupiterTradableIndex, PolymarketProvider
+from app.providers.markets.world import WorldProvider
 from app.services.market_quality import is_dead, is_decided, is_expired, is_live
 from app.services.outcomes import signature, twins
 
@@ -31,6 +32,7 @@ log = logging.getLogger(__name__)
 
 SNAPSHOT_KEY = "markets:snapshot"
 KALSHI_SHARE = 0.25
+WORLD_LIMIT = 400  # on top of the ingest limit: World is a smaller catalog
 INITIAL_LOAD_TIMEOUT_S = 45.0
 QUOTE_TTL_S = 15.0
 EMBED_BATCH = 128
@@ -217,7 +219,9 @@ class MarketIndexImpl:
         self._http = get_client("markets", timeout=self.settings.http_timeout_seconds)
         self.polymarket = PolymarketProvider(self._http)
         self.kalshi = KalshiProvider(self._http)
-        self.providers: dict[str, MarketProvider] = {"polymarket": self.polymarket, "kalshi": self.kalshi}
+        self.world = WorldProvider(self._http, getattr(self.settings, "world_api_key", None))
+        self.providers: dict[str, MarketProvider] = {"polymarket": self.polymarket, "kalshi": self.kalshi,
+                                                     "world": self.world}
         self.jupiter = JupiterTradableIndex(self._http)
         self._markets: list[Market] = []
         self._by_id: dict[str, Market] = {}
@@ -265,10 +269,11 @@ class MarketIndexImpl:
         results = await asyncio.gather(
             self.polymarket.fetch_markets(limit - n_kalshi),
             self.kalshi.fetch_markets(n_kalshi),
+            *([self.world.fetch_markets(WORLD_LIMIT)] if self.world.enabled else []),
             return_exceptions=True,
         )
         merged: list[Market] = []
-        for venue, res in zip(("polymarket", "kalshi"), results):
+        for venue, res in zip(("polymarket", "kalshi", "world"), results):
             if isinstance(res, BaseException) or not res:
                 log.warning(
                     "%s ingest failed or empty (%s); keeping previous markets",
@@ -394,7 +399,9 @@ class MarketIndexImpl:
             if payload is None:
                 raw = await asyncio.to_thread(self._db().get_meta, SNAPSHOT_KEY)
                 payload = orjson.loads(raw) if raw else None
-            return [Market.model_validate(x) for x in payload or []]
+            markets = [Market.model_validate(x) for x in payload or []]
+            # a snapshot from a keyed run must not show World odds once the key is gone
+            return [m for m in markets if m.venue != "world" or self.world.enabled]
         except Exception:
             log.exception("could not load market snapshot")
             return []

@@ -29,6 +29,7 @@ class TokenMeta:
     verified: bool = False  # Jupiter's verification (isVerified / "verified" or "strict" tag)
     tags: tuple[str, ...] = ()  # e.g. ("lst", "verified")
     liquidity_usd: float | None = None  # on-chain liquidity across pools (Jupiter)
+    dev: str | None = None  # deployer (identifies issuer families such as xStocks)
 
 
 class _Throttle:
@@ -105,5 +106,6 @@ class JupiterPrices:
                         or bool({"verified", "strict"} & set(t.get("tags") or [])),
                         tags=tuple(str(x) for x in t.get("tags") or ()),
                         liquidity_usd=float(t["liquidity"]) if isinstance(t.get("liquidity"), int | float) else None,
+                        dev=t.get("dev"),
                     )
         return out

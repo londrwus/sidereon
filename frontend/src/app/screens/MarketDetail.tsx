@@ -368,6 +368,16 @@ function WhatIf({ market }: { market: Market }) {
         <Kpi label={`MOST LIKELY IN ${tag}`} base={base?.percentiles.p50 ?? null} cur={cur?.percentiles.p50 ?? null} fmt={(v) => usd(v)} goodWhenUp live={dragging} />
       </div>
       {!wi.covered && !wi.pending && <p className="m-fade-in mt-3 text-[12px] text-[#6B6862]">This market barely moves your holdings in our model, so its odds hardly change your futures.</p>}
+      <div className="mt-4 flex justify-end border-t border-[#24221F] pt-4">
+        <Link
+          to={`/app/future?belief=${encodeURIComponent(`${market.id}:${q < market.prob_yes - 0.005 ? 'no' : 'yes'}`)}`}
+          className="group inline-flex items-center gap-2 font-mono text-[11px] tracking-[0.08em] text-gold-light transition-colors hover:text-text-light"
+        >
+          <img src="/assets/objects/astrolabe.webp" alt="" width={22} height={22} loading="lazy" decoding="async" className="size-[22px] object-contain" />
+          SEE IT IN FUTURE
+          <ArrowRightIcon className="size-3.5 transition-transform duration-[240ms] group-hover:translate-x-0.5" />
+        </Link>
+      </div>
     </Panel>
   )
 }
@@ -392,7 +402,7 @@ function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventR
   const [quoting, setQuoting] = useState(false)
   const [signing, setSigning] = useState(false)
   const [result, setResult] = useState<{ signature?: string; note?: string } | null>(null)
-  const { publicKey, connected, wallet } = useWallet()
+  const { publicKey, connected, wallet, signTransaction } = useWallet()
   const connectWallet = useConnectWallet()
   const signAndSend = useSignAndSend()
   const addHedge = useRisk((s) => s.addHedge)
@@ -425,7 +435,8 @@ function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventR
 
   const execSide: Side = tab === 'protect' && quote ? quote.side : side
   const execShares = tab === 'protect' && quote ? quote.shares : shares
-  const minOk = (tab === 'protect' ? (quote?.cost_usd ?? 0) : usdAmt) >= 5
+  const minOrder = m.venue === 'world' ? 1 : 5
+  const minOk = (tab === 'protect' ? (quote?.cost_usd ?? 0) : usdAmt) >= minOrder
 
   const buy = async () => {
     if (!connected || !publicKey) {
@@ -434,11 +445,15 @@ function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventR
     }
     setSigning(true)
     try {
-      const tx = await api.hedgeTransaction({ instrument: 'outcome', market_id: m.id, side: execSide, shares: execShares, wallet: publicKey.toBase58() })
+      const tx = await api.hedgeTransaction({ instrument: 'outcome', market_id: m.id, side: execSide, shares: execShares, wallet: publicKey.toBase58(), venue: tab === 'protect' && quote ? quote.venue : m.venue })
       if (tx.transaction_b64) {
         // web3.js loads only when a trade is actually signed, never with the screen.
         const { decodeTransaction, mainnetConnection } = await import('@/lib/solana')
-        const sig = await signAndSend(decodeTransaction(tx.transaction_b64), mainnetConnection())
+        const decoded = decodeTransaction(tx.transaction_b64)
+        const sig =
+          tx.venue === 'world'
+            ? await (await import('@/lib/world')).signAndSubmitWorld(decoded, signTransaction)
+            : await signAndSend(decoded, mainnetConnection())
         setResult({ signature: sig, note: tx.note })
         if (tab === 'protect' && quote)
           addHedge({ market_id: m.id, question: m.question, side: quote.side, instrument: 'outcome', shares: quote.shares, cost_usd: quote.cost_usd, protected_loss_usd: quote.protected_loss_usd, signature: sig, at: new Date().toISOString() })
@@ -485,7 +500,7 @@ function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventR
           {tradable ? (
             <>
               <img src="/assets/marks/sol.webp" alt="" className="size-5 rounded-full" />
-              Jupiter Prediction · Solana
+              {m.venue === 'world' ? 'World' : 'Jupiter Prediction'} · Solana
             </>
           ) : (
             <>
@@ -630,9 +645,9 @@ function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventR
         )}
         <p className="mt-2.5 text-center text-[11px] leading-relaxed text-[#6B6862]">
           {tradable
-            ? `${connected ? `Signed in ${wallet?.adapter.name ?? 'your wallet'}` : 'Signed in your wallet'} · min $5 · settles on Solana mainnet. Outcome tokens can go to $0.`
+            ? `${connected ? `Signed in ${wallet?.adapter.name ?? 'your wallet'}` : 'Signed in your wallet'} · min ${usd(minOrder)} · settles on Solana mainnet. Outcome tokens can go to $0.`
             : `${venueName} markets are not buyable on Solana yet. A Phoenix perp can hedge the same risk on-chain.`}
-          {!minOk && tradable && <span className="block text-down">Minimum order is $5.</span>}
+          {!minOk && tradable && <span className="block text-down">Minimum order is {usd(minOrder)}.</span>}
         </p>
       </div>
     </Panel>
@@ -672,6 +687,11 @@ function PerpAlternative({ market, risk }: { market: Market; risk: EventRisk | n
       <button className="btn btn-md btn-secondary mt-4 w-full" onClick={() => openHedge(market.id, 'perp')}>
         Open perp ticket
       </button>
+      {/* Solflare's own perps run on Phoenix's order book */}
+      <a href="https://www.solflare.com/perps/" target="_blank" rel="noreferrer noopener" className="mt-3 flex items-center justify-center gap-1.5 text-[12px] text-text-dim hover:text-text-light">
+        <img src="/assets/venues/solflare.webp" alt="" className="size-4 rounded-[4px]" />
+        Also in Solflare Perps <ArrowUpRightIcon className="size-3" />
+      </a>
     </Panel>
   )
 }
@@ -825,8 +845,8 @@ export default function MarketDetail() {
         <img src="/assets/objects/telescope.webp" alt="" className="h-28 w-28 object-contain" />
         <div className="font-display text-3xl text-text-light">We could not find that market.</div>
         <p className="text-sm text-text-dim">It may have resolved or been delisted. {error}</p>
-        <Link to="/app/markets" className="btn btn-md btn-primary">
-          Back to markets
+        <Link to="/app/explore" className="btn btn-md btn-primary">
+          Back to Explore
         </Link>
       </div>
     )
@@ -857,13 +877,13 @@ export default function MarketDetail() {
   return (
     <div className="space-y-5 pb-28 md:space-y-6 lg:pb-10">
       <nav className="m-fade-in flex min-w-0 items-center gap-1.5 text-[13px] text-text-dim" aria-label="Breadcrumb">
-        <Link to="/app/markets" className="hover:text-text-light">
-          Markets
+        <Link to="/app/explore" className="hover:text-text-light">
+          Explore
         </Link>
         {m.category && (
           <>
             <CaretRightIcon className="size-3 shrink-0 text-[#4A4844]" />
-            <Link to={`/app/markets?category=${m.category}`} className="capitalize hover:text-text-light">
+            <Link to={`/app/explore?category=${m.category}`} className="capitalize hover:text-text-light">
               {m.category === 'tech' ? 'Tech & AI' : m.category}
             </Link>
           </>

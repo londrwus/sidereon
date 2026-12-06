@@ -100,7 +100,7 @@ export function Belief() {
     <section
       id="ask"
       aria-label="Price your hunch"
-      className="scroll-mt-24 px-1 pt-[clamp(72px,8.4vw,120px)] pb-[clamp(64px,7.6vw,110px)] sm:px-4 lg:px-10"
+      className="scroll-mt-24 px-4 pt-[clamp(72px,8.4vw,120px)] pb-[clamp(64px,7.6vw,110px)] sm:px-10 lg:px-[max(64px,calc((100%-1312px)/2))]"
     >
       <div className="grid gap-8 lg:grid-cols-[minmax(0,470px)_minmax(0,1fr)] lg:gap-12">
         {/* Painting card with the live quote */}

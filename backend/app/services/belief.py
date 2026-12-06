@@ -11,7 +11,8 @@ and show what the belief implies for the holdings.
                 question (Kalshi and Polymarket twins)
     EV per $1   p_user / c' - 1  on the side that pays if the user is right (c' = ask)
     Kelly       p* = c + 0.3 (p_user - c) (the market is usually right), f = (p* - c') / (1 - c'),
-                stake = min(0.25 f bankroll, 2% of the portfolio)
+                stake = min(f bankroll / gamma, 8% / gamma of the portfolio), gamma = quant.risk_gamma(portfolio)
+                (quarter-Kelly and a 2% cap at $100k; bolder on a small portfolio)
     holdings    (p_user - p_mkt) * Delta_claim_i * V_i
 """
 from __future__ import annotations
@@ -35,6 +36,7 @@ from app.domain.models import (
     HoldingImpact,
     Market,
 )
+from app.services import quant
 from app.services.impact import ImpactEstimator, half_spread_of, llm_json
 from app.services.market_quality import odds_label
 from app.services.matching import (
@@ -575,7 +577,8 @@ class BeliefServiceImpl:
             price = min(max((p_yes if direction == "yes" else 1 - p_yes) + half_spread_of(trade.market), 0.01), 0.99)
             # the traded outcome carries `share` of the claim; a necessary rung pays whenever the claim is true
             p_trade = user_p if best.bound == "at_most" else user_p * best.share
-            stake, p_star = kelly_stake(p_trade, price, total)
+            fraction, cap = quant.kelly_scale(quant.risk_gamma(total))  # bolder on a small portfolio
+            stake, p_star = kelly_stake(p_trade, price, total, fraction=fraction, cap=cap)
             ev = p_trade / price - 1.0
             focus, stance = trade.market, ("agrees" if direction == "yes" else "opposes")
         else:  # only a one-sided reading: it prices the claim, but no contract pays exactly when the user is right

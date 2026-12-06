@@ -120,7 +120,7 @@ class FakePortfolio:
             change_24h_pct=0.5,
         )
 
-    async def load_demo(self, session: str) -> Portfolio:
+    async def load_demo(self, session: str, persona: str = "maya") -> Portfolio:
         self.loaded.add(session)
         return await self.get_portfolio(session)
 
@@ -218,7 +218,7 @@ class FakeHedge:
             cost_usd=1140,
             payout_usd=3000,
             protected_loss_usd=1550,
-            coverage=req.coverage,
+            coverage=req.coverage if req.coverage is not None else 0.5,
             unhedged=ScenarioPnl(yes_usd=-3100, no_usd=1900),
             hedged=ScenarioPnl(yes_usd=-1240, no_usd=760),
             executable_on_solana=False,
@@ -255,9 +255,22 @@ class NoLLM:
         return None
 
 
+class FakeForYou:
+    def __init__(self, portfolio: FakePortfolio) -> None:
+        self.portfolio = portfolio
+
+    async def foryou(self, session: str):
+        from app.domain.models import ForYou
+        from app.services.profile import build_profile
+
+        p = build_profile(await self.portfolio.get_portfolio(session))
+        return ForYou(profile=p, headline="Nothing urgent for you today", upside=[], idle=[])
+
+
 class FakeContainer:
     def __init__(self) -> None:
         self.portfolio = FakePortfolio()
+        self.foryou = FakeForYou(self.portfolio)
         self.market_index = FakeIndex()
         self.risk = FakeRisk()
         self.hedge = FakeHedge()

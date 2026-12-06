@@ -26,6 +26,7 @@ EXPECTED = {
     "quote_hedge",
     "analyze_belief",
     "get_holding_events",
+    "get_for_you",
 }
 
 
@@ -93,6 +94,7 @@ def test_validate_args():
         ("get_market", {"market_id": FED.id}),
         ("simulate_portfolio", {}),
         ("get_allocation_suggestions", {}),
+        ("get_for_you", {}),
         ("quote_hedge", {"market_id": FED.id}),
         ("analyze_belief", {"text": "The Fed won't cut in March", "conviction": 0.8}),
     ],

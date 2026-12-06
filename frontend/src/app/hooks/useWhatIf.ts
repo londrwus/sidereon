@@ -52,6 +52,8 @@ interface Opts {
   marketId?: string
   /** a slider is being dragged: fewer paths on slow devices, full paths again on release */
   preview?: boolean
+  /** fixed path count for base and what-if (e.g. a cone's intermediate horizons); default: full */
+  paths?: number
   enabled?: boolean
 }
 
@@ -73,7 +75,7 @@ const parseOverrides = (k: string): Record<string, number> =>
       : [],
   )
 
-export function useWhatIf({ horizon, overrides, marketId, preview = false, enabled = true }: Opts): WhatIfResult {
+export function useWhatIf({ horizon, overrides, marketId, preview = false, paths: fixedPaths, enabled = true }: Opts): WhatIfResult {
   const mode = useBackend((s) => s.mode)
   const key = usePortfolioKey()
   const engineStatus = useEngine((s) => s.status)
@@ -123,8 +125,8 @@ export function useWhatIf({ horizon, overrides, marketId, preview = false, enabl
     // While a market's extra model loads, the portfolio's own model already answers the base case.
     const m = model ?? baseEntry?.model
     if (live && m && engineStatus === 'ready') {
-      const paths = preview ? previewPaths() : FULL_PATHS
-      const base = simulateWhatIf(m, { horizon_days: horizon })
+      const paths = fixedPaths ?? (preview ? previewPaths() : FULL_PATHS)
+      const base = simulateWhatIf(m, { horizon_days: horizon, paths: fixedPaths })
       const sim = ovKey && model ? simulateWhatIf(m, { horizon_days: horizon, prob_overrides, paths }) : base
       const covered = !marketId || modelHasMarket(m, marketId)
       const waiting = !model && extraEntry?.status !== 'failed'
@@ -136,7 +138,7 @@ export function useWhatIf({ horizon, overrides, marketId, preview = false, enabl
       return { sim, base, source: 'browser' as const, covered: true, pending: false }
     }
     return null
-  }, [enabled, live, offline, model, baseEntry?.model, extraEntry?.status, engineStatus, mock, horizon, ovKey, preview, marketId])
+  }, [enabled, live, offline, model, baseEntry?.model, extraEntry?.status, engineStatus, mock, horizon, ovKey, preview, fixedPaths, marketId])
 
   // Server fallback (module or model unavailable): debounced POST /risk/simulate, base and what-if.
   const [remote, setRemote] = useState<{ k: string; sim: Simulation | null; base: Simulation | null }>({ k: '', sim: null, base: null })

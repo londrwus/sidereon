@@ -4,7 +4,9 @@ Run from backend/:  uv run pytest ../engine/tests
 """
 
 import itertools
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,8 +14,13 @@ import pytest
 import sidereon_engine as se
 from numpy_ref import simulate_ref, synthetic
 
-KEYS = {"percentiles", "histogram", "expected", "var95", "cvar95", "prob_loss_10pct", "prob_gain",
-        "event_cvar_share", "elapsed_ms"}
+OLD_KEYS = {"percentiles", "histogram", "expected", "var95", "cvar95", "prob_loss_10pct", "prob_gain",
+            "event_cvar_share", "elapsed_ms"}
+PATH_KEYS = {"certainty_equivalent", "prob_drawdown_20", "drawdown_p95", "drawdown_median", "prob_recover"}
+KEYS = OLD_KEYS | PATH_KEYS
+BASELINE = Path(__file__).parent / "fixtures" / "baseline_outputs.json"
+ARGS = ("values", "mu", "cov", "event_probs", "event_deltas", "event_corr", "horizon_days", "paths", "seed",
+        "student_t_df")
 
 
 def _call(**kw):
@@ -146,3 +153,81 @@ def test_non_pd_cov_gets_jitter():
 def test_validation(over, msg):
     with pytest.raises(ValueError, match=msg):
         _call(**_flat(2, **over))
+
+
+def test_terminal_outputs_unchanged_by_path_metrics():
+    """Outputs recorded from the engine before gamma / drawdown were added (fixtures/baseline_outputs.json)."""
+    for case in json.loads(BASELINE.read_text()):
+        for gamma in (0.0, 3.0):
+            out = dict(se.simulate(*(case["input"][k] for k in ARGS), gamma=gamma))
+            out.pop("elapsed_ms")
+            assert {k: out[k] for k in OLD_KEYS - {"elapsed_ms"}} == case["output"]
+
+
+def test_gamma_keyword_and_certainty_equivalent():
+    kw = synthetic(50_000, seed=4)
+    base = _call(**kw)
+    assert base["certainty_equivalent"] is None
+    ces = [se.simulate(*(kw[k] for k in ARGS), gamma=g)["certainty_equivalent"] for g in (1e-7, 0.5, 1, 3, 10)]
+    assert ces == sorted(ces, reverse=True) and len(set(ces)) == len(ces)
+    assert ces[0] == pytest.approx(base["expected"], rel=1e-6)
+    w_log = se.simulate(*(kw[k] for k in ARGS), gamma=1.0)["certainty_equivalent"]
+    assert ces[1] > w_log > ces[3]
+    with pytest.raises(ValueError, match="gamma"):
+        se.simulate(*(kw[k] for k in ARGS), gamma=float("inf"))
+
+
+def test_zero_vol_drawdown_exact():
+    kw = _flat(1, values=[1000.0], event_probs=[0.4], event_deltas=[[-0.6]], paths=50_000)
+    out = _call(**kw)
+    # YES: 1000 (1 - 0.36) = 640 -> drawdown 0.36; NO: 1000 (1 + 0.24) -> 0
+    assert out["drawdown_p95"] == pytest.approx(0.36, abs=1e-12)
+    assert out["drawdown_median"] == 0.0
+    assert out["prob_drawdown_20"] == pytest.approx(0.4, abs=0.01)
+    assert out["prob_recover"] == pytest.approx(1 - out["prob_drawdown_20"], abs=1e-12)
+
+
+def test_negative_start_gives_none():
+    out = se.simulate(*(_flat(2, values=[100.0, -300.0], cov=[[0.04, 0.0], [0.0, 0.04]])[k] for k in ARGS), gamma=2.0)
+    assert out["certainty_equivalent"] is None and out["prob_drawdown_20"] is None and out["drawdown_p95"] is None
+    assert 0.0 <= out["prob_recover"] <= 1.0
+
+
+def _brute_force_drawdowns(vol, mu, t, paths, steps, seed):
+    """Running max drawdown of a single GBM on a time grid, Broadie-Glasserman shifted to continuous monitoring."""
+    rng = np.random.default_rng(seed)
+    dt = t / steps
+    shift = 0.5826 * vol * math.sqrt(dt)
+    out = np.empty(paths)
+    for s0 in range(0, paths, 5000):
+        m = min(5000, paths - s0)
+        incr = (mu - 0.5 * vol * vol) * dt + vol * math.sqrt(dt) * rng.standard_normal((m, steps))
+        low = np.minimum(np.cumsum(incr, axis=1).min(axis=1), 0.0)
+        out[s0:s0 + m] = -np.expm1(np.minimum(low - shift * (low < 0), 0.0))
+    return out
+
+
+@pytest.mark.parametrize("df", [0.0, 5.0])
+def test_bridge_drawdown_matches_multi_step_gbm(df):
+    vol, mu, days = 0.45, 0.05, 365
+    paths = 200_000
+    out = _call(**_flat(1, values=[1000.0], mu=[mu], cov=[[vol * vol]], horizon_days=days, paths=paths,
+                        student_t_df=0.0))
+    dd = _brute_force_drawdowns(vol, mu, days / 365, 40_000, 1000, seed=17)
+    p_bf = float((dd >= 0.2).mean())
+    se_p = math.sqrt(p_bf * (1 - p_bf) * (1 / 40_000 + 1 / paths))
+    assert abs(out["prob_drawdown_20"] - p_bf) < 4 * se_p + 0.005, (out["prob_drawdown_20"], p_bf)
+    assert out["drawdown_p95"] == pytest.approx(float(np.percentile(dd, 95)), abs=0.01)
+    assert out["drawdown_median"] == pytest.approx(float(np.percentile(dd, 50)), abs=0.01)
+    if df:
+        # fat tails at the same variance: the bridge uses each path's t scale, so the 1-in-20 dip is deeper
+        t_out = _call(**_flat(1, values=[1000.0], mu=[mu], cov=[[vol * vol]], horizon_days=days, paths=paths,
+                              student_t_df=df))
+        assert t_out["drawdown_p95"] > out["drawdown_p95"]
+
+
+def test_path_metrics_deterministic():
+    kw = synthetic(30_000, seed=8)
+    a = se.simulate(*(kw[k] for k in ARGS), gamma=2.0)
+    b = se.simulate(*(kw[k] for k in ARGS), gamma=2.0)
+    assert {k: a[k] for k in PATH_KEYS} == {k: b[k] for k in PATH_KEYS}

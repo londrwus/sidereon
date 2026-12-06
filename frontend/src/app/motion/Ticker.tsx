@@ -3,6 +3,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { animate, motion, useMotionValue, useReducedMotion, useTransform, type MotionValue } from 'motion/react'
 import { cn } from '@/lib/utils'
+import { isBooting } from '../bootProgress'
 import { DUR, EASE } from './tokens'
 
 const lastShown = new Map<string, number>()
@@ -31,7 +32,7 @@ export function useCountTo(value: number, { duration = DUR.data, delay = 0, from
   const start = reduce ? value : remembered !== undefined ? remembered : from === false ? value : (from ?? value * 0.92)
   const mv = useMotionValue(start)
   useEffect(() => {
-    if (memoryKey !== undefined) lastShown.set(memoryKey, value)
+    if (memoryKey !== undefined && !isBooting()) lastShown.set(memoryKey, value)
     if (reduce || !Number.isFinite(value) || mv.get() === value) {
       mv.jump(value)
       return

@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react'
-import { ArrowUpRightIcon, DropIcon, StampIcon } from '@phosphor-icons/react'
+import { Link } from 'react-router-dom'
+import { ArrowUpRightIcon, DownloadSimpleIcon, DropIcon, LinkSimpleIcon, SealCheckIcon, StampIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { useWallet } from '@/lib/wallet'
 import { LAMPORTS_PER_SOL } from '@solana/web3.js'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
-import { shortAddress } from '@/lib/format'
-import { buildMemoTx, devnetConnection, explorerTx, solBalance } from '@/lib/solana'
+import { shortAddress, usd } from '@/lib/format'
+import { downloadReceipt, receiptsApi, verifyPath, verifyUrl, type Cluster, type ReceiptItem } from '@/lib/receipts'
+import { buildMemoTx, devnetConnection, explorerTx, mainnetConnection, solBalance } from '@/lib/solana'
+import { setSolflareContext } from '@/lib/solflareDeeplink'
 import type { Attestation } from '@/lib/types'
 import { useRisk } from '../store/risk'
 import { useUi } from '../store/ui'
@@ -34,6 +37,32 @@ export function AttestDialog() {
   const [busy, setBusy] = useState(false)
   const [airdropping, setAirdropping] = useState(false)
   const [sig, setSig] = useState<string | null>(null)
+  const [history, setHistory] = useState<ReceiptItem[] | null>(null)
+  const cluster: Cluster = att?.cluster ?? 'devnet'
+  const mainnet = cluster === 'mainnet-beta'
+  const net = mainnet ? 'Solana' : 'Solana devnet'
+  const connection = () => (mainnet ? mainnetConnection() : devnetConnection())
+
+  useEffect(() => {
+    if (!open || !publicKey) return setHistory(null)
+    let live = true
+    receiptsApi
+      .history(publicKey.toBase58(), cluster)
+      .then((h) => live && setHistory(h))
+      .catch(() => live && setHistory(null))
+    return () => {
+      live = false
+    }
+  }, [open, publicKey, sig, cluster])
+
+  const copyLink = async (s: string) => {
+    try {
+      await navigator.clipboard.writeText(verifyUrl(s, cluster))
+      toast.success('Check link copied')
+    } catch {
+      toast.error('Could not copy the link.')
+    }
+  }
 
   useEffect(() => {
     if (!open) return
@@ -46,9 +75,15 @@ export function AttestDialog() {
   }, [open, publicKey])
 
   useEffect(() => {
-    if (!open || !publicKey) return setBalance(null)
-    solBalance(devnetConnection(), publicKey).then(setBalance).catch(() => setBalance(null))
-  }, [open, publicKey, sig])
+    if (!open || !publicKey || !att) return setBalance(null)
+    let live = true // the cluster is known only once the attestation is in; a late answer must not overwrite a newer one
+    solBalance(mainnet ? mainnetConnection() : devnetConnection(), publicKey)
+      .then((b) => live && setBalance(b))
+      .catch(() => live && setBalance(null))
+    return () => {
+      live = false
+    }
+  }, [open, publicKey, sig, mainnet, att])
 
   const airdrop = async () => {
     if (!publicKey) return
@@ -74,17 +109,21 @@ export function AttestDialog() {
     if (!connected || !publicKey) return connectWallet()
     setBusy(true)
     try {
-      const conn = devnetConnection()
+      const conn = connection()
       const tx = await buildMemoTx(conn, publicKey, att.memo)
+      const sum = att.summary as { total_value_usd?: number; var95_usd?: number }
+      // a phone signing in the Solflare app finishes this on the page Solflare returns to (useSolflareReturn)
+      setSolflareContext({ kind: 'receipt', hash: att.snapshot_hash, var95_usd: sum?.var95_usd ?? null, value_usd: sum?.total_value_usd ?? null, cluster })
       const s = await signAndSend(tx, conn)
       setSig(s)
-      const sum = att.summary as { total_value_usd?: number; var95_usd?: number }
-      addReceipt({ hash: att.snapshot_hash, signature: s, cluster: 'devnet', var95_usd: sum?.var95_usd ?? null, value_usd: sum?.total_value_usd ?? null, at: new Date().toISOString() })
-      toast.success('Risk receipt stamped on Solana devnet')
+      void receiptsApi.attach(att.snapshot_hash, s).catch(() => undefined)
+      addReceipt({ hash: att.snapshot_hash, signature: s, cluster, var95_usd: sum?.var95_usd ?? null, value_usd: sum?.total_value_usd ?? null, at: new Date().toISOString() })
+      toast.success(`Risk receipt stamped on ${net}`)
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Could not send the transaction.'
-      toast.error(/reject|cancel|denied/i.test(msg) ? 'You cancelled the signature.' : /insufficient|debit|0x1|no record of a prior credit/i.test(msg) ? 'Your devnet wallet needs a little SOL for the fee.' : msg)
+      toast.error(/reject|cancel|denied/i.test(msg) ? 'You cancelled the signature.' : /insufficient|debit|0x1|no record of a prior credit/i.test(msg) ? mainnet ? 'Your wallet needs a little SOL for the fee.' : 'Your devnet wallet needs a little SOL for the fee.' : msg)
     } finally {
+      setSolflareContext(null)
       setBusy(false)
     }
   }
@@ -101,11 +140,11 @@ export function AttestDialog() {
         <div className="relative space-y-2 px-6 pt-6 pb-4 pr-28">
           <div className="flex items-center gap-2 text-gold-light">
             <StampIcon className="size-4" />
-            <Eyebrow gold>Risk receipt · Solana devnet</Eyebrow>
+            <Eyebrow gold>Risk receipt · {net}</Eyebrow>
           </div>
           <DialogTitle className="font-display text-[28px] leading-tight font-normal text-text-light">Stamp today’s risk on-chain</DialogTitle>
           <DialogDescription className="text-[13.5px] text-text-dim">
-            We hash your risk snapshot (value, 90-day VaR, top events) and write only that fingerprint to Solana with the Memo program. Anyone can later verify what you knew and when — your holdings stay private.
+            A fingerprint of today’s risk, timestamped on Solana. Your holdings stay private.
           </DialogDescription>
         </div>
         <div className="space-y-4 px-6 pb-6">
@@ -134,7 +173,7 @@ export function AttestDialog() {
                 )}
                 {summary?.var95_usd != null && (
                   <div className="flex justify-between">
-                    <span className="text-text-dim">90D VAR (95%)</span>
+                    <span className="text-text-dim">BAD CASE · 90D</span>
                     <span className="text-down">−${Math.round(summary.var95_usd).toLocaleString()}</span>
                   </div>
                 )}
@@ -143,7 +182,7 @@ export function AttestDialog() {
             )}
           </Reveal>
 
-          {connected && balance !== null && balance < 0.001 && !sig && (
+          {connected && !mainnet && balance !== null && balance < 0.001 && !sig && (
             <div className="m-enter flex items-center gap-3 rounded-[10px] border border-[#4A3A22] bg-[#1C1915] p-3.5 text-[13px] text-[#D8D4CC]">
               <DropIcon className="size-4 shrink-0 text-gold" />
               <span className="flex-1">Your wallet has 0 devnet SOL. The fee is a fraction of a cent, but you need a little test SOL.</span>
@@ -158,26 +197,63 @@ export function AttestDialog() {
             <div className="m-fade-in rounded-[10px] border border-[#3E5A3B] bg-[#151B14] p-5">
               <SuccessBurst
                 size={52}
-                title="Stamped on Solana devnet"
+                title={`Stamped on ${net}`}
                 detail={
-                  <a href={explorerTx(sig, 'devnet')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-xs text-gold-light hover:underline">
+                  <a href={explorerTx(sig, cluster)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-xs text-gold-light hover:underline">
                     View on explorer · {shortAddress(sig, 8)} <ArrowUpRightIcon className="size-3" />
                   </a>
                 }
               />
+              <div className="mt-4 grid grid-cols-3 gap-2">
+                <button className="btn btn-sm btn-secondary-dark" onClick={() => att && downloadReceipt(att, sig)}>
+                  <DownloadSimpleIcon className="size-3.5" />
+                  Receipt
+                </button>
+                <button className="btn btn-sm btn-secondary-dark" onClick={() => void copyLink(sig)}>
+                  <LinkSimpleIcon className="size-3.5" />
+                  Copy link
+                </button>
+                <Link to={verifyPath(sig, cluster)} onClick={() => setOpen(false)} className="btn btn-sm btn-secondary-dark">
+                  <SealCheckIcon className="size-3.5" />
+                  Check it
+                </Link>
+              </div>
             </div>
           ) : (
             <div className="flex gap-2">
               <button className="btn btn-lg btn-accent flex-1" disabled={!att || busy} onClick={() => void stamp()}>
                 {busy && <Orbit className="text-current" label="Signing" />}
-                {connected ? 'Sign & stamp on devnet' : 'Connect wallet to stamp'}
+                {connected ? (mainnet ? 'Sign & stamp' : 'Sign & stamp on devnet') : 'Connect wallet to stamp'}
               </button>
               <button className="btn btn-lg btn-secondary-dark" onClick={() => setOpen(false)}>
                 Close
               </button>
             </div>
           )}
-          {connected && balance !== null && <p className="text-center font-mono text-[10.5px] text-[#5E5B56]">DEVNET BALANCE {balance.toFixed(3)} SOL</p>}
+          {history && history.length > 0 && (
+            <div className="space-y-1.5 border-t border-[#262626] pt-4">
+              <Eyebrow>Your receipts on Solana</Eyebrow>
+              <ul className="space-y-1">
+                {history.slice(0, 4).map((r) => (
+                  <li key={r.signature}>
+                    <Link
+                      to={verifyPath(r.signature, r.cluster)}
+                      onClick={() => setOpen(false)}
+                      className="flex items-center gap-3 rounded-[8px] px-2 py-1.5 font-mono text-[11.5px] transition-colors hover:bg-white/[0.04]"
+                    >
+                      <span className="size-1.5 shrink-0 rounded-full bg-gold" />
+                      <span className="flex-1 text-text-dim">
+                        {r.block_time ? new Date(r.block_time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Pending'}
+                      </span>
+                      {r.memo_fields.var95 != null && <span className="text-down">−{usd(r.memo_fields.var95)}</span>}
+                      <ArrowUpRightIcon className="size-3 text-text-muted" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {connected && balance !== null && <p className="text-center font-mono text-[10.5px] text-[#5E5B56]">{mainnet ? 'BALANCE' : 'DEVNET BALANCE'} {balance.toFixed(3)} SOL</p>}
         </div>
       </DialogContent>
     </Dialog>

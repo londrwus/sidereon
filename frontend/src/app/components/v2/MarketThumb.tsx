@@ -147,6 +147,7 @@ const VENUE_MARK: Partial<Record<Venue, string>> = {
   dflow: '/assets/marks/kalshi.webp',
   jupiter: '/assets/logos/jupiter.svg',
   phoenix: '/assets/marks/phoenix.webp',
+  world: '/assets/marks/world.webp',
 }
 
 export function VenueMark({ venue, size = 20, className }: { venue: Venue; size?: number; className?: string }) {
@@ -210,7 +211,7 @@ export function flashClass(f: 'up' | 'down' | null) {
 }
 
 export function marketPath(id: string) {
-  return `/app/markets/${encodeURIComponent(id)}`
+  return `/app/explore/${encodeURIComponent(id)}`
 }
 
 export function yesPrice(m: Pick<Market, 'prob_yes' | 'outcomes'>) {

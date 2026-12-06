@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { useReducedMotion } from 'motion/react'
 import { api, useBackend } from '@/lib/api'
@@ -7,6 +7,7 @@ import type { ExploreResult, ExploreSort } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { deltaLabel, deltaTone, marketPath, MarketThumb } from './MarketThumb'
 import { usePauseOffscreen } from '../../motion/Loader'
+import { useRisk } from '../../store/risk'
 
 // ------------------------------------------------------------------------------------------------ cached explore
 
@@ -92,7 +93,14 @@ export const TickerTape = memo(function TickerTape({ className }: { className?: 
   const reduce = useReducedMotion()
   const ref = useRef<HTMLDivElement>(null)
   usePauseOffscreen(ref)
-  const items = data?.markets ?? []
+  // The events that move the user's money lead the tape (gold dot); the day's movers fill the rest.
+  const mine = useRisk((s) => s.events)
+  const items = useMemo(() => {
+    const own = mine.slice(0, 8).map((e) => e.market)
+    const ids = new Set(own.map((m) => m.id))
+    return [...own, ...(data?.markets ?? []).filter((m) => !ids.has(m.id))].slice(0, 16)
+  }, [mine, data])
+  const ownIds = useMemo(() => new Set(mine.slice(0, 8).map((e) => e.market.id)), [mine])
   // Fade only when the placeholder was on screen first; a cached tape renders straight away.
   const [placeholderShown] = useState(() => items.length === 0)
   const row = (dup: boolean) => (
@@ -104,6 +112,7 @@ export const TickerTape = memo(function TickerTape({ className }: { className?: 
             tabIndex={dup ? -1 : undefined}
             className="flex items-center gap-2 text-[12px] whitespace-nowrap text-[#A9A49B] transition-colors hover:text-text-light"
           >
+            {ownIds.has(m.id) && <span aria-label="Moves your portfolio" className="size-1.5 rounded-full bg-gold" />}
             <MarketThumb market={m} size={18} className="rounded" priority={dup ? 'low' : 'auto'} />
             <span>{shortTitle(m.event_title && m.outcome_label && !m.event_title.includes('__') ? `${m.event_title} · ${m.outcome_label}` : m.question)}</span>
             <span className="font-mono text-text-light tabular">{prob(m.prob_yes)}</span>

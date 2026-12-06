@@ -1,7 +1,10 @@
 import { api } from '@/lib/api'
-import type { HedgeQuote } from '@/lib/types'
+import type { HedgeQuote, Instrument } from '@/lib/types'
 
-/** Short-lived hedge quote cache shared by Home and Hedges: one request per (market, coverage, instrument) per TTL. */
+/** Short-lived hedge quote cache shared by Home and Hedges: one request per (market, coverage, instrument) per TTL.
+ *  coverage null = automatic: the backend sizes the hedge from its cost (theta*, docs/research/04-quant-models.md M8). */
+export type Cover = number | null
+const ck = (c: Cover) => (c == null ? 'auto' : String(c))
 const TTL = 45_000
 type Entry = { at: number; value?: HedgeQuote; pending?: Promise<HedgeQuote> }
 const cache = new Map<string, Entry>()
@@ -29,19 +32,20 @@ function peek(key: string): HedgeQuote | undefined {
   return hit?.value && Date.now() - hit.at < TTL ? hit.value : undefined
 }
 
-export const peekQuote = (marketId: string, coverage: number, instrument: 'outcome' | 'perp' = 'outcome') => peek(`${marketId}|${coverage}|${instrument}`)
+export const peekQuote = (marketId: string, coverage: Cover, instrument: Instrument = 'outcome') => peek(`${marketId}|${ck(coverage)}|${instrument}`)
 
-export function quote(marketId: string, coverage: number, instrument: 'outcome' | 'perp' = 'outcome'): Promise<HedgeQuote> {
-  return cached(`${marketId}|${coverage}|${instrument}`, () =>
-    api.hedgeQuote(instrument === 'perp' ? { instrument: 'perp', market_id: marketId, coverage } : { market_id: marketId, coverage }),
+export function quote(marketId: string, coverage: Cover, instrument: Instrument = 'outcome'): Promise<HedgeQuote> {
+  const c = coverage ?? undefined
+  return cached(`${marketId}|${ck(coverage)}|${instrument}`, () =>
+    api.hedgeQuote(instrument !== 'outcome' ? { instrument, market_id: marketId, coverage: c } : { market_id: marketId, coverage: c }),
   )
 }
 
-export const peekBestQuote = (marketId: string, coverage: number) => peek(`${marketId}|${coverage}|best`)
+export const peekBestQuote = (marketId: string, coverage: Cover) => peek(`${marketId}|${ck(coverage)}|best`)
 
 /** Outcome token on Solana when possible, else a Phoenix perp short, else the off-Solana outcome quote. */
-export function bestQuote(marketId: string, coverage: number): Promise<HedgeQuote> {
-  return cached(`${marketId}|${coverage}|best`, async () => {
+export function bestQuote(marketId: string, coverage: Cover): Promise<HedgeQuote> {
+  return cached(`${marketId}|${ck(coverage)}|best`, async () => {
     const q = await quote(marketId, coverage)
     if (q.executable_on_solana) return q
     try {

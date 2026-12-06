@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
 AssetClass = Literal["equity", "etf", "crypto", "stablecoin", "cash", "prediction", "other"]
 Provider = Literal[
     "solana", "trading212", "ibkr", "csv", "coingecko", "evm", "manual", "demo", "polymarket",
-    "alpaca", "tradier", "etoro", "bitcoin", "binance", "coinbase", "kraken", "okx", "bybit",
+    "alpaca", "tradier", "etoro", "bitcoin", "binance", "coinbase", "kraken", "okx", "bybit", "phoenix",
 ]
-Venue = Literal["polymarket", "kalshi", "dflow", "jupiter", "phoenix"]
+Venue = Literal["polymarket", "kalshi", "dflow", "jupiter", "phoenix", "world"]
 Severity = Literal["low", "moderate", "high"]
 
 
@@ -129,6 +129,16 @@ class Exposure(BaseModel):
     logo_url: str | None = None
 
 
+class Materiality(BaseModel):
+    """How much an event matters for this portfolio (services/materiality.py)."""
+    tier: Literal["act", "watch", "quiet"]
+    loss_share: float  # probability-weighted bad-side loss / portfolio value (q * worst_share)
+    worst_share: float  # bad-side loss if it happens / portfolio value
+    watch_level: float | None = None  # market probability of YES at which the event becomes 'act' (None: never)
+    note: str  # <= 8 words: "Small for you", "Worth a small cover", "Matters if odds pass 45%"
+    bad_side: Literal["yes", "no"] = "yes"  # the outcome that hurts the portfolio
+
+
 class EventRisk(BaseModel):
     market: Market
     exposures: list[Exposure]
@@ -137,6 +147,7 @@ class EventRisk(BaseModel):
     swing_usd: float
     severity: Severity
     headline: str
+    materiality: Materiality | None = None
 
 
 class SimulationRequest(BaseModel):
@@ -172,6 +183,12 @@ class Simulation(BaseModel):
     event_contributions: list[EventContribution]
     engine: Literal["rust", "numpy"]
     elapsed_ms: float
+    # path risk from the engine (None when it does not report them; names match the engine's keys)
+    certainty_equivalent: float | None = None  # USD: a sure amount worth the same as this spread of outcomes (gamma 4)
+    prob_drawdown_20: float | None = None  # P(a drop of 20% or more at any point within the horizon)
+    drawdown_p95: float | None = None  # 1-in-20 worst dip within the horizon, fraction of today's value
+    drawdown_median: float | None = None  # typical worst dip, fraction of today's value
+    prob_recover: float | None = None  # P(ending at or above today's value)
 
 
 class AllocationSuggestion(BaseModel):
@@ -191,7 +208,7 @@ class ScenarioPnl(BaseModel):
 
 
 class HedgeQuote(BaseModel):
-    instrument: Literal["outcome", "perp"] = "outcome"
+    instrument: Literal["outcome", "perp", "trim"] = "outcome"
     market_id: str
     question: str
     side: Literal["yes", "no"]
@@ -207,22 +224,48 @@ class HedgeQuote(BaseModel):
     executable_on_solana: bool
     perp_symbol: str | None = None
     perp_notional_usd: float | None = None
+    trim_symbol: str | None = None  # trim: the Solana-held token sold into USDC (Jupiter Swap)
+    trim_usd: float | None = None  # trim: dollar amount sold
     note: str
+    theta: float | None = None  # cost-aware hedge ratio (automatic sizing): share of the swing worth covering
+    expected_cost_usd: float | None = None  # premium minus expected payout at the calibrated probability
+    phoenix: PhoenixTerms | None = None  # perp protection on Phoenix: funding, margin, auto-close, market hours
+
+
+class PhoenixTerms(BaseModel):
+    """What a Phoenix perp protection costs and how it closes itself (services/venues/phoenix.py)."""
+
+    symbol: str
+    side: Literal["long", "short"]
+    notional_usd: float
+    leverage: float
+    margin_usd: float
+    fees_usd: float  # taker fee to open and to close
+    funding_usd_per_day: float  # + = you pay, - = you earn (7-day average rate)
+    funding_usd: float  # over horizon_days
+    horizon_days: int
+    liquidation_price: float | None = None
+    stop_price: float | None = None  # auto-close before liquidation
+    take_profit_price: float | None = None  # auto-close once the protected move has happened
+    market_open: bool = True
+    market_note: str | None = None  # stock/commodity perps outside market hours: price bounds, reopening time
+    summary: str = ""
 
 
 class HedgeQuoteRequest(BaseModel):
-    instrument: Literal["outcome", "perp"] = "outcome"
+    instrument: Literal["outcome", "perp", "trim"] = "outcome"
     market_id: str
-    coverage: float = 0.5
+    coverage: float | None = None  # None = automatic, cost-aware size (theta*)
     budget_usd: float | None = None
 
 
 class HedgeTxRequest(BaseModel):
-    instrument: Literal["outcome", "perp"] = "outcome"
+    instrument: Literal["outcome", "perp", "trim"] = "outcome"
     market_id: str
     side: Literal["yes", "no"]
     shares: float
     wallet: str
+    venue: Venue | None = None  # the quote's venue: "world" routes the buy through World's order API
 
 
 class HedgeTx(BaseModel):
@@ -303,3 +346,334 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     messages: list[ChatMessage]
+
+
+# ------------------------------------------------------------------------------------------------ platform v3
+# Mirrors frontend/src/lib/types.ts "platform v3" (docs/PLATFORM_V3.md "API contract"): Sidereon's plan, Autopilot
+# rules and notifications. Caption fields are short UI copy (labels and numbers, <= 8 words).
+
+
+class PlanMetrics(BaseModel):
+    p50_usd: float
+    p5_usd: float
+    bad_case_usd: float  # p5 value - start value (negative = loss)
+    prob_loss_10pct: float
+
+
+class PlanTrade(BaseModel):
+    symbol: str
+    into: str
+    amount_usd: float
+    from_weight: float
+    to_weight: float
+    account_label: str | None = None
+
+
+class PlanStep(BaseModel):
+    id: str  # "protect:<market_id>" | "rebalance:<symbol>"
+    rank: int
+    kind: Literal["protect", "rebalance"]
+    title: str
+    caption: str
+    image: str | None = None
+    category: str | None = None
+    prob: float | None = None
+    market_id: str | None = None
+    symbol: str | None = None
+    symbols: list[str] = Field(default_factory=list)
+    before: PlanMetrics
+    after: PlanMetrics
+    gain_usd: float
+    cost_usd: float
+    payout_usd: float | None = None
+    quote: HedgeQuote | None = None
+    trade: PlanTrade | None = None
+    venue: Venue | None = None
+    cta: str
+    ce_gain_usd: float | None = None  # certainty-equivalent gain at gamma 4 (the ranking key)
+    theta: float | None = None  # protect steps: cost-aware share of the event's swing covered
+    expected_cost_usd: float | None = None  # premium minus expected payout, or expected return a trim gives up
+    why: str | None = None  # one plain line: "Cuts your bad case by $X for $Y expected cost."
+    # stacking: steps are accepted greedily, each judged ON TOP of the steps before it (before/after are cumulative)
+    marginal_ce_gain_usd: float | None = None  # certainty-equivalent gain this step adds to the stack before it
+    stack_ce_gain_usd: float | None = None  # certainty-equivalent gain of the stack up to and including this step
+    stack_bad_case_usd: float | None = None  # bad case (p5 - start) with the stack up to and including this step
+    materiality: Materiality | None = None  # protect steps: how much the covered event matters
+
+
+class PlanStackPoint(BaseModel):
+    step_id: str | None = None  # None = the start (no steps)
+    label: str  # "Now" | the step's title
+    ce_gain_usd: float | None = None  # cumulative certainty-equivalent gain vs the start
+    bad_case_usd: float  # p5 - start with the steps so far
+    p5_usd: float
+    cost_usd: float = 0.0  # cumulative premium paid
+
+
+class PlanResponse(BaseModel):
+    horizon_days: int
+    start_value_usd: float
+    baseline: PlanMetrics
+    with_plan: PlanMetrics
+    gain_usd: float
+    cost_usd: float
+    payout_usd: float
+    coverage_now: float
+    coverage_with_plan: float
+    upside_kept: float
+    steps: list[PlanStep]
+    generated_at: datetime = Field(default_factory=utcnow)
+    ce_gain_usd: float | None = None  # certainty-equivalent gain of all steps together
+    gamma: float | None = None  # relative risk aversion behind the ranking (the same for everyone)
+    stack: list[PlanStackPoint] = Field(default_factory=list)  # cumulative points: the start, then after each step
+    verdict: Literal["act", "fine"] = "fine"  # 'act' when any step clears the bar
+    headline: str = ""  # "Nothing urgent. Your plan is in good shape." | "3 small steps, $1.2k better bad case"
+
+
+RuleAction = Literal["notify", "prepare_protection"]
+
+
+class OddsLevelTrigger(BaseModel):
+    type: Literal["odds_above", "odds_below"]
+    market_id: str
+    threshold: float = Field(ge=0.0, le=1.0)
+    market_title: str | None = None
+
+
+class OddsMoveTrigger(BaseModel):
+    type: Literal["odds_move"]
+    market_id: str
+    points: float = Field(gt=0.0, le=100.0)
+    window_hours: int = Field(default=24, ge=1, le=24 * 30)
+    market_title: str | None = None
+
+
+class BadCaseTrigger(BaseModel):
+    type: Literal["bad_case_below"]
+    usd: float = Field(lt=0.0)
+    horizon_days: int = Field(default=90, ge=1, le=365)
+
+
+class ScheduleTrigger(BaseModel):
+    type: Literal["schedule"]
+    every: Literal["day", "week"]
+    weekday: int | None = Field(default=None, ge=0, le=6)  # 0 = Sunday (JS Date.getDay)
+    hour: int = Field(default=8, ge=0, le=23)  # UTC
+
+
+RuleTrigger = Annotated[
+    OddsLevelTrigger | OddsMoveTrigger | BadCaseTrigger | ScheduleTrigger, Field(discriminator="type")
+]
+
+
+class AutopilotRuleInput(BaseModel):
+    trigger: RuleTrigger
+    actions: list[RuleAction] = Field(default_factory=lambda: ["notify"])
+    enabled: bool = True
+
+
+class AutopilotRulePatch(BaseModel):
+    trigger: RuleTrigger | None = None
+    actions: list[RuleAction] | None = None
+    enabled: bool | None = None
+
+
+class AutopilotRule(BaseModel):
+    id: str
+    enabled: bool
+    trigger: RuleTrigger
+    actions: list[RuleAction]
+    label: str
+    action_label: str
+    status: str
+    icon: str
+    image: str | None = None
+    created_at: datetime
+    last_checked_at: datetime | None = None
+    last_fired_at: datetime | None = None
+    source: Literal["user", "auto"] = "user"  # auto: kept in sync with the analysis (materiality watch levels)
+
+
+class NotificationAction(BaseModel):
+    type: Literal["open_plan", "open_step", "open_market"]
+    step_id: str | None = None
+    market_id: str | None = None
+    label: str
+
+
+class AppNotification(BaseModel):
+    id: str
+    kind: Literal["trigger", "checkup", "prepared", "info"]
+    rule_id: str | None = None
+    title: str
+    caption: str
+    image: str | None = None
+    created_at: datetime
+    read: bool = False
+    action: NotificationAction | None = None
+
+
+class AutopilotRunResult(BaseModel):
+    checked_at: datetime
+    checked: int
+    fired: list[AppNotification]
+
+
+class NotificationsReadRequest(BaseModel):
+    ids: list[str] | None = None
+
+
+MonitorTier = Literal["act", "watch", "quiet"]
+
+
+class MonitorForecast(BaseModel):
+    value_usd: float  # portfolio value that day (simulated holdings)
+    expected_usd: float  # expected value in `horizon_days`
+    bad_case_usd: float  # 1-in-20 value in `horizon_days` (p5, absolute)
+    prob_dip_20: float | None = None  # chance of a 20% dip at some point
+    prob_recover: float | None = None  # chance of ending at or above that day's value
+
+
+class NewsSource(BaseModel):
+    title: str
+    url: str
+    domain: str | None = None
+
+
+class MonitorDriver(BaseModel):
+    kind: Literal["odds", "price", "vol"]
+    label: str  # <= 8 words
+    market_id: str | None = None
+    symbol: str | None = None
+    effect_usd: float  # change of the 90-day bad case this driver explains
+    effect_expected_usd: float = 0.0  # change of the expected value it explains
+    why: str | None = None  # <= 12 words from recent headlines (odds drivers that moved >= 5 pts)
+    sources: list[NewsSource] = Field(default_factory=list)
+
+
+class MonitorChanges(BaseModel):
+    as_of: datetime
+    horizon_days: int
+    forecast: MonitorForecast
+    yesterday: MonitorForecast
+    drivers: list[MonitorDriver]
+    headline: str  # <= 90 chars
+    tier: MonitorTier
+
+
+# --------------------------------------------------------------------------- for you (services/profile.py)
+SizeTier = Literal["starter", "growing", "established", "large"]
+PortfolioMix = Literal["stocks", "crypto", "predictions", "cash", "mixed"]
+RiskStyle = Literal["growth", "balanced", "protect"]
+FocusKey = Literal["upside", "protect", "book", "idle"]
+
+
+class MixShares(BaseModel):
+    stocks: float = 0.0
+    crypto: float = 0.0
+    predictions: float = 0.0
+    cash: float = 0.0
+    other: float = 0.0
+
+
+class PortfolioProfile(BaseModel):
+    total_value_usd: float
+    size_tier: SizeTier
+    mix: PortfolioMix
+    style: RiskStyle
+    gamma: float  # relative risk aversion every model uses for this portfolio (quant.risk_gamma)
+    stake_cap_share: float  # max share of the portfolio for one bet or boost
+    shares: MixShares
+    on_solana_share: float
+    label: str
+    why: str
+    focus: list[FocusKey]
+
+
+class Boost(BaseModel):
+    side: Literal["yes", "no"]
+    price: float
+    stake_usd: float
+    shares: float
+    payout_usd: float
+    multiple: float
+    expected_cost_usd: float
+    executable_on_solana: bool
+    action_path: str | None = None
+
+
+class UpsideIdea(BaseModel):
+    market_id: str
+    question: str
+    short: str
+    image: str | None = None
+    venue: Venue
+    category: str | None = None
+    end_date: datetime | None = None
+    side: Literal["yes", "no"]
+    prob: float
+    gain_usd: float
+    symbols: list[str]
+    logos: list[str | None]
+    boost: Boost | None = None
+
+
+class BookPosition(BaseModel):
+    holding_id: str
+    market_id: str | None = None
+    question: str
+    image: str | None = None
+    outcome: str
+    shares: float
+    value_usd: float
+    price: float
+    payout_usd: float
+    profit_if_right_usd: float
+    chance: float
+    fair_chance: float | None = None
+    expected_usd: float
+    ends_in_days: float | None = None
+    category: str | None = None
+    read: Literal["hold", "even", "sell"]
+    read_line: str
+
+
+class PredictionBook(BaseModel):
+    positions: list[BookPosition]
+    value_usd: float
+    max_payout_usd: float
+    expected_usd: float
+    settling_7d: int
+    settling_7d_usd: float
+    top_category: str | None = None
+    top_category_share: float
+    headline: str
+
+
+class IdleMoney(BaseModel):
+    holding_id: str
+    symbol: str
+    value_usd: float
+    kind: Literal["stake_sol"]
+    apy: float
+    yearly_usd: float
+    line: str
+    amount: float
+    output_symbol: str
+    wallet: str | None = None
+
+
+class ForYou(BaseModel):
+    profile: PortfolioProfile
+    headline: str
+    upside: list[UpsideIdea]
+    book: PredictionBook | None = None
+    idle: list[IdleMoney]
+    good_case_usd: float | None = None
+    bad_case_usd: float | None = None
+
+
+class StakeRequest(BaseModel):
+    holding_id: str
+    wallet: str
+    amount: float | None = None

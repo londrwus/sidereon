@@ -9,13 +9,17 @@ import {
   buildPortfolio,
   fixtureHistory,
   makeHolding,
-  mayaState,
+  personaState,
 } from './fixtures'
 import { simulateLocal } from './sim'
 import { MIRROR_KEY, mirrorLivePortfolio } from './mirror'
 import type {
   Account,
   AllocationSuggestion,
+  AppNotification,
+  AutopilotRule,
+  AutopilotRuleInput,
+  AutopilotRunResult,
   Attestation,
   BeliefRequest,
   BeliefResult,
@@ -30,11 +34,29 @@ import type {
   HedgeTxRequest,
   Holding,
   ManualAccountRequest,
+  ChangeDriver,
+  BookPosition,
+  CategoryKey,
+  DemoPersona,
+  FocusKey,
+  ForYou,
+  IdleMoney,
   Market,
+  MonitorChanges,
+  PlanMetrics,
+  PlanResponse,
+  PlanStackItem,
+  PlanStep,
   Portfolio,
+  PortfolioProfile,
+  PredictionBook,
   PricePoint,
+  RuleTrigger,
   Simulation,
   SimulationRequest,
+  StakeRequest,
+  StakeTx,
+  UpsideIdea,
 } from './types'
 
 const KEY = 'sidereon.offline'
@@ -99,9 +121,9 @@ export async function getPortfolio(): Promise<Portfolio> {
   return buildPortfolio(s.accounts, s.holdings)
 }
 
-export async function loadDemo(): Promise<Portfolio> {
+export async function loadDemo(persona: DemoPersona = 'maya'): Promise<Portfolio> {
   await delay(450)
-  const s = mayaState()
+  const s = personaState(persona)
   save(s)
   return buildPortfolio(s.accounts, s.holdings)
 }
@@ -440,6 +462,7 @@ export async function hedgeQuote(req: HedgeQuoteRequest): Promise<HedgeQuote> {
   await delay(160)
   const e = risks().find((x) => x.market.id === req.market_id)
   if (!e) throw new Error('No exposure to this event in your portfolio.')
+  if (req.instrument === 'trim') throw new Error('Offline demo: trims need the backend.')
   return quoteFor(e, req.coverage ?? 0.5, req.instrument ?? 'outcome')
 }
 
@@ -1103,4 +1126,711 @@ export async function connectCatalog(req: ConnectRequest): Promise<Account> {
   const acc = newAccount(spec.key, req.label || spec.label)
   const rows = MOCK_HOLDINGS[spec.key] ?? [['AAPL', 10]]
   return addAccount(acc, rows.map(([sym, qty]) => makeHolding(sym, qty, acc)))
+}
+
+// ------------------------------------------------------------------------------------------------ platform v3
+// Offline stand-ins for GET /plan, /autopilot/* and /notifications (docs/PLATFORM_V3.md "API contract"). Same
+// shapes as the backend; numbers come from the demo Monte Carlo (lib/sim.ts), protection effects are estimated.
+
+const AUTOPILOT_KEY = 'sidereon.autopilot.v2'
+const RECESSION_ID = 'kalshi:KXRECSSNBER-27'
+
+const metricsOf = (sim: Simulation): PlanMetrics => ({
+  p50_usd: sim.percentiles.p50,
+  p5_usd: sim.percentiles.p5,
+  bad_case_usd: sim.percentiles.p5 - sim.start_value_usd,
+  prob_loss_10pct: sim.prob_loss_10pct,
+})
+
+const defShort = (id: string) => EVENT_DEFS.find((d) => d.id === id)?.short ?? shortQ(FIXTURE_MARKETS.find((m) => m.id === id)?.question ?? id)
+const kUsd = (v: number) => `${v < 0 ? '−' : ''}$${(Math.abs(v) / 1000).toFixed(1)}k`
+
+/** A protection step: outcome tokens on the side that hurts. The tail gain is estimated from the event's tail share. */
+function protectStep(e: EventRisk, base: Simulation, coverage: number, rank: number): PlanStep | null {
+  let q: HedgeQuote
+  try {
+    q = quoteFor(e, coverage, 'outcome')
+  } catch {
+    return null
+  }
+  if (q.cost_usd <= 0 || q.payout_usd <= 0) return null
+  const before = metricsOf(base)
+  const badProb = q.side === 'yes' ? e.market.prob_yes : 1 - e.market.prob_yes
+  const share = base.event_contributions.find((c) => c.market_id === e.market.id)?.cvar_share ?? 0.2
+  const pTail = Math.min(0.95, badProb + share)
+  const gain = Math.max(0, q.payout_usd * pTail - q.cost_usd)
+  const after: PlanMetrics = {
+    p50_usd: before.p50_usd - q.cost_usd + q.payout_usd * badProb * 0.5,
+    p5_usd: before.p5_usd + gain,
+    bad_case_usd: before.bad_case_usd + gain,
+    prob_loss_10pct: before.prob_loss_10pct * Math.max(0.3, 1 - (gain / Math.max(1, -before.bad_case_usd)) * 1.5),
+  }
+  const symbols = e.exposures.slice(0, 3).map((x) => x.symbol)
+  return {
+    id: `protect:${e.market.id}`,
+    rank,
+    kind: 'protect',
+    title: q.side === 'yes' ? `Cover ${defShort(e.market.id)}` : `Cover if no ${defShort(e.market.id).replace(/ (approved|happens)$/i, '')}`,
+    caption: `HITS ${symbols.join(' · ')}`,
+    image: e.market.image ?? null,
+    category: e.market.category ?? null,
+    prob: e.market.prob_yes,
+    market_id: e.market.id,
+    symbol: symbols[0] ?? null,
+    symbols,
+    before,
+    after,
+    gain_usd: after.bad_case_usd - before.bad_case_usd,
+    cost_usd: q.cost_usd,
+    payout_usd: q.payout_usd,
+    quote: q,
+    trade: null,
+    venue: q.venue,
+    cta: 'Review',
+    why: `Pays ${kUsd(q.payout_usd)} if it happens`,
+    theta: coverage,
+    expected_cost_usd: Math.max(0, q.cost_usd - q.payout_usd * badProb),
+  }
+}
+
+/** A rebalance step: trim the biggest risky position to 25% into USDC, simulated on the changed holdings. */
+function rebalanceStep(holdings: Holding[], accounts: Account[], base: Simulation, horizon: number, rank: number): PlanStep | null {
+  const p = buildPortfolio(accounts, holdings)
+  const top = p.holdings.find((h) => h.asset_class !== 'cash' && h.asset_class !== 'stablecoin')
+  if (!top || top.weight <= 0.28) return null
+  const amount = (top.weight - 0.25) * p.total_value_usd
+  const acc = { id: top.account_id, provider: top.source }
+  const moved = holdings
+    .map((h) => (h.id === top.id ? { ...h, quantity: h.quantity * (1 - amount / h.value_usd), value_usd: h.value_usd - amount } : h))
+    .concat([{ ...makeHolding('USDC', amount, acc), id: `h_plan_usdc_${top.account_id}` }])
+  const sim = simulateLocal(moved, buildEventRisks(moved), { horizon_days: horizon, paths: 6000 })
+  const before = metricsOf(base)
+  const after = metricsOf(sim)
+  const label = accounts.find((a) => a.id === top.account_id)?.label ?? ''
+  return {
+    id: `rebalance:${top.symbol}`,
+    rank,
+    kind: 'rebalance',
+    title: `Trim ${top.name} into USDC`,
+    caption: `${label ? label.toUpperCase() + ' · ' : ''}${Math.round(top.weight * 100)}% → 25%`,
+    image: null,
+    category: null,
+    prob: null,
+    market_id: null,
+    symbol: top.symbol,
+    symbols: [top.symbol, 'USDC'],
+    before,
+    after,
+    gain_usd: after.bad_case_usd - before.bad_case_usd,
+    cost_usd: 0,
+    payout_usd: null,
+    quote: null,
+    trade: { symbol: top.symbol, into: 'USDC', amount_usd: amount, from_weight: top.weight, to_weight: 0.25, account_label: label || null },
+    venue: null,
+    cta: 'Show me',
+    why: `${top.symbol} is ${Math.round(top.weight * 100)}% of your money`,
+    theta: (top.weight - 0.25) / top.weight,
+    expected_cost_usd: 0,
+  }
+}
+
+export async function plan(q: { horizon_days?: number; coverage?: number } = {}): Promise<PlanResponse> {
+  await delay(180)
+  const horizon = q.horizon_days ?? 90
+  const coverage = q.coverage ?? 0.5
+  const s = state()
+  const ev = risks()
+  const base = simulateLocal(s.holdings, ev, { horizon_days: horizon, paths: 6000 })
+  const baseline = metricsOf(base)
+  const worst = [...ev].sort(
+    (a, b) => Math.min(a.portfolio_impact_yes_usd, a.portfolio_impact_no_usd) - Math.min(b.portfolio_impact_yes_usd, b.portfolio_impact_no_usd),
+  )
+  const steps: PlanStep[] = []
+  for (const e of worst.slice(0, 2)) {
+    const st = protectStep(e, base, coverage, steps.length + 1)
+    if (st && st.gain_usd > 0) steps.push(st)
+  }
+  const rb = s.holdings.length ? rebalanceStep(s.holdings, s.accounts, base, horizon, steps.length + 1) : null
+  if (rb && rb.gain_usd > 0) steps.push(rb)
+  steps.sort((a, b) => b.gain_usd - a.gain_usd).forEach((st, i) => (st.rank = i + 1))
+  // the steps overlap in the bad tail: together they gain a bit less than the sum
+  const gain = steps.reduce((t, st) => t + st.gain_usd, 0) * 0.9
+  const cost = steps.reduce((t, st) => t + st.cost_usd, 0)
+  const payout = steps.reduce((t, st) => t + (st.payout_usd ?? 0), 0)
+  const with_plan: PlanMetrics = {
+    p50_usd: baseline.p50_usd - cost * 0.5,
+    p5_usd: baseline.p5_usd + gain,
+    bad_case_usd: baseline.bad_case_usd + gain,
+    prob_loss_10pct: Math.min(baseline.prob_loss_10pct, ...steps.map((st) => st.after.prob_loss_10pct)) * (steps.length > 1 ? 0.8 : 1),
+  }
+  // the stack: today, then one step at a time (each step's share of the plan's gain, in rank order)
+  const stack: PlanStackItem[] = [{ step_id: null, label: 'Today', cumulative_ce_gain_usd: 0, cumulative_bad_case_usd: baseline.bad_case_usd }]
+  let cumBad = baseline.bad_case_usd
+  let cumCe = 0
+  for (const st of steps) {
+    const marginalBad = st.gain_usd * 0.9
+    // certainty-equivalent value: the tail gain a cautious investor puts on it, minus what it costs on average
+    const marginalCe = Math.max(5, marginalBad * 0.12 - (st.expected_cost_usd ?? 0) * 0.1)
+    cumBad += marginalBad
+    cumCe += marginalCe
+    st.marginal_ce_gain_usd = marginalCe
+    st.stack_ce_gain_usd = cumCe
+    st.stack_bad_case_usd = cumBad
+    stack.push({ step_id: st.id, label: st.title, cumulative_ce_gain_usd: cumCe, cumulative_bad_case_usd: cumBad })
+  }
+  const urgent = steps.find((st) => st.market_id && ev.find((e) => e.market.id === st.market_id)?.materiality?.tier === 'act')
+  const verdict: 'act' | 'fine' = urgent ? 'act' : 'fine'
+  const headline = urgent ? `${urgent.title} is worth a look` : steps.length ? `Nothing urgent · ${steps.length} small steps` : 'Nothing urgent'
+  const top3 = worst.slice(0, 3).reduce((t, e) => t + Math.abs(Math.min(e.portfolio_impact_yes_usd, e.portfolio_impact_no_usd)), 0)
+  const protectedLoss = steps.reduce((t, st) => t + (st.quote?.protected_loss_usd ?? 0), 0)
+  const upside = base.percentiles.p95 - base.start_value_usd
+  return {
+    horizon_days: horizon,
+    start_value_usd: base.start_value_usd,
+    baseline,
+    with_plan,
+    gain_usd: gain,
+    cost_usd: cost,
+    payout_usd: payout,
+    coverage_now: 0,
+    coverage_with_plan: top3 > 0 ? Math.min(1, protectedLoss / top3) : 0,
+    upside_kept: upside > 0 ? Math.max(0, Math.min(1, 1 - cost / upside)) : 1,
+    steps,
+    generated_at: new Date().toISOString(),
+    verdict,
+    headline,
+    stack,
+  }
+}
+
+// -------------------------------------------------------------------------------------------- autopilot (mock)
+
+interface AutopilotState {
+  rules: AutopilotRule[]
+  notifications: AppNotification[]
+}
+
+function apSave(s: AutopilotState) {
+  try {
+    localStorage.setItem(AUTOPILOT_KEY, JSON.stringify(s))
+  } catch {
+    /* ignore */
+  }
+}
+
+function apLoad(): AutopilotState {
+  try {
+    const raw = localStorage.getItem(AUTOPILOT_KEY)
+    if (raw) return JSON.parse(raw) as AutopilotState
+  } catch {
+    /* ignore */
+  }
+  const now = new Date().toISOString()
+  // Sidereon's own rules: the Watch events, at the level where they start to matter
+  const watched = risks()
+    .filter((e) => e.materiality?.tier === 'watch' && e.materiality.watch_level != null)
+    .sort((a, b) => (b.materiality?.loss_share ?? 0) - (a.materiality?.loss_share ?? 0))
+    .slice(0, 2)
+  const auto: AutopilotRuleInput[] = watched.length
+    ? watched.map((e): AutopilotRuleInput => {
+        const level = e.materiality!.watch_level!
+        return {
+          trigger: { type: level >= e.market.prob_yes ? 'odds_above' : 'odds_below', market_id: e.market.id, threshold: level },
+          actions: ['prepare_protection', 'notify'],
+        }
+      })
+    : [{ trigger: { type: 'odds_above', market_id: RECESSION_ID, threshold: 0.4 }, actions: ['prepare_protection', 'notify'] }]
+  const inputs: AutopilotRuleInput[] = [
+    ...auto,
+    { trigger: { type: 'schedule', every: 'week', weekday: 1, hour: 8 }, actions: ['notify'] },
+    { trigger: { type: 'bad_case_below', usd: -25000, horizon_days: 90 }, actions: ['notify'] },
+  ]
+  const rules = inputs.map((r, i) => decorate({ ...blankRule(r, now), source: i < auto.length ? 'auto' : 'user' }))
+  const weekly = rules[auto.length]
+  // the seeded check-up notification below stands for this week's slot: the first run must not fire it again
+  weekly.last_checked_at = now
+  weekly.last_fired_at = now
+  const seed: AutopilotState = {
+    rules,
+    notifications: [
+      {
+        id: uid(),
+        kind: 'checkup',
+        rule_id: weekly.id,
+        title: 'Weekly check-up is ready',
+        caption: 'YOUR PLAN · TAP TO REVIEW',
+        image: null,
+        created_at: now,
+        read: false,
+        action: { type: 'open_plan', label: 'Open' },
+      },
+    ],
+  }
+  apSave(seed)
+  return seed
+}
+
+function blankRule(input: AutopilotRuleInput, now: string): AutopilotRule {
+  return {
+    id: uid(),
+    enabled: input.enabled ?? true,
+    trigger: input.trigger,
+    actions: input.actions,
+    label: '',
+    action_label: '',
+    status: '',
+    icon: 'bell-ringing',
+    image: null,
+    created_at: now,
+    last_checked_at: null,
+    last_fired_at: null,
+    source: 'user',
+  }
+}
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+function nextRun(t: Extract<RuleTrigger, { type: 'schedule' }>, from = new Date()): Date {
+  const d = new Date(from)
+  d.setHours(t.hour, 0, 0, 0)
+  if (t.every === 'week') {
+    let add = ((t.weekday ?? 1) - d.getDay() + 7) % 7
+    if (add === 0 && d <= from) add = 7
+    d.setDate(d.getDate() + add)
+  } else if (d <= from) d.setDate(d.getDate() + 1)
+  return d
+}
+
+const marketProb = (id: string): number | null => FIXTURE_MARKETS.find((m) => m.id === id)?.prob_yes ?? null
+
+/** The bad case (p5 - start) a bad_case_below rule watches, on a small fast run. */
+function currentBadCase(horizon: number): number | null {
+  const s = state()
+  if (!s.holdings.length) return null
+  const sim = simulateLocal(s.holdings, risks(), { horizon_days: horizon, paths: 3000 })
+  return sim.percentiles.p5 - sim.start_value_usd
+}
+
+/** label, action_label, status, icon and image from the trigger (the backend fills the same fields). */
+function decorate(r: AutopilotRule): AutopilotRule {
+  const t = r.trigger
+  let label: string
+  let status: string
+  let icon = 'bell-ringing'
+  let image: string | null = null
+  if (t.type === 'odds_above' || t.type === 'odds_below') {
+    label = `${t.market_title ?? defShort(t.market_id)} ${t.type === 'odds_above' ? '>' : '<'} ${Math.round(t.threshold * 100)}%`
+    const p = marketProb(t.market_id)
+    status = p == null ? '—' : `NOW ${Math.round(p * 100)}%`
+    image = FIXTURE_MARKETS.find((m) => m.id === t.market_id)?.image ?? null
+  } else if (t.type === 'odds_move') {
+    label = `${t.market_title ?? defShort(t.market_id)} moves ${t.points} pts`
+    const p = marketProb(t.market_id)
+    status = p == null ? '—' : `NOW ${Math.round(p * 100)}%`
+    icon = 'trend-down'
+  } else if (t.type === 'bad_case_below') {
+    label = `Bad case worse than ${kUsd(t.usd)}`
+    const b = currentBadCase(t.horizon_days)
+    status = b == null ? '—' : kUsd(b).toUpperCase()
+    icon = 'shield-warning'
+  } else {
+    const hh = String(t.hour).padStart(2, '0')
+    label = t.every === 'week' ? `Every ${WEEKDAYS[t.weekday ?? 1]} ${hh}:00` : `Every day ${hh}:00`
+    status = nextRun(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '').toUpperCase()
+    icon = 'calendar-check'
+  }
+  const action_label =
+    t.type === 'schedule'
+      ? t.every === 'week'
+        ? 'WEEKLY CHECK-UP'
+        : 'DAILY CHECK-UP'
+      : r.actions.map((a) => (a === 'prepare_protection' ? 'PREPARE COVER' : 'NOTIFY')).join(' · ') || 'NOTIFY'
+  return { ...r, label, action_label, status, icon, image }
+}
+
+export async function listRules(): Promise<AutopilotRule[]> {
+  await delay(80)
+  return apLoad().rules.map(decorate)
+}
+
+export async function createRule(input: AutopilotRuleInput): Promise<AutopilotRule> {
+  await delay(120)
+  const s = apLoad()
+  const rule = decorate(blankRule(input, new Date().toISOString()))
+  s.rules.push(rule)
+  apSave(s)
+  return rule
+}
+
+export async function updateRule(id: string, patch: Partial<AutopilotRuleInput>): Promise<AutopilotRule> {
+  await delay(80)
+  const s = apLoad()
+  const i = s.rules.findIndex((r) => r.id === id)
+  if (i < 0) throw new Error('Rule not found.')
+  s.rules[i] = decorate({ ...s.rules[i], ...patch })
+  apSave(s)
+  return s.rules[i]
+}
+
+export async function deleteRule(id: string): Promise<{ ok: true }> {
+  await delay(80)
+  const s = apLoad()
+  s.rules = s.rules.filter((r) => r.id !== id)
+  apSave(s)
+  return { ok: true }
+}
+
+const DAY = 86_400_000
+
+/** Evaluate every enabled rule now. A condition rule fires at most once a day; a schedule once per due slot. */
+export async function runAutopilot(): Promise<AutopilotRunResult> {
+  await delay(150)
+  const s = apLoad()
+  const now = new Date()
+  const iso = now.toISOString()
+  const fired: AppNotification[] = []
+  for (const r of s.rules) {
+    if (!r.enabled) continue
+    const t = r.trigger
+    const cooled = now.getTime() - (r.last_fired_at ? Date.parse(r.last_fired_at) : 0) > DAY
+    let hit = false
+    let title = ''
+    let caption = ''
+    let marketId: string | null = null
+    if (t.type === 'odds_above' || t.type === 'odds_below' || t.type === 'odds_move') {
+      const p = marketProb(t.market_id)
+      marketId = t.market_id
+      if (t.type === 'odds_move') {
+        const ch = FIXTURE_MARKETS.find((m) => m.id === t.market_id)?.change_24h ?? 0
+        hit = Math.abs(ch) >= t.points && cooled
+        caption = `MOVED ${ch > 0 ? '+' : ''}${ch.toFixed(0)} PTS`
+      } else {
+        hit = p != null && (t.type === 'odds_above' ? p > t.threshold : p < t.threshold) && cooled
+        caption = `PASSED YOUR ${Math.round(t.threshold * 100)}% LINE`
+      }
+      title = `${defShort(t.market_id)} at ${p == null ? '—' : Math.round(p * 100)}%`
+    } else if (t.type === 'bad_case_below') {
+      const b = currentBadCase(t.horizon_days)
+      hit = b != null && b < t.usd && cooled
+      title = `Bad case now ${b == null ? '—' : kUsd(b)}`
+      caption = 'OPEN YOUR PLAN FOR A FIX'
+    } else {
+      const prev = r.last_checked_at ? new Date(r.last_checked_at) : new Date(now.getTime() - 8 * DAY)
+      hit = nextRun(t, prev) <= now
+      title = 'Weekly check-up is ready'
+      caption = 'YOUR PLAN · TAP TO REVIEW'
+    }
+    r.last_checked_at = iso
+    if (!hit) continue
+    r.last_fired_at = iso
+    const prepare = r.actions.includes('prepare_protection') && marketId != null
+    fired.push({
+      id: uid(),
+      kind: prepare ? 'prepared' : t.type === 'schedule' ? 'checkup' : 'trigger',
+      rule_id: r.id,
+      title: prepare ? `${defShort(marketId!)} cover is ready` : title,
+      caption,
+      image: null,
+      created_at: iso,
+      read: false,
+      action: prepare
+        ? { type: 'open_step', step_id: `protect:${marketId}`, market_id: marketId, label: 'Review' }
+        : marketId
+          ? { type: 'open_market', market_id: marketId, label: 'Open' }
+          : { type: 'open_plan', label: 'Open' },
+    })
+  }
+  s.notifications = [...fired, ...s.notifications].slice(0, 50)
+  s.rules = s.rules.map(decorate)
+  apSave(s)
+  return { checked_at: iso, checked: s.rules.filter((r) => r.enabled).length, fired }
+}
+
+export async function notifications(): Promise<AppNotification[]> {
+  await delay(60)
+  return apLoad().notifications
+}
+
+export async function markNotificationsRead(ids?: string[]): Promise<{ ok: true }> {
+  await delay(40)
+  const s = apLoad()
+  s.notifications = s.notifications.map((n) => (!ids || ids.includes(n.id) ? { ...n, read: true } : n))
+  apSave(s)
+  return { ok: true }
+}
+
+// ---------------------------------------------------------------------------------------- monitor (v3:intel)
+
+/** Yesterday's odds for a few demo events (pts moved) and the news behind each move. */
+const ODDS_MOVES: { id: string; pts: number; why: string; sources: { title: string; url: string; domain: string }[] }[] = [
+  {
+    id: RECESSION_ID,
+    pts: 2,
+    why: 'Weaker jobs report nudged recession odds up',
+    sources: [
+      { title: 'Payrolls miss forecasts for a second month', url: 'https://www.reuters.com/markets/us/', domain: 'reuters.com' },
+      { title: 'Recession odds tick up after jobs data', url: 'https://www.bloomberg.com/markets', domain: 'bloomberg.com' },
+    ],
+  },
+  {
+    id: 'polymarket:sol-spot-etf-approved-march',
+    pts: -3,
+    why: 'SEC asked issuers for another round of edits',
+    sources: [{ title: 'SEC sends fresh comments on Solana ETF filings', url: 'https://www.coindesk.com/policy/', domain: 'coindesk.com' }],
+  },
+]
+
+const snapshot = (sim: Simulation) => ({
+  expected_usd: sim.expected_usd,
+  bad_case_usd: sim.percentiles.p5 - sim.start_value_usd,
+  prob_dip_20: sim.prob_drawdown_20 ?? 0,
+  prob_recover: sim.prob_gain,
+})
+
+/** GET /monitor/changes offline: today's forecast vs yesterday's odds and prices, and the few things that moved it. */
+export async function monitorChanges(q: { horizon_days?: number } = {}): Promise<MonitorChanges> {
+  await delay(140)
+  const horizon = q.horizon_days ?? 90
+  const s = state()
+  const ev = risks()
+  const today = simulateLocal(s.holdings, ev, { horizon_days: horizon, paths: 6000 })
+  const drivers: ChangeDriver[] = []
+  const yesterdayOdds: Record<string, number> = {}
+  for (const m of ODDS_MOVES) {
+    const e = ev.find((x) => x.market.id === m.id)
+    if (!e) continue
+    yesterdayOdds[m.id] = Math.min(0.99, Math.max(0.01, e.market.prob_yes - m.pts / 100))
+    // value of YES minus value of NO, times the move
+    const effect = ((e.portfolio_impact_yes_usd - e.portfolio_impact_no_usd) * m.pts) / 100
+    drivers.push({ kind: 'odds', label: `${defShort(m.id)} ${m.pts > 0 ? '+' : ''}${m.pts} pts`, market_id: m.id, effect_usd: effect, why: m.why, sources: m.sources })
+  }
+  const movers = s.holdings
+    .map((h) => ({ h, usd: h.value_usd * (1 - 1 / (1 + (h.change_24h_pct ?? 0) / 100)) }))
+    .filter((x) => Math.abs(x.usd) >= 1)
+    .sort((a, b) => Math.abs(b.usd) - Math.abs(a.usd))
+  const mover = movers[0]
+  if (mover) {
+    const ch = mover.h.change_24h_pct ?? 0
+    drivers.push({ kind: 'price', label: `${mover.h.symbol} ${ch >= 0 ? '+' : '−'}${Math.abs(ch).toFixed(1)}%`, symbol: mover.h.symbol, effect_usd: mover.usd })
+  }
+  drivers.sort((a, b) => Math.abs(b.effect_usd) - Math.abs(a.effect_usd))
+  const yesterdayHoldings = s.holdings.map((h) => {
+    const r = 1 + (h.change_24h_pct ?? 0) / 100
+    return r > 0 ? { ...h, value_usd: h.value_usd / r } : h
+  })
+  const yesterday = simulateLocal(yesterdayHoldings, buildEventRisks(yesterdayHoldings), { horizon_days: horizon, paths: 6000, prob_overrides: yesterdayOdds })
+  const now = snapshot(today)
+  const before = snapshot(yesterday)
+  const delta = now.bad_case_usd - before.bad_case_usd
+  const tier = ev.some((e) => e.materiality?.tier === 'act') ? 'act' : 'quiet'
+  const moved = Math.abs(delta) >= 1 ? `bad case $${Math.round(Math.abs(delta)).toLocaleString('en-US')} ${delta >= 0 ? 'better' : 'worse'}` : 'little moved'
+  return {
+    as_of: new Date().toISOString(),
+    horizon_days: horizon,
+    forecast: now,
+    yesterday: before,
+    drivers: drivers.slice(0, 3),
+    headline: tier === 'act' ? `One thing to look at · ${moved}` : `Nothing urgent · ${moved}`,
+    tier,
+  }
+}
+
+// -------------------------------------------------------------------------------------------- for you (mock)
+// Offline stand-in for services/profile.py: the same size -> risk style rule, upside from the demo events.
+
+const SOL_APY = 0.075
+const CAT_KEYS: CategoryKey[] = ['politics', 'economy', 'crypto', 'tech', 'geopolitics', 'sports', 'culture', 'other']
+const catKey = (c?: string | null): CategoryKey => {
+  const k = (c ?? '').toLowerCase()
+  if (CAT_KEYS.includes(k as CategoryKey)) return k as CategoryKey
+  if (/rate|econom|earn|recession/.test(k)) return 'economy'
+  if (/chip|tech|ai/.test(k)) return 'tech'
+  return /crypto/.test(k) ? 'crypto' : 'other'
+}
+const compactK = (v: number) => (v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${(v / 1e3).toFixed(v >= 1e4 ? 0 : 1)}k` : `$${Math.round(v)}`)
+
+function profileOf(holdings: Holding[]): PortfolioProfile {
+  const total = holdings.reduce((t, h) => t + h.value_usd, 0)
+  const share = (f: (h: Holding) => boolean) => (total > 0 ? holdings.filter(f).reduce((t, h) => t + h.value_usd, 0) / total : 0)
+  const shares = {
+    stocks: share((h) => h.asset_class === 'equity' || h.asset_class === 'etf'),
+    crypto: share((h) => h.asset_class === 'crypto'),
+    predictions: share((h) => h.asset_class === 'prediction'),
+    cash: share((h) => h.asset_class === 'cash' || h.asset_class === 'stablecoin'),
+    other: share((h) => h.asset_class === 'other'),
+  }
+  const gamma = Math.min(5.5, Math.max(1.5, 2 + Math.log10(Math.max(1, total) / 1000)))
+  const style = gamma < 2.75 ? 'growth' : gamma < 4.25 ? 'balanced' : 'protect'
+  const top = (Object.entries(shares) as [keyof typeof shares, number][]).sort((a, b) => b[1] - a[1])[0]
+  const mix = top && top[1] >= 0.6 && top[0] !== 'other' ? top[0] : 'mixed'
+  const styleWord = style === 'growth' ? 'Growth' : style === 'balanced' ? 'Balanced' : 'Protect'
+  const why = style === 'growth' ? 'Small portfolio: room to aim for gains' : style === 'balanced' ? 'Mid-size: gains and protection, both' : 'Large portfolio: protection comes first'
+  return {
+    total_value_usd: total,
+    size_tier: total < 5e3 ? 'starter' : total < 5e4 ? 'growing' : total < 5e5 ? 'established' : 'large',
+    mix,
+    style,
+    gamma,
+    stake_cap_share: 0.08 / gamma,
+    shares,
+    on_solana_share: share((h) => h.source === 'solana'),
+    label: `${styleWord} · ${compactK(total)} · ${mix === 'mixed' ? 'a mix' : `mostly ${mix}`}`,
+    why,
+    focus: [],
+  }
+}
+
+export async function profile(): Promise<PortfolioProfile> {
+  return (await forYou()).profile
+}
+
+function upsideIdeas(prof: PortfolioProfile, ev: EventRisk[]): UpsideIdea[] {
+  return ev
+    .map((e) => {
+      const side: 'yes' | 'no' = e.portfolio_impact_yes_usd >= e.portfolio_impact_no_usd ? 'yes' : 'no'
+      const gain = Math.max(e.portfolio_impact_yes_usd, e.portfolio_impact_no_usd)
+      const prob = side === 'yes' ? e.market.prob_yes : 1 - e.market.prob_yes
+      return { e, gain, side, prob }
+    })
+    .filter((x) => x.gain > 0 && x.prob > 0.03)
+    .sort((a, b) => b.prob * b.gain - a.prob * a.gain)
+    .slice(0, 4)
+    .map(({ e, gain, side, prob }) => {
+      const price = Math.min(0.99, prob + (e.market.spread ?? 0.01) / 2)
+      const stake = Math.min(250, Math.max(5, Math.round(prof.stake_cap_share * prof.total_value_usd)))
+      const shares = stake / price
+      const tradable = prof.style !== 'protect' && !!e.market.solana?.tradable
+      return {
+        market_id: e.market.id,
+        question: e.market.question,
+        short: side === 'yes' ? shortQ(e.market.question).slice(0, 30) : `No ${shortQ(e.market.question).slice(0, 27)}`,
+        image: e.market.image ?? null,
+        venue: e.market.venue,
+        category: catKey(e.market.category),
+        end_date: e.market.end_date ?? null,
+        side,
+        prob,
+        gain_usd: gain,
+        symbols: e.exposures.slice(0, 3).map((x) => x.symbol),
+        logos: e.exposures.slice(0, 3).map(() => null),
+        boost: tradable
+          ? {
+              side,
+              price,
+              stake_usd: stake,
+              shares,
+              payout_usd: shares,
+              multiple: shares / stake,
+              expected_cost_usd: Math.max(0, stake - prob * shares),
+              executable_on_solana: true,
+              action_path: `/api/actions/protect/${encodeURIComponent(e.market.id)}?side=${side}&amount=${stake}`,
+            }
+          : null,
+      }
+    })
+}
+
+function predictionBook(holdings: Holding[]): PredictionBook | null {
+  const markets = new Map(FIXTURE_MARKETS.map((m) => [m.id, m]))
+  const positions: BookPosition[] = holdings
+    .filter((h) => h.asset_class === 'prediction')
+    .map((h) => {
+      const m = h.market_id ? markets.get(h.market_id) : undefined
+      const yes = !/·\s*NO$/i.test(h.symbol)
+      const chance = m ? (yes ? m.prob_yes : 1 - m.prob_yes) : h.price_usd
+      const fair = Math.min(0.99, Math.max(0.01, chance + ((hash(h.id) % 7) - 3) / 100))
+      const bid = chance - (m?.spread ?? 0.01) / 2
+      const read: BookPosition['read'] = fair > bid + 0.02 ? 'hold' : fair < bid - 0.02 ? 'sell' : 'even'
+      return {
+        holding_id: h.id,
+        market_id: h.market_id ?? null,
+        question: m?.question ?? h.name,
+        image: m?.image ?? null,
+        outcome: yes ? 'YES' : 'NO',
+        shares: h.quantity,
+        value_usd: h.value_usd,
+        price: h.price_usd,
+        payout_usd: h.quantity,
+        profit_if_right_usd: h.quantity - h.value_usd,
+        chance,
+        fair_chance: fair,
+        expected_usd: fair * h.quantity,
+        ends_in_days: m?.end_date ? Math.max(0, Math.round((Date.parse(m.end_date) - Date.now()) / 86400000)) : null,
+        category: catKey(m?.category),
+        read,
+        read_line: read === 'hold' ? 'Worth more than the bid' : read === 'sell' ? 'Bid pays more than it’s worth' : 'Fair price: no edge either way',
+      }
+    })
+    .sort((a, b) => b.value_usd - a.value_usd)
+  if (!positions.length) return null
+  const sum = (xs: BookPosition[], f: (x: BookPosition) => number) => xs.reduce((t, x) => t + f(x), 0)
+  const soon = positions.filter((x) => x.ends_in_days != null && x.ends_in_days <= 7)
+  return {
+    positions,
+    value_usd: sum(positions, (x) => x.value_usd),
+    max_payout_usd: sum(positions, (x) => x.payout_usd),
+    expected_usd: sum(positions, (x) => x.expected_usd),
+    settling_7d: soon.length,
+    settling_7d_usd: sum(soon, (x) => x.value_usd),
+    top_category: positions[0].category ?? null,
+    top_category_share: 0,
+    headline: `${positions.length} open bets`,
+  }
+}
+
+export async function forYou(): Promise<ForYou> {
+  await delay(160)
+  const s = state()
+  const prof = profileOf(s.holdings)
+  const ev = risks()
+  const upside = upsideIdeas(prof, ev)
+  const book = predictionBook(s.holdings)
+  const idle: IdleMoney[] = s.holdings
+    .filter((h) => h.symbol === 'SOL' && h.source === 'solana' && h.value_usd >= 50)
+    .map((h) => {
+      const amount = Math.max(0, h.quantity - 0.05)
+      const yearly = amount * h.price_usd * SOL_APY
+      return {
+        holding_id: h.id,
+        symbol: 'SOL',
+        value_usd: h.value_usd,
+        kind: 'stake_sol' as const,
+        apy: SOL_APY,
+        yearly_usd: yearly,
+        line: `Idle SOL could earn ~$${Math.round(yearly).toLocaleString('en-US')}/yr staked`,
+        amount,
+        output_symbol: 'JupSOL',
+        wallet: s.accounts.find((a) => a.id === h.account_id)?.address ?? null,
+      }
+    })
+  const base = s.holdings.length ? simulateLocal(s.holdings, ev, { horizon_days: 90, paths: 4000 }) : null
+  const has: Record<FocusKey, boolean> = {
+    upside: upside.length > 0,
+    protect: ev.some((e) => Math.min(e.portfolio_impact_yes_usd, e.portfolio_impact_no_usd) < 0),
+    book: !!book,
+    idle: idle.length > 0,
+  }
+  const order: FocusKey[] =
+    prof.mix === 'predictions'
+      ? ['book', 'upside', 'idle', 'protect']
+      : prof.style === 'growth'
+        ? ['upside', 'idle', 'book', 'protect']
+        : prof.style === 'balanced'
+          ? ['upside', 'protect', 'book', 'idle']
+          : ['protect', 'book', 'upside', 'idle']
+  return {
+    profile: { ...prof, focus: order.filter((k) => has[k]) },
+    headline: prof.style === 'growth' ? 'Where your money could grow' : prof.style === 'protect' ? 'Protection first' : 'Upside and protection',
+    upside,
+    book,
+    idle,
+    good_case_usd: base ? base.percentiles.p90 - base.start_value_usd : null,
+    bad_case_usd: base ? base.start_value_usd - base.percentiles.p5 : null,
+  }
+}
+
+export async function stakeTx(req: StakeRequest): Promise<StakeTx> {
+  await delay(300)
+  void req
+  return { transaction_b64: null, note: 'Offline demo: no staking order was built. With the backend running, Jupiter returns a swap to JupSOL for your wallet to sign.' }
 }

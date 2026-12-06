@@ -88,8 +88,9 @@ def test_empty_history_errors_cleanly():
 def test_brief_rules_fallback():
     brief = asyncio.run(BriefServiceImpl(FakeContainer()).brief("test"))
     assert brief.generated_by == "rules"
-    assert "Fed" in brief.headline
-    assert brief.bullets and "Kalshi" in brief.bullets[0]
+    # proportion first: an 'act' event leads, otherwise the headline says nothing is urgent
+    assert brief.headline.startswith(("Worth a look today: ", "Nothing urgent today"))
+    assert any("Fed" in b and "Kalshi" in b for b in brief.bullets)
 
 
 def test_brief_empty_portfolio():

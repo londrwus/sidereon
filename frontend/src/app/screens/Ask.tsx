@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react'
-import { EraserIcon, ShieldCheckIcon, SparkleIcon } from '@phosphor-icons/react'
+import { ChartLineUpIcon, EraserIcon, ShieldCheckIcon, SparkleIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { LogoMark } from '@/components/brand/Logo'
 import { api } from '@/lib/api'
@@ -91,7 +91,7 @@ function Scale({ crowd, you, onChange }: { crowd: number; you: number; onChange:
         </motion.span>
         <span>100%</span>
       </div>
-      <p className="mt-3 text-[11.5px] text-[#6B6862]">Drag to set how sure you are. Stake and EV update as you go.</p>
+      <p className="mt-3 font-mono text-[10px] tracking-[0.08em] text-[#6B6862]">DRAG · HOW SURE ARE YOU?</p>
     </div>
   )
 }
@@ -140,7 +140,7 @@ function Result({ r, conviction, setConviction, busy }: { r: BeliefResult; convi
           <div className="mt-2 divide-y divide-[#24221F]">
             {r.markets.map((m, i) => (
               <div key={m.market.id} className={enterCls(i, 8)} style={iVar(i, { ['--m-delay' as string]: '100ms' })}>
-                <Link to={`/app/markets/${encodeURIComponent(m.market.id)}`} className="group m-press -mx-2 flex items-center gap-3.5 rounded-[8px] px-2 py-3 transition-colors hover:bg-[#1A1918]">
+                <Link to={`/app/explore/${encodeURIComponent(m.market.id)}`} className="group m-press -mx-2 flex items-center gap-3.5 rounded-[8px] px-2 py-3 transition-colors hover:bg-[#1A1918]">
                   <MarketThumb market={m.market} size={44} rounded />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[14px] text-[#E4E0D8] transition-colors group-hover:text-text-light">{m.market.question}</div>
@@ -169,12 +169,12 @@ function Result({ r, conviction, setConviction, busy }: { r: BeliefResult; convi
           <div className="mt-2 truncate text-[11.5px] text-[#8C8880]">{exposureSyms.length ? `${exposureSyms.join(' + ')} if you’re right` : 'Your holdings barely move on this'}</div>
         </div>
         <div className="m-enter rounded-[12px] border border-[#2A2724] bg-[#121110] p-4" style={iVar(1, { ['--m-delay' as string]: '180ms' })}>
-          <Label>EV per $1 on {side}</Label>
+          <Label>Your edge · per $1 on {side}</Label>
           <div className={cn('mt-2 font-display text-[28px] leading-none transition-colors duration-[240ms]', ev > 0.005 ? 'text-up' : ev < -0.005 ? 'text-down' : 'text-text-light')}>
             <Tween value={ev} format={evFmt} duration={0.12} enter={0.8} delay={0.24} />
           </div>
           <div className="mt-2 truncate text-[11.5px] text-[#8C8880]">
-            At your {Math.round(conviction * 100)}% vs the crowd’s {prob(crowd)}
+            You {Math.round(conviction * 100)}% · crowd {prob(crowd)}
           </div>
         </div>
         <div className="m-enter rounded-[12px] border border-[#2A2724] bg-[#121110] p-4" style={iVar(2, { ['--m-delay' as string]: '180ms' })}>
@@ -182,7 +182,7 @@ function Result({ r, conviction, setConviction, busy }: { r: BeliefResult; convi
           <div className="mt-2 font-display text-[28px] leading-none text-gold-light">
             <Tween value={stake} format={money} duration={0.12} enter={0.8} delay={0.28} />
           </div>
-          <div className="mt-2 truncate text-[11.5px] text-[#8C8880]">{stake >= 1 ? '¼ Kelly, capped at 2% of portfolio' : 'No edge at your odds'}</div>
+          <div className="mt-2 truncate text-[11.5px] text-[#8C8880]">{stake >= 1 ? 'Max 2% of your portfolio' : 'No edge at your odds'}</div>
         </div>
       </div>
       )}
@@ -191,17 +191,22 @@ function Result({ r, conviction, setConviction, busy }: { r: BeliefResult; convi
         {top && (
           <button
             className={cn('btn btn-lg', canBuy ? 'btn-primary' : 'btn-secondary-dark')}
-            onClick={() => navigate(`/app/markets/${encodeURIComponent(top.market.id)}?side=${r.direction}${canBuy ? `&amount=${Math.round(stake)}` : ''}`)}
+            onClick={() => navigate(`/app/explore/${encodeURIComponent(top.market.id)}?side=${r.direction}${canBuy ? `&amount=${Math.round(stake)}` : ''}`)}
           >
             <span className="tabular">{canBuy ? `Buy ${side} · ${usd(stake)}` : `Buy ${side}`}</span>
           </button>
         )}
+        {top && (
+          <button className="btn btn-lg btn-secondary-dark" onClick={() => navigate(`/app/future?belief=${encodeURIComponent(`${top.market.id}:${r.direction}`)}`)}>
+            <ChartLineUpIcon /> See my future
+          </button>
+        )}
         {worst && (
-          <button className="btn btn-lg btn-secondary-dark" onClick={() => navigate(`/app/hedges?symbol=${encodeURIComponent(worst.symbol)}`)}>
+          <button className="btn btn-lg btn-secondary-dark" onClick={() => navigate(`/app/protect?symbol=${encodeURIComponent(worst.symbol)}`)}>
             <ShieldCheckIcon /> Protect my {worst.symbol} instead
           </button>
         )}
-        <span className="text-[11.5px] text-[#6B6862]">Not investment advice. The crowd is usually better calibrated than one person.</span>
+        <span className="font-mono text-[10px] tracking-[0.08em] text-[#6B6862]">NOT ADVICE · YOU SIGN EVERY TRADE</span>
       </div>
     </motion.div>
   )
@@ -231,19 +236,29 @@ function ResultSkeleton() {
   )
 }
 
+// Visual-first: one picture per step, a 2-line caption. No paragraphs.
 function HowItWorks() {
-  const steps = [
-    ['01', 'Say what you think', 'Plain words: “the Fed cuts in January”, “chip stocks crash”.'],
-    ['02', 'See the crowd’s price', 'We find the live markets betting on it and how far you are from them.'],
-    ['03', 'Size it, or protect', 'A ¼-Kelly stake if you have an edge, or a hedge for what you already hold.'],
+  const steps: { n: string; t: string; c: string; art: string; obj?: boolean }[] = [
+    { n: '01', t: 'Say it', c: '“The Fed cuts in January”', art: '/assets/categories/md/economy.webp' },
+    { n: '02', t: 'See the crowd’s odds', c: 'Live Polymarket · Kalshi', art: '/assets/objects/telescope.webp', obj: true },
+    { n: '03', t: 'Back it or protect', c: 'You sign every trade', art: '/assets/objects/coins.webp', obj: true },
   ]
   return (
     <motion.div key="empty" {...swap} className="grid gap-3 sm:grid-cols-3">
-      {steps.map(([n, t, b], i) => (
-        <div key={n} className="m-enter rounded-[12px] border border-[#2A2724] bg-[#121110] p-4" style={iVar(i, { ['--m-delay' as string]: '200ms' })}>
-          <div className="font-mono text-[10px] text-gold">{n}</div>
-          <div className="mt-2 font-display text-[18px] leading-tight text-text-light">{t}</div>
-          <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#8C8880]">{b}</p>
+      {steps.map(({ n, t, c, art, obj }, i) => (
+        <div key={n} className="m-enter overflow-hidden rounded-[12px] border border-[#2A2724] bg-[#121110]" style={iVar(i, { ['--m-delay' as string]: '200ms' })}>
+          <div className="relative grid h-[104px] place-items-center overflow-hidden bg-[#161514]">
+            {obj ? (
+              <img src={art} alt="" width={96} height={96} loading="lazy" decoding="async" className="h-[84px] w-auto object-contain drop-shadow-[0_10px_18px_rgba(0,0,0,0.6)]" />
+            ) : (
+              <img src={art} alt="" loading="lazy" decoding="async" className="absolute inset-0 size-full object-cover opacity-80" />
+            )}
+            <span className="absolute top-2.5 left-2.5 rounded-[5px] bg-[#121110]/80 px-1.5 py-0.5 font-mono text-[10px] text-gold">{n}</span>
+          </div>
+          <div className="p-4">
+            <div className="font-display text-[18px] leading-tight text-text-light">{t}</div>
+            <div className="mt-1 truncate font-mono text-[10.5px] tracking-[0.06em] text-[#8C8880] uppercase">{c}</div>
+          </div>
         </div>
       ))}
     </motion.div>

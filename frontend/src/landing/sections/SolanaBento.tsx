@@ -108,7 +108,7 @@ export function SolanaBento() {
       id="solana"
       aria-label="Hedge on Solana"
       className={cn(
-        'relative isolate scroll-mt-24 overflow-hidden rounded-[20px] bg-[#0e0d0c] px-4 pt-[clamp(72px,8.4vw,120px)] pb-[clamp(64px,7vw,100px)] sm:px-8 lg:px-10',
+        'relative isolate scroll-mt-24 overflow-hidden bg-[#0e0d0c] px-4 pt-[clamp(72px,8.4vw,120px)] pb-[clamp(64px,7vw,100px)] sm:px-10 lg:px-[max(64px,calc((100%-1312px)/2))]',
         // every CSS loop in the bento (live-dot halo, coin bob) stops while the scene is not in view
         paused && 'lp-paused',
       )}

@@ -179,6 +179,10 @@ tickers:
   SLV:   {name: iShares Silver Trust, class: etf, sector: silver, beta: 0.3, vol: 0.28, aliases: [Silver], sectors: {silver: 1.0}}
   GDX:   {name: VanEck Gold Miners, class: etf, sector: gold, beta: 0.4, vol: 0.32, sectors: {gold: 1.0}}
   USO:   {name: United States Oil Fund, class: etf, sector: oil, beta: 0.4, vol: 0.35, aliases: [Oil, WTI, crude], sectors: {oil: 1.0}}
+  # Phoenix commodity perp tickers (same exposure as the ETFs above)
+  GOLD:  {name: Gold, class: etf, sector: gold, beta: 0.05, vol: 0.16, sectors: {gold: 1.0}}
+  SILVER: {name: Silver, class: etf, sector: silver, beta: 0.3, vol: 0.28, sectors: {silver: 1.0}}
+  WTIOIL: {name: WTI crude oil, class: etf, sector: oil, beta: 0.4, vol: 0.35, sectors: {oil: 1.0}}
   XLE:   {name: Energy Select Sector SPDR, class: etf, sector: energy, beta: 0.9, vol: 0.25, sectors: {energy: 1.0}}
   XLF:   {name: Financial Select Sector SPDR, class: etf, sector: financials, beta: 1.05, vol: 0.20, sectors: {financials: 1.0}}
   XLK:   {name: Technology Select Sector SPDR, class: etf, sector: tech, beta: 1.2, vol: 0.23, sectors: {tech: 0.70, semis: 0.30}}
@@ -204,6 +208,17 @@ tickers:
   SOL:   {name: Solana, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, aliases: [Solana, SOL]}
   JITOSOL: {name: Jito Staked SOL, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, proxy: SOL, aliases: [Solana, Jito]}
   MSOL:  {name: Marinade Staked SOL, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, proxy: SOL}
+  # native stake accounts (solana_wallet.py) and the other liquid staking tokens move with SOL
+  SOL-STAKED: {name: Staked SOL, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, proxy: SOL}
+  BSOL: {name: BlazeStake Staked SOL, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, proxy: SOL}
+  INF: {name: Infinity (Sanctum), class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, proxy: SOL}
+  JUPSOL: {name: Jupiter Staked SOL, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, proxy: SOL}
+  HSOL: {name: Helius Staked SOL, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, proxy: SOL}
+  BNSOL: {name: Binance Staked SOL, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, proxy: SOL}
+  DSOL: {name: Drift Staked SOL, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, proxy: SOL}
+  VSOL: {name: The Vault Staked SOL, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, proxy: SOL}
+  BONKSOL: {name: Bonk Staked SOL, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, proxy: SOL}
+  PICOSOL: {name: Pico Staked SOL, class: crypto, sector: crypto_l1, crypto_beta: 1.5, vol: 0.85, proxy: SOL}
   JUP:   {name: Jupiter, class: crypto, sector: crypto_alt, crypto_beta: 1.8, vol: 1.10, aliases: [Jupiter Exchange]}
   JTO:   {name: Jito, class: crypto, sector: crypto_alt, crypto_beta: 1.8, vol: 1.10, aliases: [Jito]}
   PYTH:  {name: Pyth Network, class: crypto, sector: crypto_alt, crypto_beta: 1.8, vol: 1.10, aliases: [Pyth]}

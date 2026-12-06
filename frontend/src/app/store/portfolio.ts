@@ -1,22 +1,35 @@
 import { create } from 'zustand'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
-import type { Account, ConnectRequest, HistoryRange, ManualAccountRequest, Portfolio, ValuePoint } from '@/lib/types'
+import type { Account, ConnectRequest, DemoPersona, HistoryRange, ManualAccountRequest, Portfolio, ValuePoint } from '@/lib/types'
 import { useRisk } from './risk'
 
 type Status = 'idle' | 'loading' | 'ready' | 'error'
 
+/** The demo portfolios (POST /portfolio/demo?persona=): who they are, for chips, toasts and the greeting. */
+export const DEMO_PERSONAS: { key: DemoPersona; name: string; sub: string; symbols: string[] }[] = [
+  { key: 'maya', name: 'Maya', sub: '$128k mixed', symbols: ['BTC', 'SOL', 'NVDA'] },
+  { key: 'starter', name: 'Sam', sub: '$1.2k starter', symbols: ['SOL', 'JUP', 'USDC'] },
+  { key: 'stocks', name: 'Lena', sub: '$100k stocks', symbols: ['VWRL', 'NVDA', 'TSLA'] },
+  { key: 'predictions', name: 'Kai', sub: 'predictions trader', symbols: ['polymarket', 'kalshi'] },
+]
+
+export const personaName = (k: DemoPersona | null | undefined) => DEMO_PERSONAS.find((p) => p.key === k)?.name ?? 'Maya'
+
 const DEMO_KEY = 'sidereon.demo'
-function readDemo() {
+/** Stored value: the persona key ('1' from older builds = Maya). */
+function readDemo(): DemoPersona | null {
   try {
-    return localStorage.getItem(DEMO_KEY) === '1'
+    const v = localStorage.getItem(DEMO_KEY)
+    if (!v) return null
+    return DEMO_PERSONAS.some((p) => p.key === v) ? (v as DemoPersona) : 'maya'
   } catch {
-    return false
+    return null
   }
 }
-function writeDemo(on: boolean) {
+function writeDemo(persona: DemoPersona | null) {
   try {
-    if (on) localStorage.setItem(DEMO_KEY, '1')
+    if (persona) localStorage.setItem(DEMO_KEY, persona)
     else localStorage.removeItem(DEMO_KEY)
   } catch {
     /* private mode */
@@ -29,8 +42,10 @@ interface PortfolioState {
   error: string | null
   demoLoading: boolean
   busy: Record<string, boolean>
-  /** true while the loaded portfolio is Maya's demo (greeting, demo hints) */
+  /** true while the loaded portfolio is a demo (greeting, demo hints) */
   isDemo: boolean
+  /** which demo is loaded (null: the user's own portfolio) */
+  demoPersona: DemoPersona | null
   /** value history per range; `at` = fetch time (ms) */
   history: Partial<Record<HistoryRange, { points: ValuePoint[]; at: number }>>
   historyLoading: Partial<Record<HistoryRange, boolean>>
@@ -43,7 +58,7 @@ interface PortfolioState {
   /** The portfolio from another response (GET /overview), used when /portfolio has not answered yet. */
   adoptPortfolio: (p: Portfolio) => void
   load: (opts?: { silent?: boolean }) => Promise<Portfolio | null>
-  loadDemo: () => Promise<boolean>
+  loadDemo: (persona?: DemoPersona) => Promise<boolean>
   connect: (req: ConnectRequest) => Promise<Account | null>
   importCsv: (file: File, label?: string) => Promise<Account | null>
   manual: (req: ManualAccountRequest) => Promise<Account | null>
@@ -87,7 +102,8 @@ export const usePortfolio = create<PortfolioState>((set, get) => {
     error: null,
     demoLoading: false,
     busy: {},
-    isDemo: readDemo(),
+    isDemo: readDemo() != null,
+    demoPersona: readDemo(),
     history: {},
     historyLoading: {},
 
@@ -157,7 +173,7 @@ export const usePortfolio = create<PortfolioState>((set, get) => {
       try {
         const p = await api.portfolio()
         const empty = !p.accounts.length
-        if (empty) writeDemo(false)
+        if (empty) writeDemo(null)
         set((s) => ({
           portfolio: p,
           status: 'ready',
@@ -166,6 +182,7 @@ export const usePortfolio = create<PortfolioState>((set, get) => {
           // load (no previous portfolio) keeps it too, since that prefetch was made for exactly this portfolio.
           history: s.portfolio && historyKey(s.portfolio) !== historyKey(p) ? {} : s.history,
           isDemo: empty ? false : s.isDemo,
+          demoPersona: empty ? null : s.demoPersona,
         }))
         if (p.holdings.length) void get().loadHistory('1M')
         return p
@@ -175,15 +192,15 @@ export const usePortfolio = create<PortfolioState>((set, get) => {
       }
     },
 
-    loadDemo: async () => {
+    loadDemo: async (persona = 'maya') => {
       set({ demoLoading: true })
       try {
-        const p = await api.loadDemo()
-        writeDemo(true)
-        set({ portfolio: p, status: 'ready', error: null, history: {}, isDemo: true })
+        const p = await api.loadDemo(persona)
+        writeDemo(persona)
+        set({ portfolio: p, status: 'ready', error: null, history: {}, isDemo: true, demoPersona: persona })
         void useRisk.getState().refresh()
         void get().loadHistory('1M')
-        toast.success('Maya’s demo portfolio loaded', { description: `${p.holdings.length} holdings across ${p.accounts.length} accounts.` })
+        toast.success(`${personaName(persona)}’s demo portfolio loaded`, { description: `${p.holdings.length} holdings across ${p.accounts.length} accounts.` })
         return true
       } catch (e) {
         toast.error(message(e))

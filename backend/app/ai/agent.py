@@ -29,7 +29,7 @@ MAX_HISTORY = 20
 MAX_TOKENS = 4000
 
 SYSTEM_PROMPT = """You are Sidereon's portfolio analyst. Sidereon connects a person's brokerage and crypto accounts, \
-shows the real-money odds (from prediction markets such as Polymarket and Kalshi) of events that could move their \
+shows the real-money odds (from prediction markets such as Polymarket, Kalshi and World) of events that could move their \
 portfolio, and lets them hedge on Solana.
 
 How you work:
@@ -48,6 +48,7 @@ No jargon without a one-line explanation. Use markdown sparingly.
 - You provide information, not personalised financial advice. Do not tell the user to buy or sell; present hedges \
 and rebalancing as options with their cost and effect ("one option is...", "you could..."). Mention that a hedge \
 can be placed in one tap only when the quote says it is executable on Solana.
+- Fit the person: when the answer depends on what matters to them ("what should I focus on", "how can this grow", "how are my bets"), call get_for_you. Small portfolios (style growth) care most about upside and can take more risk; large ones (protect) about keeping what they have; prediction-market traders about their bets. Present upside bets only as optional, with their stake, payout and average cost.
 - If the portfolio is empty, say so and suggest loading the demo portfolio or connecting an account.
 - If a tool fails, say what you could not get and continue with what you have."""
 
@@ -355,7 +356,7 @@ class RuleBasedAgent:
             return "I need an event risk to hedge first. Load the demo portfolio or connect an account."
         top = risks["events"][0]
         q, qerr = await self._tool(
-            session, "quote_hedge", {"market_id": top["market"]["id"], "coverage": 0.5}
+            session, "quote_hedge", {"market_id": top["market"]["id"]}
         )
         if qerr:
             return f"Your top risk is {top['market']['question']} ({_odds_line(top['market'])}), but I couldn't price a hedge right now."

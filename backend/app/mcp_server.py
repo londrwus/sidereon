@@ -28,7 +28,7 @@ DEMO_SESSION = "demo"
 
 INSTRUCTIONS = (
     "Sidereon: a personal portfolio analyst powered by prediction markets. Tools return the user's holdings, the "
-    "events (with Polymarket/Kalshi odds, venue and volume) that move the portfolio, Monte Carlo what-if simulations, "
+    "events (with Polymarket/Kalshi/World odds, venue and volume) that move the portfolio, Monte Carlo what-if simulations, "
     "hedge quotes (Solana) and belief-vs-market analysis. Pass session_id to use a specific Sidereon session; "
     "otherwise a demo portfolio is used. Results are information, not financial advice."
 )
@@ -73,17 +73,19 @@ async def _ensure_demo(container: Any, session: str) -> None:
 async def call_tool(name: str, arguments: dict[str, Any] | None) -> tuple[Any, bool]:
     args = dict(arguments or {})
     session = str(args.pop("session_id", None) or DEMO_SESSION)[:64]
-    if name not in REGISTRY:
+    if name not in REGISTRY and name not in V3_REGISTRY:
         return {"error": f"unknown tool {name!r}"}, True
     container = get_container()
     await _ensure_demo(container, session)
+    if name in V3_REGISTRY:
+        return await _run_v3_tool(container, session, name, args)
     return await run_tool(container, session, name, args)
 
 
 async def _list_tools(
     ctx: Any, params: types.PaginatedRequestParams | None
 ) -> types.ListToolsResult:
-    return types.ListToolsResult(tools=MCP_TOOLS)
+    return types.ListToolsResult(tools=MCP_TOOLS + MCP_V3_TOOLS)
 
 
 async def _call_tool(
@@ -149,3 +151,96 @@ async def lifespan() -> AsyncIterator[None]:
             yield
         finally:
             _manager = None
+
+
+# ------------------------------------------------------------------------------------------------ platform v3
+# MCP-only tools for Sidereon's plan and Autopilot (the in-app chat keeps its own TOOLS list).
+from app.ai.tools import Tool, validate_args
+
+
+async def get_plan(container: Any, session: str, args: dict[str, Any]) -> dict[str, Any]:
+    horizon = int(args.get("horizon_days") or 90)
+    coverage = float(args.get("coverage") or 0.5)
+    if not 1 <= horizon <= 365 or not 0.05 <= coverage <= 1.0:
+        raise ValueError("horizon_days must be 1..365 and coverage 0.05..1")
+    p = await container.plan.plan(session, horizon, coverage)
+    return {
+        "horizon_days": p.horizon_days,
+        "start_value_usd": round(p.start_value_usd, 2),
+        "bad_case_usd": {"now": round(p.baseline.bad_case_usd), "with_plan": round(p.with_plan.bad_case_usd)},
+        "chance_of_losing_10pct": {"now": round(p.baseline.prob_loss_10pct, 3),
+                                   "with_plan": round(p.with_plan.prob_loss_10pct, 3)},
+        "better_bad_case_usd": round(p.gain_usd),
+        "cost_usd": round(p.cost_usd, 2),
+        "pays_back_usd": round(p.payout_usd, 2),
+        "upside_kept": round(p.upside_kept, 3),
+        "steps": [
+            {
+                "rank": s.rank, "kind": s.kind, "title": s.title, "caption": s.caption, "market_id": s.market_id,
+                "symbols": s.symbols, "better_bad_case_usd": round(s.gain_usd), "cost_usd": round(s.cost_usd, 2),
+                "pays_usd": None if s.payout_usd is None else round(s.payout_usd, 2),
+                "side": s.quote.side if s.quote else None, "venue": s.venue,
+                "trade": s.trade.model_dump() if s.trade else None,
+            }
+            for s in p.steps
+        ],
+        "note": "Nothing trades without the user's signature; review a step in Sidereon to get an unsigned transaction.",
+    }
+
+
+async def list_autopilot_rules(container: Any, session: str, args: dict[str, Any]) -> dict[str, Any]:
+    rules = await container.autopilot.list_rules(session)
+    return {"rules": [{"id": r.id, "enabled": r.enabled, "label": r.label, "does": r.action_label,
+                       "now": r.status, "trigger": r.trigger.model_dump()} for r in rules]}
+
+
+V3_TOOLS = [
+    Tool(
+        name="get_plan",
+        description=("Sidereon's plan for the portfolio: up to 3 ranked steps (protection via prediction-market "
+                     "outcome tokens, or a trim into USDC) with how much each improves the bad case (1-in-20 "
+                     "outcome over the horizon), what it costs and what it pays back. Read-only."),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "horizon_days": {"type": "integer", "description": "Horizon in days (1-365, default 90)."},
+                "coverage": {"type": "number", "description": "Share of each event's swing to cover (0.05-1, "
+                                                              "default 0.5)."},
+            },
+            "additionalProperties": False,
+        },
+        handler=get_plan,
+    ),
+    Tool(
+        name="list_autopilot_rules",
+        description=("The user's Autopilot rules (e.g. 'Recession odds > 40% -> prepare cover + notify', weekly "
+                     "check-up) with their live reading. Autopilot only notifies and prepares quotes; it never trades."),
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        handler=list_autopilot_rules,
+    ),
+]
+V3_REGISTRY = {t.name: t for t in V3_TOOLS}
+MCP_V3_TOOLS: list[types.Tool] = [
+    types.Tool(
+        name=t.name,
+        title=t.name.replace("_", " ").capitalize(),
+        description=t.description,
+        input_schema=_mcp_schema(t.input_schema),
+        annotations=types.ToolAnnotations(read_only_hint=t.read_only, open_world_hint=True),
+    )
+    for t in V3_TOOLS
+]
+
+
+async def _run_v3_tool(container: Any, session: str, name: str, args: dict[str, Any]) -> tuple[Any, bool]:
+    tool = V3_REGISTRY[name]
+    problem = validate_args(tool, args)
+    if problem:
+        return {"error": problem}, True
+    try:
+        return await tool.handler(container, session, args), False
+    except (KeyError, ValueError, LookupError) as exc:
+        return {"error": str(exc)}, True
+    except Exception as exc:
+        log.exception("tool %s failed", name)
+        return {"error": f"{name} failed: {type(exc).__name__}"}, True

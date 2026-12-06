@@ -54,7 +54,7 @@ export function FinalCta() {
       ref={ref}
       aria-label="Get started"
       className={cn(
-        'relative isolate flex min-h-[600px] flex-col items-center justify-center gap-6 overflow-hidden rounded-t-[20px] bg-[#1a140e] px-5 py-28 text-center lg:min-h-[760px]',
+        'relative isolate flex min-h-[600px] flex-col items-center justify-center gap-6 overflow-hidden bg-[#1a140e] px-5 py-28 text-center lg:min-h-[760px]',
         !near && 'lp-paused',
       )}
     >

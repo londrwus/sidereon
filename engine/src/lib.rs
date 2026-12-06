@@ -39,13 +39,21 @@ mod python {
         d.set_item("prob_loss_10pct", out.prob_loss_10pct)?;
         d.set_item("prob_gain", out.prob_gain)?;
         d.set_item("event_cvar_share", out.event_cvar_share.clone())?;
+        let opt = |x: f64| if x.is_nan() { None } else { Some(x) };
+        d.set_item("certainty_equivalent", opt(out.certainty_equivalent))?;
+        d.set_item("prob_drawdown_20", opt(out.prob_drawdown_20))?;
+        d.set_item("drawdown_p95", opt(out.drawdown_p95))?;
+        d.set_item("drawdown_median", opt(out.drawdown_median))?;
+        d.set_item("prob_recover", out.prob_recover)?;
         d.set_item("elapsed_ms", out.elapsed_ms)?;
         Ok(d)
     }
 
-    /// Monte Carlo jump-diffusion simulation of a portfolio's terminal value.
+    /// Monte Carlo jump-diffusion simulation of a portfolio's terminal value, plus the CRRA certainty equivalent
+    /// (`gamma` > 0; 0 = None) and Brownian-bridge drawdown metrics.
     #[pyfunction]
-    #[pyo3(signature = (values, mu, cov, event_probs, event_deltas, event_corr, horizon_days, paths, seed, student_t_df))]
+    #[pyo3(signature = (values, mu, cov, event_probs, event_deltas, event_corr, horizon_days, paths, seed, student_t_df,
+                        gamma=0.0, event_corr_vec=None))]
     #[allow(clippy::too_many_arguments)]
     fn simulate<'py>(
         py: Python<'py>,
@@ -59,6 +67,8 @@ mod python {
         paths: i64,
         seed: &Bound<'py, PyAny>,
         student_t_df: f64,
+        gamma: f64,
+        event_corr_vec: Option<Vec<f64>>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let seed: u64 = seed
             .extract()
@@ -70,10 +80,12 @@ mod python {
             event_probs,
             event_deltas,
             event_corr,
+            event_corr_vec,
             horizon_days,
             paths,
             seed,
             student_t_df,
+            gamma,
         };
         let out = py.detach(|| sim::simulate(&inputs)).map_err(PyValueError::new_err)?;
         output_to_dict(py, &out)

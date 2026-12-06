@@ -256,7 +256,7 @@ class PortfolioHistoryImpl:
     async def _market(self, ident: str, spec: RangeSpec) -> Series:
         market_id, _, idx = ident.rpartition(":")
         index = getattr(self.c, "market_index", None)
-        if index is None or not market_id.startswith(("polymarket:", "kalshi:")):
+        if index is None or not market_id.startswith(("polymarket:", "kalshi:", "world:")):
             return []
         pts = await index.history(market_id, spec.market_interval)
         flip = idx not in ("", "0")

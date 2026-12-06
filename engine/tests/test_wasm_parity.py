@@ -22,7 +22,8 @@ ARGS = ("values", "mu", "cov", "event_probs", "event_deltas", "event_corr", "hor
         "student_t_df")
 
 SIMULATION_FIELDS = {"horizon_days", "paths", "start_value_usd", "percentiles", "histogram", "expected_usd", "var95_usd",
-                     "cvar95_usd", "prob_loss_10pct", "prob_gain", "event_contributions", "engine", "elapsed_ms"}
+                     "cvar95_usd", "prob_loss_10pct", "prob_gain", "event_contributions", "engine", "elapsed_ms",
+                     "certainty_equivalent", "prob_drawdown_20", "drawdown_p95", "drawdown_median", "prob_recover"}
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None or not (PKG / "sidereon_engine_bg.wasm").exists(),
                                 reason="needs node and the built wasm package (engine/build_wasm.sh)")
@@ -68,8 +69,11 @@ def test_wasm_matches_native(tmp_path):
             assert _close(raw[key], native[key], start), key
         # path counts: identical streams give identical counts (allow one path of libm noise on a threshold)
         n = case["paths"]
-        for key in ("prob_loss_10pct", "prob_gain"):
+        for key in ("prob_loss_10pct", "prob_gain", "prob_recover", "prob_drawdown_20"):
             assert abs(raw[key] - native[key]) <= 1.0 / n + 1e-15, key
+        for key in ("drawdown_p95", "drawdown_median"):
+            assert abs(raw[key] - native[key]) <= 1e-9, key
+        assert raw["certainty_equivalent"] is None and native["certainty_equivalent"] is None
         assert len(raw["event_cvar_share"]) == len(native["event_cvar_share"])
         for a, b in zip(raw["event_cvar_share"], native["event_cvar_share"]):
             assert abs(a - b) <= 1e-6
@@ -91,3 +95,54 @@ def test_wasm_simulation_shape(tmp_path):
     native = se.simulate(*(case[k] for k in ARGS))
     assert sim["var95_usd"] == pytest.approx(round(native["var95"], 2), abs=0.011)
     assert sim["percentiles"]["p50"] == pytest.approx(round(native["percentiles"]["p50"], 2), abs=0.011)
+    assert sim["certainty_equivalent"] is None
+    assert sim["drawdown_p95"] == pytest.approx(native["drawdown_p95"], abs=1e-4)
+
+
+def test_wasm_gamma(tmp_path):
+    """`gamma` is accepted by simulate / simulateRaw and by simulateModel (model or what-if)."""
+    case = {**_cases()[0], "gamma": 2.5}
+    got = _run_wasm([case], tmp_path)[0]
+    native = se.simulate(*(case[k] for k in ARGS), gamma=2.5)
+    assert abs(got["raw"]["certainty_equivalent"] - native["certainty_equivalent"]) <= 1e-9 * sum(case["values"])
+    assert got["sim"]["certainty_equivalent"] == pytest.approx(native["certainty_equivalent"], abs=0.006)
+    model = {"values": [1000.0, 500.0], "mu": [0.05, 0.08], "vol": [0.2, 0.6], "corr": [[1.0, 0.3], [0.3, 1.0]],
+             "shrink": 0.1, "event_corr": 0.25, "events": [], "gamma": 2.0}
+    res = _run_wasm([{"model": model}, {"model": model, "what_if": {"gamma": 5.0}},
+                     {"model": {**model, "gamma": 0}}], tmp_path)
+    ce2, ce5 = res[0]["sim"]["certainty_equivalent"], res[1]["sim"]["certainty_equivalent"]
+    assert ce5 < ce2 < res[0]["sim"]["expected_usd"]
+    assert res[2]["sim"]["certainty_equivalent"] is None
+    assert res[0]["inputs"]["gamma"] == 2.0 and res[1]["inputs"]["gamma"] == 5.0
+
+
+def test_wasm_event_corr_vec_and_info_c(tmp_path):
+    """Per-event copula loadings (event_corr_vec) and the information-arrival exponent (info_c) match native."""
+    base = _cases()[0]
+    vec = [0.0, 0.05, 0.1, 0.2, 0.0, 0.3, 0.02, 0.25]
+    case = {**base, "event_corr_vec": vec}
+    got = _run_wasm([case], tmp_path)[0]["raw"]
+    native = se.simulate(*(base[k] for k in ARGS), event_corr_vec=vec)
+    same = se.simulate(*(base[k] for k in ARGS), event_corr_vec=[base["event_corr"]] * 8)
+    scalar = se.simulate(*(base[k] for k in ARGS))
+    start = sum(base["values"])
+    assert same["percentiles"] == scalar["percentiles"] and same["expected"] == scalar["expected"]
+    assert native["percentiles"] != scalar["percentiles"]
+    for k, v in native["percentiles"].items():
+        assert _close(got["percentiles"][k], v, start), k
+    model = {"values": [1000.0, 500.0], "mu": [0.05, 0.08], "vol": [0.2, 0.6], "corr": [[1.0, 0.3], [0.3, 1.0]],
+             "shrink": 0.1, "event_corr": 0.25,
+             "events": [{"market_id": "a", "prob_market": 0.4, "prob": 0.4, "years_to_resolution": 1.0,
+                         "flip": False, "deltas": [-0.05, -0.1], "info_c": 0.5, "corr_loading": 0.1},
+                        {"market_id": "b", "prob_market": 0.3, "prob": 0.3, "years_to_resolution": 0.1,
+                         "flip": False, "deltas": [-0.02, 0.0], "corr_loading": 0.2}]}
+    plain = {**model, "events": [{k: v for k, v in e.items() if k not in ("info_c", "corr_loading")}
+                                 for e in model["events"]]}
+    res = _run_wasm([{"model": model}, {"model": plain}], tmp_path)
+    inp, inp0 = res[0]["inputs"], res[1]["inputs"]
+    assert inp["event_corr_vec"] == [0.1, 0.2] and "event_corr_vec" not in inp0
+    t = 90 / 365
+    f = 1 - (1 - t) ** 0.5
+    assert abs(inp["event_deltas"][0][0] - (-0.05 * f ** 0.5)) < 1e-12
+    assert abs(inp0["event_deltas"][0][0] - (-0.05 * t ** 0.5)) < 1e-12
+    assert inp["event_deltas"][1] == inp0["event_deltas"][1]

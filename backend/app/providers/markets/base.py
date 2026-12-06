@@ -58,7 +58,14 @@ def horizon_beta(days: float | None) -> float:
     return 0.25
 
 
-def adjust_probability(p: float, days: float | None, category: str | None = None) -> float:
+def adjust_probability(p: float, days: float | None, category: str | None = None,
+                       spread: float | None = None) -> float:
+    """Fitted Tier B calibration when the model pack has it (scripts/fit_tier_b.py: a category|horizon cell that beat
+    the raw price on held-out markets, else the raw price), kept inside the quoted band p +- spread/2; without the
+    pack section, the hand-set horizon table below."""
+    fitted = _fitted_probability(p, days, category, spread)
+    if fitted is not None:
+        return fitted
     b = 1.0 + horizon_beta(days) + (0.05 if (category or "").lower() in ("politics", "elections") else 0.0)
     pc = clamp(p, *P_CLIP)
     z = b * math.log(pc / (1.0 - pc))
@@ -67,6 +74,21 @@ def adjust_probability(p: float, days: float | None, category: str | None = None
     if p <= P_CLIP[0] or p >= P_CLIP[1]:
         return clamp(p, 0.0, 1.0)
     return q
+
+
+def _fitted_probability(p: float, days: float | None, category: str | None, spread: float | None) -> float | None:
+    from app.services import quant  # lazy: quant imports numpy and the pack
+
+    pack = quant.get_pack()
+    if pack is None or not pack.has_calibration():
+        return None
+    if p <= P_CLIP[0] or p >= P_CLIP[1]:
+        return clamp(p, 0.0, 1.0)
+    bid = ask = None
+    if spread is not None and 0.0 < spread <= THIN_SPREAD:
+        bid, ask = clamp(p - spread / 2.0, 0.0, 1.0), clamp(p + spread / 2.0, 0.0, 1.0)
+    q = quant.calibrate(p, normalize_category(category), days, bid, ask, pack)
+    return p if q is None else q
 
 
 def kappa(vol_prior_7d_usd: float, spread: float | None, days: float | None) -> float:

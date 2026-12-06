@@ -12,6 +12,7 @@ import type {
   ChatEvent,
   ChatMessage,
   ConnectRequest,
+  DemoPersona,
   EventRisk,
   ExploreResult,
   ExploreSort,
@@ -21,6 +22,7 @@ import type {
   HedgeQuoteRequest,
   HedgeTx,
   HedgeTxRequest,
+  ShareLinks,
   ManualAccountRequest,
   Market,
   MarketCategory,
@@ -29,6 +31,7 @@ import type {
   Simulation,
   SimulationRequest,
   ValuePoint,
+  WorldStatus,
 } from './types'
 
 const BASE = '/api'
@@ -164,7 +167,9 @@ async function httpInner<T>(method: string, path: string, opts: ReqOpts = {}): P
         /* ignore */
       }
     }
-    const unavailable = res.status >= 500 || res.status === 404 || res.status === 405 || !type.includes('json')
+    // a 404 with its own detail is an answer ("no trim for this event"); FastAPI's bare "Not Found" means the route is missing
+    const missingRoute = res.status === 404 && (detail === 'Not Found' || detail === `${res.status} ${res.statusText}`)
+    const unavailable = res.status >= 500 || missingRoute || res.status === 405 || !type.includes('json')
     throw new ApiError(detail, res.status, unavailable)
   }
   if (!type.includes('json')) throw new ApiError('Unexpected response from backend.', res.status, true)
@@ -258,15 +263,15 @@ export const api = {
       (m) => m.getPortfolio(),
     ),
 
-  loadDemo: () =>
+  loadDemo: (persona: DemoPersona = 'maya') =>
     run(
       'portfolio',
       async () => {
-        const p = await http<Portfolio>('POST', '/portfolio/demo', { timeout: 30000 })
+        const p = await http<Portfolio>('POST', '/portfolio/demo', { query: { persona }, timeout: 30000 })
         mirrorLivePortfolio(p)
         return p
       },
-      (m) => m.loadDemo(),
+      (m) => m.loadDemo(persona),
     ),
 
   connect: (req: ConnectRequest) =>
@@ -339,11 +344,25 @@ export const api = {
   allocation: () =>
     run('allocation', () => http<AllocationSuggestion[]>('GET', '/risk/allocation', { timeout: 30000 }), (m) => m.allocation()),
 
-  hedgeQuote: (req: HedgeQuoteRequest) =>
-    run('hedge', () => http<HedgeQuote>('POST', '/hedge/quote', { body: req, timeout: 20000 }), (m) => m.hedgeQuote(req)),
+  // a quote leads to a real signature: mock numbers only when the whole backend is offline, never for one slow call
+  hedgeQuote: async (req: HedgeQuoteRequest) => {
+    if (useBackend.getState().mode === 'checking') await checkHealth()
+    if (useBackend.getState().mode === 'offline') return (await loadMock()).hedgeQuote(req)
+    return http<HedgeQuote>('POST', '/hedge/quote', { body: req, timeout: 30000 })
+  },
 
   hedgeTransaction: (req: HedgeTxRequest) =>
     run('hedge', () => http<HedgeTx>('POST', '/hedge/transaction', { body: req, timeout: 30000 }), (m) => m.hedgeTransaction(req)),
+
+  worldStatus: () =>
+    run(
+      'world',
+      () => http<WorldStatus>('GET', '/world/status'),
+      async (): Promise<WorldStatus> => ({ venue: 'world', enabled: false, trading: false, builder_fee: false, settlement_mint: '' }),
+    ),
+
+  /** Hands a wallet-signed World order to World's Lander (the API key stays on the server). */
+  worldSend: (transaction: string) => http<{ signature: string }>('POST', '/world/send', { body: { transaction }, timeout: 30000 }),
 
   belief: (req: BeliefRequest) =>
     run('ask', () => http<BeliefResult>('POST', '/ask/belief', { body: req, timeout: 30000 }), (m) => m.belief(req)),
@@ -351,6 +370,9 @@ export const api = {
   attest: (wallet?: string) => run('attest', () => http<Attestation>('POST', '/attest', { body: { wallet } }), (m) => m.attest(wallet)),
 
   brief: () => run('brief', () => http<Brief>('GET', '/brief', { timeout: 30000 }), (m) => m.brief()),
+
+  shareLinks: (marketId: string, side: 'yes' | 'no', amountUsd: number) =>
+    http<ShareLinks>('GET', `/actions/share/${encodeURIComponent(marketId)}?side=${side}&amount=${Math.max(5, Math.round(amountUsd))}`),
 }
 
 // ------------------------------------------------------------------------------------------------- chat (SSE)
@@ -512,3 +534,103 @@ export function searchMarketsBatch(queries: string[], limit = 8): Promise<Market
     (m) => Promise.all(queries.map((q) => m.searchMarkets(q, limit))),
   )
 }
+
+// ------------------------------------------------------------------------------------------- platform v3
+// docs/PLATFORM_V3.md "API contract". Offline (or against a backend without these routes) they fall back to the
+// in-browser mock, like every other endpoint. The forecast cone has no endpoint: app/hooks/useForecast.ts.
+
+type PlanResponse = import('./types').PlanResponse
+type AutopilotRule = import('./types').AutopilotRule
+type AutopilotRuleInput = import('./types').AutopilotRuleInput
+type AutopilotRunResult = import('./types').AutopilotRunResult
+type AppNotification = import('./types').AppNotification
+type MonitorChanges = import('./types').MonitorChanges
+
+export const v3Api = {
+  /** GET /api/plan: Sidereon's plan, 2-4 ranked steps with before/after metrics. */
+  plan: (q: { horizon_days?: number; coverage?: number } = {}) =>
+    run('plan', () => http<PlanResponse>('GET', '/plan', { query: q, timeout: 30000 }), (m) => m.plan(q)),
+
+  rules: () => run('autopilot', () => http<AutopilotRule[]>('GET', '/autopilot/rules'), (m) => m.listRules()),
+
+  createRule: (input: AutopilotRuleInput) =>
+    run('autopilot', () => http<AutopilotRule>('POST', '/autopilot/rules', { body: input }), (m) => m.createRule(input)),
+
+  updateRule: (id: string, patch: Partial<AutopilotRuleInput>) =>
+    run(
+      'autopilot',
+      () => http<AutopilotRule>('PATCH', `/autopilot/rules/${encodeURIComponent(id)}`, { body: patch }),
+      (m) => m.updateRule(id, patch),
+    ),
+
+  deleteRule: (id: string) =>
+    run('autopilot', () => http<{ ok: true }>('DELETE', `/autopilot/rules/${encodeURIComponent(id)}`), (m) => m.deleteRule(id)),
+
+  /** POST /api/autopilot/run: evaluate the enabled rules now (also done server-side on GET /notifications). */
+  runAutopilot: () =>
+    run('autopilot', () => http<AutopilotRunResult>('POST', '/autopilot/run', { timeout: 30000 }), (m) => m.runAutopilot()),
+
+  notifications: () => run('autopilot', () => http<AppNotification[]>('GET', '/notifications'), (m) => m.notifications()),
+
+  markRead: (ids?: string[]) =>
+    run('autopilot', () => http<{ ok: true }>('POST', '/notifications/read', { body: { ids: ids ?? null } }), (m) => m.markNotificationsRead(ids)),
+
+  /** v3:intel GET /api/monitor/changes: the forecast vs yesterday and the few things that moved it. */
+  changes: (q: { horizon_days?: number } = {}) =>
+    run('monitor', () => http<MonitorChanges>('GET', '/monitor/changes', { query: q, timeout: 30000 }), (m) => m.monitorChanges(q)),
+}
+
+// ------------------------------------------------------------------------------------------- on-chain coverage
+
+type CoverageResponse = import('./coverage').CoverageResponse
+
+export const coverageApi = {
+  /** GET /api/coverage: Jupiter Prediction + Phoenix positions of the session's Solana wallets (plus `wallet`). */
+  get: (q: { wallet?: string | null; fresh?: boolean } = {}) =>
+    run(
+      'coverage',
+      () => http<CoverageResponse>('GET', '/coverage', { query: { wallet: q.wallet ?? undefined, fresh: q.fresh ? 'true' : undefined }, timeout: 30000 }),
+      async () => (await import('./coverage')).OFFLINE_COVERAGE,
+    ),
+}
+
+// ------------------------------------------------------------------------------------------- Phoenix perps
+
+type PhoenixAccount = import('./types').PhoenixAccount
+type UnsignedTx = { transaction_b64: string; note: string }
+
+export const phoenixApi = {
+  /** GET /api/phoenix/account: trader account, free margin, wallet SOL/USDC, open positions (null offline). */
+  account: (wallet: string, fresh = false) =>
+    run(
+      'phoenix',
+      () => http<PhoenixAccount>('GET', '/phoenix/account', { query: { wallet, fresh: fresh ? 'true' : undefined }, timeout: 15000 }),
+      async () => null,
+    ),
+  /** Unsigned account-opening transaction; the wallet signs as fee payer, Phoenix co-signs on submit. */
+  register: (wallet: string) => http<UnsignedTx & { rent_sol: number }>('POST', '/phoenix/register', { body: { wallet }, timeout: 20000 }),
+  submitRegister: (wallet: string, transaction_b64: string) =>
+    http<{ signature: string }>('POST', '/phoenix/register/submit', { body: { wallet, transaction_b64 }, timeout: 30000 }),
+  deposit: (wallet: string, amount_usd: number) =>
+    http<UnsignedTx & { amount_usd: number }>('POST', '/phoenix/deposit', { body: { wallet, amount_usd }, timeout: 20000 }),
+  /** Brings the wallet's Phoenix positions into the portfolio (resyncs an already linked account). */
+  link: (wallet: string) => http<{ linked: string[] }>('POST', '/phoenix/link', { body: { wallet }, timeout: 30000 }),
+}
+
+// ------------------------------------------------------------------------------------------- for you
+// docs/ARCHITECTURE.md "For you": the portfolio's own lens (risk style from size, upside, prediction book, idle money).
+
+type ForYou = import('./types').ForYou
+type PortfolioProfile = import('./types').PortfolioProfile
+type StakeRequest = import('./types').StakeRequest
+type StakeTx = import('./types').StakeTx
+
+/** GET /api/foryou (cached 5 min per portfolio server-side). */
+export const getForYou = () => run('foryou', () => http<ForYou>('GET', '/foryou', { timeout: 30000 }), (m) => m.forYou())
+
+/** GET /api/profile: the risk style and focus order alone. */
+export const getProfile = () => run('foryou', () => http<PortfolioProfile>('GET', '/profile'), (m) => m.profile())
+
+/** POST /api/foryou/stake: an unsigned SOL -> JupSOL swap for the wallet to sign (null + note when it cannot be built). */
+export const stakeTx = (req: StakeRequest) =>
+  run('foryou', () => http<StakeTx>('POST', '/foryou/stake', { body: req, timeout: 30000 }), (m) => m.stakeTx(req))

@@ -8,6 +8,7 @@ import { compactUsd, pct, prob, VENUE_LABEL } from '@/lib/format'
 import type { EventRisk, ExploreResult, ExploreSort, Market, MarketCategory, PricePoint } from '@/lib/types'
 import { categoryImage } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { useWorldStatus } from '@/lib/world'
 import { AssetLogo } from '../components/v2/AssetLogo'
 import { MarketCard, type CardImpact } from '../components/v2/MarketCard'
 import {
@@ -42,7 +43,7 @@ const SORTS: { key: ExploreSort; label: string }[] = [
   { key: 'new', label: 'New' },
 ]
 type Tab = ExploreSort | 'holdings'
-type VenueFilter = 'all' | 'polymarket' | 'kalshi'
+type VenueFilter = 'all' | 'polymarket' | 'kalshi' | 'world'
 
 type ExposureWithLogo = EventRisk['exposures'][number] & { logo_url?: string | null }
 
@@ -53,6 +54,7 @@ function catLabel(c: MarketCategory) {
 function isVenue(m: Market, v: VenueFilter) {
   if (v === 'all') return true
   if (v === 'kalshi') return m.venue === 'kalshi' || m.venue === 'dflow'
+  if (v === 'world') return m.venue === 'world'
   return m.venue === 'polymarket' || m.venue === 'jupiter'
 }
 
@@ -258,7 +260,7 @@ function useCrossVenue(pool: Market[], enabled: boolean): { rows: CrossRow[]; sc
     if (!enabled) return []
     const all = new Map<string, Market>()
     for (const m of [...pool, ...extra]) all.set(m.id, m)
-    const polys = [...all.values()].filter((m) => !isKalshi(m))
+    const polys = [...all.values()].filter((m) => !isKalshi(m) && m.venue !== 'world')
     const kalshis = [...all.values()].filter(isKalshi)
     const out: CrossRow[] = []
     const used = new Set<string>()
@@ -529,6 +531,8 @@ function CrossVenueTable({ pool, armed }: { pool: Market[]; armed: boolean }) {
   const { rows, scanning } = useCrossVenue(deferredPool, enabled)
   const [all, setAll] = useState(false)
   const shown = all ? rows : rows.slice(0, 5)
+  // nothing to compare on screen: no card at all rather than a sentence explaining why
+  if (!rows.length && !scanning) return null
   return (
     <section className="rounded-xl border border-[#2A2724] bg-[#161514] p-5 md:p-6">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
@@ -692,6 +696,7 @@ export default function Markets() {
   const category = params.get('category') ?? ''
   const tab = (params.get('sort') as Tab | null) ?? 'trending'
   const [venue, setVenue] = useState<VenueFilter>('all')
+  const worldOn = useWorldStatus()?.enabled ?? false
   const [tradable, setTradable] = useState(false)
   const first = useFirstVisit('markets')
   const [t0] = useState(() => performance.now())
@@ -922,15 +927,15 @@ export default function Markets() {
     <div className="space-y-6 pb-10 md:space-y-8">
       <Arrive as="header" className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div className="space-y-2">
-          <h1 className="font-display text-[36px] leading-none text-text-light md:text-[40px]">Markets</h1>
+          <h1 className="font-display text-[36px] leading-none text-text-light md:text-[40px]">Explore</h1>
           <p className="flex flex-wrap items-center gap-x-2 text-[13.5px] text-text-dim">
             <span className="inline-flex items-center gap-1.5">
               <LiveDot live={mode === 'live'} />
-              {allTotal ? `${allTotal.toLocaleString('en-US')} live markets` : 'Live markets'} from Polymarket and Kalshi
+              {allTotal ? `${allTotal.toLocaleString('en-US')} live markets` : 'Live markets'} from {worldOn ? 'Polymarket, Kalshi and World' : 'Polymarket and Kalshi'}
             </span>
             {items.length > 0 && (
               <span>
-                · {tradableCount} of the {items.length} shown tradable on Solana via Jupiter
+                · {tradableCount} of {items.length} tradable on Solana
               </span>
             )}
           </p>
@@ -974,17 +979,23 @@ export default function Markets() {
           })}
         </nav>
         <div className="flex gap-1 pb-2 md:pb-3">
-          {(['all', 'polymarket', 'kalshi'] as const).map((v) => (
-            <button
-              key={v}
-              onClick={() => setVenue(v)}
-              className={cn('m-press relative inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] transition-colors duration-200', venue === v ? 'text-text-light' : 'text-text-dim hover:text-text-light')}
-            >
-              {venue === v && <motion.span layoutId="mk-venue" layoutDependency={venue} transition={PILL} className="absolute inset-0 rounded-lg bg-[#2A2724]" />}
-              {v !== 'all' && <VenueMark venue={v} size={16} className="relative" />}
-              <span className="relative">{v === 'all' ? 'All venues' : VENUE_LABEL[v]}</span>
-            </button>
-          ))}
+          {(['all', 'polymarket', 'kalshi', 'world'] as const).map((v) => {
+            const soon = v === 'world' && !worldOn
+            return (
+              <button
+                key={v}
+                onClick={() => setVenue(v)}
+                disabled={soon}
+                title={soon ? 'World odds on Solana are connecting soon' : undefined}
+                className={cn('m-press relative inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] transition-colors duration-200', venue === v ? 'text-text-light' : 'text-text-dim hover:text-text-light', soon && 'pointer-events-none opacity-55')}
+              >
+                {venue === v && <motion.span layoutId="mk-venue" layoutDependency={venue} transition={PILL} className="absolute inset-0 rounded-lg bg-[#2A2724]" />}
+                {v !== 'all' && <VenueMark venue={v} size={16} className="relative" />}
+                <span className="relative">{v === 'all' ? 'All venues' : VENUE_LABEL[v]}</span>
+                {soon && <span className="eyebrow relative text-[9px] text-gold">Soon</span>}
+              </button>
+            )
+          })}
         </div>
       </Arrive>
 

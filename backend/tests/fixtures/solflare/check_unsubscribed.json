@@ -1,0 +1,13 @@
+{
+  "data": {
+    "domain": "sidereon.app",
+    "providedPublicKey": null,
+    "account": {
+      "_id": "6620d4a1c3f0b2e5a1d0c9e8",
+      "name": "Sidereon",
+      "status": "active",
+      "type": "provider",
+      "logo": "https://sidereon.app/favicon.svg"
+    }
+  }
+}

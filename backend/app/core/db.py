@@ -62,6 +62,33 @@ CREATE TABLE IF NOT EXISTS meta (
     k TEXT PRIMARY KEY,
     v BLOB
 );
+
+-- platform v3: Autopilot rules and the notifications they produce (docs/PLATFORM_V3.md)
+CREATE TABLE IF NOT EXISTS autopilot_rules (
+    id              TEXT PRIMARY KEY,
+    session         TEXT NOT NULL,
+    trigger_json    TEXT NOT NULL,
+    actions_json    TEXT NOT NULL,
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    created_at      TEXT NOT NULL,
+    last_checked_at TEXT,
+    last_fired_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_autopilot_rules_session ON autopilot_rules(session);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id          TEXT PRIMARY KEY,
+    session     TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    rule_id     TEXT,
+    title       TEXT NOT NULL,
+    caption     TEXT NOT NULL DEFAULT '',
+    image       TEXT,
+    action_json TEXT,
+    created_at  TEXT NOT NULL,
+    read        INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_notifications_session ON notifications(session, created_at);
 """
 
 
@@ -156,6 +183,8 @@ class Database:
         self._reseal_legacy_secrets()
         self.accounts = AccountRepository(self)
         self.holdings = HoldingRepository(self)
+        self.autopilot = AutopilotRuleRepository(self)
+        self.notifications = NotificationRepository(self)
 
     def _migrate(self) -> None:
         """Additive column migrations for databases created by older builds."""
@@ -320,6 +349,122 @@ class HoldingRepository:
             return
         with self.db.transaction() as c:
             c.executemany("UPDATE holdings SET price_usd=?, value_usd=?, change_24h_pct=? WHERE id=?", updates)
+
+
+# ------------------------------------------------------------------------------------------------ platform v3
+@dataclass
+class RuleRow:
+    id: str
+    session: str
+    trigger_json: str
+    actions_json: str
+    enabled: bool = True
+    created_at: str = field(default_factory=_now_iso)
+    last_checked_at: str | None = None
+    last_fired_at: str | None = None
+
+
+@dataclass
+class NotificationRow:
+    id: str
+    session: str
+    kind: str
+    title: str
+    caption: str = ""
+    rule_id: str | None = None
+    image: str | None = None
+    action_json: str | None = None
+    created_at: str = field(default_factory=_now_iso)
+    read: bool = False
+
+
+_RULE_COLS = [f for f in RuleRow.__dataclass_fields__]
+_NOTIF_COLS = [f for f in NotificationRow.__dataclass_fields__]
+
+
+def _rule(row: sqlite3.Row) -> RuleRow:
+    d = dict(row)
+    d["enabled"] = bool(d.get("enabled"))
+    return RuleRow(**{k: d[k] for k in _RULE_COLS})
+
+
+def _notification(row: sqlite3.Row) -> NotificationRow:
+    d = dict(row)
+    d["read"] = bool(d.get("read"))
+    return NotificationRow(**{k: d[k] for k in _NOTIF_COLS})
+
+
+class AutopilotRuleRepository:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    def add(self, rule: RuleRow) -> RuleRow:
+        vals = [getattr(rule, c) for c in _RULE_COLS]
+        vals[_RULE_COLS.index("enabled")] = int(rule.enabled)
+        self.db.execute(
+            f"INSERT INTO autopilot_rules ({','.join(_RULE_COLS)}) VALUES ({','.join('?' * len(_RULE_COLS))})", vals
+        )
+        return rule
+
+    def get(self, session: str, rule_id: str) -> RuleRow | None:
+        rows = self.db.execute("SELECT * FROM autopilot_rules WHERE session=? AND id=?", (session, rule_id))
+        return _rule(rows[0]) if rows else None
+
+    def list(self, session: str) -> list[RuleRow]:
+        rows = self.db.execute("SELECT * FROM autopilot_rules WHERE session=? ORDER BY created_at, id", (session,))
+        return [_rule(r) for r in rows]
+
+    def count(self, session: str) -> int:
+        return int(self.db.execute("SELECT COUNT(*) FROM autopilot_rules WHERE session=?", (session,))[0][0])
+
+    def update(self, rule: RuleRow) -> None:
+        self.db.execute(
+            "UPDATE autopilot_rules SET trigger_json=?, actions_json=?, enabled=?, last_checked_at=?, last_fired_at=? "
+            "WHERE session=? AND id=?",
+            (rule.trigger_json, rule.actions_json, int(rule.enabled), rule.last_checked_at, rule.last_fired_at,
+             rule.session, rule.id),
+        )
+
+    def delete(self, session: str, rule_id: str) -> bool:
+        with self.db.transaction() as c:
+            return c.execute("DELETE FROM autopilot_rules WHERE session=? AND id=?", (session, rule_id)).rowcount > 0
+
+
+class NotificationRepository:
+    KEEP = 100  # newest notifications kept per session
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    def add_many(self, rows: list[NotificationRow]) -> None:
+        if not rows:
+            return
+        sql = f"INSERT INTO notifications ({','.join(_NOTIF_COLS)}) VALUES ({','.join('?' * len(_NOTIF_COLS))})"
+        with self.db.transaction() as c:
+            c.executemany(sql, [[int(v) if k == "read" else v for k, v in ((k, getattr(n, k)) for k in _NOTIF_COLS)]
+                                for n in rows])
+            c.execute(
+                "DELETE FROM notifications WHERE session=? AND id NOT IN (SELECT id FROM notifications WHERE session=? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT ?)",
+                (rows[0].session, rows[0].session, self.KEEP),
+            )
+
+    def list(self, session: str, limit: int = 30) -> list[NotificationRow]:
+        rows = self.db.execute(
+            "SELECT * FROM notifications WHERE session=? ORDER BY created_at DESC, rowid DESC LIMIT ?", (session, limit)
+        )
+        return [_notification(r) for r in rows]
+
+    def mark_read(self, session: str, ids: list[str] | None) -> int:
+        if ids is None:
+            return len(self.db.execute("UPDATE notifications SET read=1 WHERE session=? AND read=0 RETURNING id",
+                                       (session,)))
+        if not ids:
+            return 0
+        marks = ",".join("?" * len(ids))
+        return len(self.db.execute(
+            f"UPDATE notifications SET read=1 WHERE session=? AND id IN ({marks}) RETURNING id", (session, *ids)
+        ))
 
 
 _db: Database | None = None

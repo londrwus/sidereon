@@ -221,7 +221,7 @@ def test_simulated_default_hedge_is_the_quoted_hedge():
     hedges = run(c.risk._default_hedges("s", a))
     assert hedges
     for hg in hedges:
-        q = run(c.hedge.quote("s", HedgeQuoteRequest(market_id=hg["market_id"], coverage=0.5)))
+        q = run(c.hedge.quote("s", HedgeQuoteRequest(market_id=hg["market_id"])))  # automatic size, like the sim
         assert q.side == hg["side"]
         assert q.shares == pytest.approx(hg["shares"], abs=0.011)
         assert q.price == pytest.approx(hg["price"], abs=1e-4)

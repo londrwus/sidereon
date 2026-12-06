@@ -26,6 +26,7 @@ from typing import Any
 import yaml
 
 from app.domain.models import Holding, Market
+from app.providers.prices.xstocks import xstock_underlying
 from app.services.market_quality import is_live, liquidity_score
 
 log = logging.getLogger(__name__)
@@ -208,6 +209,10 @@ class FactorGraph:
         if row is None and "." in sym:
             sym = sym.split(".")[0]
             row = self.tickers.get(sym)
+        if row is None and holding.asset_class in ("equity", "etf") and len(sym) > 2 and sym.endswith("X"):
+            base = xstock_underlying(holding.symbol) or sym[:-1]  # xStock on Solana (NVDAx): the share itself
+            if base in self.tickers:
+                sym, row = base, self.tickers[base]
         known = row is not None
         row = row or {}
         cls_name = str(row.get("class") or holding.asset_class or "other")

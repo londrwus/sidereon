@@ -59,8 +59,9 @@ def solve_min_cvar(r: np.ndarray, w0: np.ndarray, turnover: float = TURNOVER, w_
     a_ub = sparse.vstack([scen, t_up, t_dn, turn, ret]).tocsr()
     b_ub = np.concatenate([np.zeros(s), w0, -w0, [turnover], [-(mean_r @ w0 - eps)]])
     a_eq = sparse.hstack([sparse.csr_matrix(np.ones((1, n))), sparse.csr_matrix((1, 1 + s + n))]).tocsr()
-    # retail-sized moves: never cut a position by more than half in one suggestion
-    bounds = ([(0.5 * float(x), max(w_max, float(x))) for x in w0] + [(None, None)] + [(0.0, None)] * s
+    # retail-sized moves: never cut a position by more than half in one suggestion; perp shorts (w < 0) stay put
+    bounds = ([(float(x), float(x)) if x < 0 else (0.5 * float(x), max(w_max, float(x))) for x in w0]
+              + [(None, None)] + [(0.0, None)] * s
               + [(0.0, None)] * n)
     try:
         res = linprog(c, A_ub=a_ub, b_ub=b_ub, A_eq=a_eq, b_eq=[1.0], bounds=bounds, method="highs")
@@ -70,7 +71,7 @@ def solve_min_cvar(r: np.ndarray, w0: np.ndarray, turnover: float = TURNOVER, w_
     if not res.success:
         log.info("CVaR LP not solved: %s", res.message)
         return None
-    return np.clip(res.x[:n], 0.0, None)
+    return np.where(w0 < 0, w0, np.clip(res.x[:n], 0.0, None))
 
 
 def _pct(x: float) -> str:
@@ -103,7 +104,8 @@ class AllocationAdvisor:
         events = inp.pop("events")
         r_all = await asyncio.to_thread(self.risk.engine.scenarios, inp["values"], inp["mu"], inp["cov"],
                                         inp["event_probs"], inp["event_deltas"], inp["event_corr"], HORIZON,
-                                        SCENARIOS, 11, 5.0)
+                                        SCENARIOS, 11, 5.0,
+                                        event_corr_vec=inp.get("event_corr_vec"))
         r_all = r_all - 1.0
         n = len(holdings)
         r = r_all[:, :n]

@@ -15,6 +15,7 @@ import httpx
 
 from app.core.cache import get_cache
 from app.providers.prices.base import BROWSER_UA, split_key
+from app.providers.prices.xstocks import xstock_underlying
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +77,8 @@ class LogoResolver:
         scheme, ident = split_key(price_key or "")
         if scheme == "usd":
             return None
+        if cls in ("equity", "etf") and (under := xstock_underlying(symbol)):
+            return await self._stock(under)  # xStock (NVDAx): the share's own logo
         if cls in ("crypto", "stablecoin") or scheme in ("cg", "jup"):
             return await self._crypto(symbol, ident if scheme == "cg" else None)
         if scheme == "yahoo":

@@ -1,6 +1,8 @@
 """Response models for the first-paint overview and the in-browser simulation model (GET /overview, /risk/model)."""
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel
 
 from app.domain.models import EventRisk, Portfolio, PortfolioPoint, Simulation
@@ -58,6 +60,9 @@ class RiskModel(BaseModel):
     corr: list[list[float]]
     events: list[ModelEvent]
     inputs: SimInputs
+    # fitted-model details: vol_source / vol_now / vol_long_run / history_weeks per asset, vol_by_horizon and
+    # t_df_by_horizon for the model horizons (vol and student_t_df above hold for horizon_days), gamma
+    quant: dict[str, Any] | None = None
 
 
 class Overview(BaseModel):

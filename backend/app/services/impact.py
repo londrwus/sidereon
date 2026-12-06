@@ -9,6 +9,9 @@ Estimators, combined precision-weighted on the return scale:
                      s = vol * sqrt(T) and P(YES) = p, Delta = E[e^X | top p] - E[e^X | bottom 1-p]
                        = Phi(a + s)/Phi(a) - (1 - Phi(a + s))/(1 - Phi(a)),  a = Phi^-1(p)
                      other holdings get link * Delta_underlying * vol_i / vol_underlying (a regression beta)
+  (F) fitted factor route   Delta = polarity x sum_f beta_f shock_f: shocks fitted on resolved markets per factors.yaml
+                     factor (model pack event_factor_shocks), betas the holding's live shrunk betas (services/quant.py);
+                     blended into (A) by precision, so it dominates when the data are strong and the prior when not
   (D) LLM            optional, batched, cached 6 h: sign + magnitude + confidence; trusted for sign more than size
 Blend (same sign): precision-weighted on log |Delta| (relative errors), so neither the smaller nor the larger estimate
 wins by construction; opposite signs fall back to the more confident reading, shrunk.
@@ -31,6 +34,7 @@ from typing import Any
 
 from app.core.cache import cached, get_cache
 from app.domain.models import Market
+from app.services import quant
 from app.services.matching import (
     FactorGraph,
     MarketMatch,
@@ -51,6 +55,11 @@ LLM_TIMEOUT = 9.0
 LLM_RETRY_S = 300.0  # a pair whose batch failed is not retried (or waited on) for 5 minutes
 LOG_SD_PRIOR = 0.75  # relative error of a factor prior (about x2 either way)
 LOG_SD_LLM = 0.6  # relative error of an LLM magnitude at confidence 1 (scaled by 1/sqrt(confidence))
+DATA_MIN_Z = 2.0  # a fitted shock moves the estimate only when it is at least 2 standard errors from zero
+DATA_MODEL_REL = 0.5  # model error of the fitted route on top of its sampling error (quant/01 6.5: >= 50% of |Delta|)
+CONTESTED = 0.25  # a significant fitted shock of the opposite sign shrinks the prior, at most to this share
+DATA_CONF = 0.85  # confidence the estimate approaches as the fitted route takes the weight
+MENTIONED_SE_MULT = 2.0  # the fitted route has no single-name term: weaker for a company the question names
 _background: set[asyncio.Task] = set()
 
 
@@ -63,6 +72,7 @@ class DeltaEstimate:
     source: str  # factor | price_level | lexicon | llm | blend | none
     mechanical: bool = False
     polarity_conf: float = 0.0
+    data_weight: float = 0.0  # share of the Delta set by the fitted factor route (0 = priors only)
 
 
 def years_to(m: Market, floor_days: float = 7.0, cap_days: float = 365.0) -> float:
@@ -82,6 +92,30 @@ def price_level_gap(p: float, s: float) -> float:
     up = _N.cdf(a + s) / _N.cdf(a)
     down = (1.0 - _N.cdf(a + s)) / (1.0 - _N.cdf(a))
     return up - down
+
+
+def combine_factor_route(prior: float, mean: float, se: float) -> tuple[float, float]:
+    """(Delta, weight of the fitted route): precision blend of the factor prior and the fitted route.
+
+    The route counts only when significant (|mean| >= DATA_MIN_Z se); its total error adds model error
+    DATA_MODEL_REL |mean|. Same sign: blend on log |Delta| (constant relative errors, like the LLM blend), prior sd
+    LOG_SD_PRIOR. Opposite sign: the route never flips the prior's economic sign (the LLM view keeps sign sanity);
+    it shrinks the prior by its precision share, to at most CONTESTED of it. No prior sign: the route alone."""
+    se = max(se, 1e-9)
+    if abs(mean) < DATA_MIN_Z * se:
+        return prior, 0.0
+    if abs(prior) < 1e-12:
+        return mean, 1.0
+    se_tot = math.hypot(se, DATA_MODEL_REL * mean)
+    if math.copysign(1, mean) == math.copysign(1, prior):
+        w_a = 1.0 / LOG_SD_PRIOR**2
+        w_d = (abs(mean) / se_tot) ** 2
+        log_mag = (w_a * math.log(abs(prior)) + w_d * math.log(abs(mean))) / (w_a + w_d)
+        return math.copysign(math.exp(log_mag), prior), w_d / (w_a + w_d)
+    w_a = 1.0 / (LOG_SD_PRIOR * abs(prior)) ** 2
+    w_d = 1.0 / se_tot**2
+    w = w_d / (w_a + w_d)
+    return prior * max(1.0 - w, CONTESTED), w
 
 
 def clamp_delta(delta: float, prof: TickerProfile, market: Market, mechanical: bool = False) -> float:
@@ -117,14 +151,38 @@ class PriorModel:
         price_like = f.kind == "price_level" or (f.kind == "company" and self._price_like(market))
         if price_like and f.underlying:
             return self._price_level(market, prof, factor_id, pol, pconf)
-        sens = self.g.sensitivity(factor_id, prof, mentioned) * self.g.scale(factor_id, market.question)
-        if pol == 0 or abs(sens) < 1e-9:
+        scale = self.g.scale(factor_id, market.question)
+        sens = self.g.sensitivity(factor_id, prof, mentioned) * scale
+        route = self._fitted(factor_id, f.kind, pol, prof, mentioned, scale)
+        raw, w = sens * pol, 0.0
+        if route is not None and pol != 0:
+            raw, w = combine_factor_route(raw, route.delta, route.se)
+        if pol == 0 or abs(raw) < 1e-9:
             return DeltaEstimate(0.0, 0.0, factor_id, f"Direction unclear for {f.label.lower()}.", "none")
-        delta = clamp_delta(sens * pol, prof, market)
+        delta = clamp_delta(raw, prof, market)
         conf = fconf * (0.5 + 0.5 * pconf) * (0.9 if prof.known else 0.7)
+        conf += w * max(DATA_CONF - conf, 0.0)
         move = "gains" if delta > 0 else "loses"
         rationale = f"{prof.name} {move} if YES: {f.mechanism(pol)}."  # the factor id travels separately
-        return DeltaEstimate(delta, round(conf, 3), factor_id, rationale, "factor", False, pconf)
+        if w >= 0.5 and route is not None and route.n_markets > 0:
+            rationale += f" Size checked against {route.n_markets} past markets."
+        return DeltaEstimate(delta, round(conf, 3), factor_id, rationale, "factor", False, pconf, round(w, 3))
+
+    @staticmethod
+    def _fitted(factor_id: str, kind: str, pol: int, prof: TickerProfile, mentioned: bool,
+                scale: float) -> quant.FactorRoute | None:
+        """Estimator (F) for macro factors (company factors are idiosyncratic: no fitted market-wide shock)."""
+        if kind == "company" or pol == 0:
+            return None
+        try:
+            r = quant.factor_route(factor_id, pol, prof)
+        except Exception:
+            log.debug("fitted impact route failed", exc_info=True)
+            return None
+        if r is None:
+            return None
+        se = r.se * (MENTIONED_SE_MULT if mentioned else 1.0)
+        return quant.FactorRoute(r.delta * scale, se * abs(scale), r.n_markets)
 
     def _price_like(self, market: Market) -> bool:
         from app.services.matching import _PRICE_EXCLUDE, _PRICE_PATTERN

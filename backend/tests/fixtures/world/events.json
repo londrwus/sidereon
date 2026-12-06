@@ -1,0 +1,152 @@
+{
+  "cursor": null,
+  "events": [
+    {
+      "ticker": "WXFIFAWCM26-26JUN15ESPFRA",
+      "seriesTicker": "WXFIFAWCM26",
+      "title": "Spain vs France",
+      "subtitle": "FIFA World Cup 2026, Group stage",
+      "imageUrl": "https://img.world.xyz/fifa/esp-fra.png",
+      "category": "sports",
+      "tags": ["soccer", "world-cup"],
+      "mutuallyExclusive": true,
+      "metadata": {"format": "match-result"},
+      "volume": 250000, "volumeFp": "250000.000000", "volume24h": 40000, "volume24hFp": "40000.000000",
+      "openInterest": 90000, "openInterestFp": "90000.000000", "liquidity": 120000,
+      "strikeDate": 4102444800,
+      "markets": [
+        {
+          "ticker": "WXFIFAWCM26-26JUN15ESPFRA-ESP",
+          "eventTicker": "WXFIFAWCM26-26JUN15ESPFRA",
+          "marketType": "binary",
+          "title": "Spain vs France",
+          "subtitle": "",
+          "yesSubTitle": "Spain",
+          "noSubTitle": "Not Spain",
+          "metadata": {},
+          "disputeWindowSeconds": 7200,
+          "openTime": 1764000000,
+          "closeTime": 4102444800,
+          "expirationTime": 4102452000,
+          "updatedAt": 1765000000,
+          "status": "active",
+          "volume": 120000, "volumeFp": "120000.000000", "volume24hFp": "21000.000000",
+          "openInterest": 50000, "openInterestFp": "50000.000000",
+          "tradesTotal": 812, "trades24h": 90, "uniqueTraders": 300,
+          "result": "",
+          "fractionalTradingEnabled": true,
+          "canCloseEarly": false,
+          "yesBid": "0.41", "yesAsk": "0.43", "noBid": "0.57", "noAsk": "0.59",
+          "rulesPrimary": {"template": "Resolves YES if {team} wins the match kicking off at {kickoff}.",
+                           "tokens": {"team": {"type": "string", "value": "Spain"},
+                                      "kickoff": {"type": "timestamp", "value": 1781550000}}},
+          "rulesSecondary": {"template": "", "tokens": {}},
+          "accounts": {
+            "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH": {
+              "marketLedger": "LedgerEsp1111111111111111111111111111111111",
+              "yesMint": "EspYes11111111111111111111111111111111111111",
+              "noMint": "EspNo111111111111111111111111111111111111111",
+              "isInitialized": true,
+              "redemptionStatus": null,
+              "scalarOutcomePct": null
+            }
+          }
+        },
+        {
+          "ticker": "WXFIFAWCM26-26JUN15ESPFRA-FRA",
+          "eventTicker": "WXFIFAWCM26-26JUN15ESPFRA",
+          "marketType": "binary",
+          "title": "Spain vs France",
+          "subtitle": "",
+          "yesSubTitle": "France",
+          "noSubTitle": "Not France",
+          "metadata": {},
+          "disputeWindowSeconds": 7200,
+          "openTime": 1764000000,
+          "closeTime": 4102444800,
+          "expirationTime": 4102452000,
+          "updatedAt": 1765000000,
+          "status": "active",
+          "volume": 90000, "volumeFp": "90000.000000", "volume24hFp": "15000.000000",
+          "openInterest": 30000, "openInterestFp": "30000.000000",
+          "tradesTotal": 500, "trades24h": 70, "uniqueTraders": 220,
+          "result": "",
+          "fractionalTradingEnabled": true,
+          "canCloseEarly": false,
+          "yesBid": null, "yesAsk": null, "noBid": "0.64", "noAsk": "0.66",
+          "rulesPrimary": {"template": "Resolves YES if France wins.", "tokens": {}},
+          "rulesSecondary": {"template": "", "tokens": {}},
+          "accounts": {
+            "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH": {
+              "marketLedger": "LedgerFra1111111111111111111111111111111111",
+              "yesMint": "FraYes11111111111111111111111111111111111111",
+              "noMint": "FraNo111111111111111111111111111111111111111",
+              "isInitialized": true
+            }
+          }
+        },
+        {
+          "ticker": "WXFIFAWCM26-26JUN15ESPFRA-TIE",
+          "eventTicker": "WXFIFAWCM26-26JUN15ESPFRA",
+          "marketType": "binary",
+          "title": "Spain vs France",
+          "subtitle": "",
+          "yesSubTitle": "Draw",
+          "noSubTitle": "No draw",
+          "metadata": {},
+          "disputeWindowSeconds": 7200,
+          "openTime": 1764000000,
+          "closeTime": 4102444800,
+          "expirationTime": 4102452000,
+          "updatedAt": 1765000000,
+          "status": "inactive",
+          "volume": 0, "tradesTotal": 0, "trades24h": 0, "uniqueTraders": 0, "openInterest": 0,
+          "result": "", "fractionalTradingEnabled": true, "canCloseEarly": false,
+          "rulesPrimary": {"template": "", "tokens": {}}, "rulesSecondary": {"template": "", "tokens": {}},
+          "accounts": {}
+        }
+      ]
+    },
+    {
+      "ticker": "WXBTC15M-26DEC061215",
+      "seriesTicker": "WXBTC15M",
+      "title": "BTC Up or Down - 15 minutes",
+      "subtitle": "",
+      "category": "crypto",
+      "tags": ["bitcoin", "up-or-down", "15m"],
+      "mutuallyExclusive": false,
+      "metadata": {"feed_id_hex": "0x00"},
+      "markets": [
+        {
+          "ticker": "WXBTC15M-26DEC061215-UP",
+          "eventTicker": "WXBTC15M-26DEC061215",
+          "marketType": "binary",
+          "title": "BTC Up or Down - 15 minutes",
+          "subtitle": "",
+          "yesSubTitle": "Up",
+          "noSubTitle": "Down",
+          "metadata": {},
+          "disputeWindowSeconds": 0,
+          "openTime": 1765000000,
+          "closeTime": 0,
+          "expirationTime": 0,
+          "updatedAt": 1765000000,
+          "status": "active",
+          "volume": 5000, "volumeFp": "5000.000000", "volume24hFp": "5000.000000",
+          "openInterest": 1000, "tradesTotal": 40, "trades24h": 40, "uniqueTraders": 30,
+          "result": "", "fractionalTradingEnabled": true, "canCloseEarly": false,
+          "yesBid": "0.50", "yesAsk": "0.52", "noBid": "0.48", "noAsk": "0.50",
+          "rulesPrimary": {"template": "", "tokens": {}}, "rulesSecondary": {"template": "", "tokens": {}},
+          "accounts": {
+            "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH": {
+              "marketLedger": "LedgerBtc1111111111111111111111111111111111",
+              "yesMint": "BtcUp111111111111111111111111111111111111111",
+              "noMint": "BtcDn111111111111111111111111111111111111111",
+              "isInitialized": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

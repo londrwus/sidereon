@@ -69,7 +69,7 @@ export function simulateRaw(input) {
 
 /**
  * Typed-array entry point (no JSON conversion of the matrices): `cov` is N*N and `event_deltas` K*N, row-major.
- * Inputs are passed to the engine as given (no clamping); returns the raw output.
+ * Inputs are passed to the engine as given (no clamping); returns the raw output. `gamma` is optional (default 0).
  * @param {Float64Array | number[]} values
  * @param {Float64Array | number[]} mu
  * @param {Float64Array | number[]} cov
@@ -80,14 +80,16 @@ export function simulateRaw(input) {
  * @param {number} paths
  * @param {number} seed
  * @param {number} student_t_df
+ * @param {number | null} [gamma]
  * @returns {RawSimulation}
  */
-export function simulateTyped(values, mu, cov, event_probs, event_deltas, event_corr, horizon_days, paths, seed, student_t_df) {
+export function simulateTyped(values, mu, cov, event_probs, event_deltas, event_corr, horizon_days, paths, seed, student_t_df, gamma) {
     const val6 = +event_corr;
     const val7 = +horizon_days;
     const val8 = +paths;
     const val9 = +seed;
     const val10 = +student_t_df;
+    const val11 = +(isLikeNone(gamma) ? 0 : gamma);
     let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4;
     try {
         ptr0 = passArrayF64ToWasm0(values, wasm.__wbindgen_malloc);
@@ -108,7 +110,7 @@ export function simulateTyped(values, mu, cov, event_probs, event_deltas, event_
         if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 8, 8); }
         throw e;
     }
-    const ret = wasm.simulateTyped(ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, val6, val7, val8, val9, val10);
+    const ret = wasm.simulateTyped(ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, val6, val7, val8, val9, val10, !isLikeNone(gamma), val11);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }

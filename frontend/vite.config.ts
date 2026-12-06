@@ -50,12 +50,12 @@ function routePreload(): Plugin {
           const walletGraph = graph('/src/lib/wallet-runtime.tsx')
           for (const f of [...walletGraph.js, ...walletGraph.css]) shell.add(f)
           const warmKeys: Record<string, string> = {
-            portfolio: '/src/app/screens/Portfolio.tsx',
-            markets: '/src/app/screens/Markets.tsx',
-            marketDetail: '/src/app/screens/MarketDetail.tsx',
-            risk: '/src/app/screens/Risk.tsx',
+            today: '/src/app/screens/Today.tsx',
+            future: '/src/app/screens/Future.tsx',
+            protect: '/src/app/screens/Protect.tsx',
+            explore: '/src/app/screens/Markets.tsx',
+            exploreDetail: '/src/app/screens/MarketDetail.tsx',
             ask: '/src/app/screens/Ask.tsx',
-            hedges: '/src/app/screens/Hedges.tsx',
             accounts: '/src/app/screens/Accounts.tsx',
             developers: '/src/app/screens/Developers.tsx',
             palette: '/src/app/components/CommandPalette.tsx',
@@ -126,6 +126,6 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    proxy: { '/api': 'http://127.0.0.1:8000', '/mcp': 'http://127.0.0.1:8000' },
+    proxy: { '/api': 'http://127.0.0.1:8000', '/mcp': 'http://127.0.0.1:8000', '/actions.json': 'http://127.0.0.1:8000' },
   },
 })

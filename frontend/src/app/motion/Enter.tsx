@@ -2,6 +2,7 @@
 // again for the same element, so background refreshes (same keys) don't replay them.
 import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
+import { isBooting } from '../bootProgress'
 import { DUR, EASE, STAGGER, STAGGER_CAP } from './tokens'
 
 const played = new Set<string>()
@@ -13,7 +14,7 @@ const played = new Set<string>()
 export function useFirstVisit(key?: string) {
   const [first] = useState(() => !key || !played.has(key))
   useEffect(() => {
-    if (key) played.add(key)
+    if (key && !isBooting()) played.add(key)
   }, [key])
   return first
 }

@@ -15,7 +15,8 @@ backend/            Python 3.12, FastAPI, SQLite, Redis (optional, in-memory fal
                     logging, session
     domain/         pydantic models (the shapes below) — no I/O
     providers/      adapters to the outside world (one class per source, common interface)
-      markets/      polymarket.py, kalshi.py, dflow.py (Solana tokenized Kalshi), base.py
+      markets/      polymarket.py, kalshi.py, dflow.py (Solana tokenized Kalshi), world.py (World, Solana-native, WORLD_API_KEY),
+                    base.py
       portfolio/    connectors.py (contract + helpers), registry.py (build + catalog), trading212.py, ibkr_flex.py, alpaca.py,
                     tradier.py, etoro.py, solana_wallet.py, evm_wallet.py, bitcoin_wallet.py, exchanges.py (CCXT),
                     polymarket_positions.py, csv_import.py, manual.py, demo.py, base.py
@@ -65,7 +66,7 @@ type AssetClass = "equity" | "etf" | "crypto" | "stablecoin" | "cash" | "predict
 type Provider = "solana" | "trading212" | "ibkr" | "csv" | "coingecko" | "evm" | "manual" | "demo" | "polymarket"
   | "alpaca" | "tradier" | "etoro" | "bitcoin" | "binance" | "coinbase" | "kraken" | "okx" | "bybit";
 type CategoryKey = "politics" | "economy" | "crypto" | "tech" | "geopolitics" | "sports" | "culture" | "other";
-type Venue = "polymarket" | "kalshi" | "dflow" | "jupiter" | "phoenix";
+type Venue = "polymarket" | "kalshi" | "dflow" | "jupiter" | "phoenix" | "world";
 
 interface Account { id: string; provider: Provider; label: string; address?: string | null;
   status: "ok" | "error" | "syncing"; error?: string | null; last_synced: string /* ISO */; holdings_count: number; value_usd: number;
@@ -173,11 +174,17 @@ interface Attestation { snapshot_hash: string /* sha256 hex */; memo: string /* 
 | GET | /overview | `events=8` (1..30), `horizon_days=90`, `range=1M` | `{portfolio, events: EventRisk[], simulation: Simulation\|null, history: PortfolioPoint[], elapsed_ms}`: first paint in one round trip, never waits for the LLM |
 | GET | /risk/allocation | – | `AllocationSuggestion[]` |
 | POST | /hedge/quote | `{instrument="outcome"|"perp", market_id, coverage=0.5, budget_usd?}` | `HedgeQuote` |
-| POST | /hedge/transaction | `{instrument, market_id, side, shares, wallet}` | `{transaction_b64?: string, venue, note}` (unsigned; null when not executable) |
+| POST | /hedge/transaction | `{instrument, market_id, side, shares, wallet, venue?}` | `{transaction_b64?: string, venue, note}` (unsigned; null when not executable). `venue: "world"` = a World order: the wallet partially signs it, then POST /world/send |
+| GET | /world/status | – | `{venue: "world", enabled, trading, builder_fee, settlement_mint}` (enabled = WORLD_API_KEY set) |
+| POST | /world/send | `{transaction}` (base64, wallet-signed) | `{signature}`: forwarded to World's Lander; only orders this server built in the last 5 min |
 | POST | /ask/belief | `BeliefRequest` | `BeliefResult` |
 | POST | /chat | `{messages:[{role, content}]}` | SSE stream: `data: {"type":"text","delta":"..."}` / `{"type":"tool","name","input","result_preview"}` / `{"type":"done"}` |
 | POST | /attest | `{wallet?}` | `Attestation` |
 | GET | /brief | – | `{headline, bullets: string[], generated_by: "llm"|"rules"}` |
+| GET | /solflare/status | `public_key` | `{public_key, configured, domain, subscribed: bool\|null, transactional, app_listed, opted_in, sent_24h, message}` (Solflare's subscription check, cached 2 min; `message` = what to sign to opt in) |
+| POST | /solflare/alerts | `{public_key, message, signature (base58)}` | same as status (ed25519-verified opt-in: act-tier alerts go to this wallet) |
+| DELETE | /solflare/alerts | `public_key` | same as status |
+| POST | /solflare/test | `public_key` | `{sent, reason}` (one sample alert, rate-limited) |
 
 MCP (streamable HTTP) at `/mcp` exposes tools: `get_portfolio`, `get_event_risks`, `search_markets`,
 `simulate_portfolio`, `quote_hedge`, `analyze_belief`, `get_allocation_suggestions`.
@@ -242,7 +249,8 @@ the PortfolioService prices, resolves logos and stores the drafts as `Holding`s.
   Polymarket market instead of its Kalshi twin. Event ranking = |D|·√(p(1-p)) × confidence × relevance × market
   quality (liquidity + venue confidence). Every holding an event moves gets an exposure, not only the ones whose
   retrieval found it. Odds in server-written text use `odds_label` (whole %, half up, same as the UI).
-- Belief stake = quarter-Kelly (p_user' - c')/(1-c'), p_user' shrunk toward market, cap 2% of portfolio.
+- Belief stake = (1/gamma)-Kelly (p_user' - c')/(1-c'), p_user' shrunk toward market, cap 8%/gamma of the portfolio
+  (quarter-Kelly and 2% at $100k, gamma = quant.risk_gamma(portfolio value); see "For you").
 - Simulation: correlated GBM diffusion (Ledoit-Wolf-ish covariance from asset-class priors / history) + event jumps
   with Bernoulli(p_adj) resolution; outputs VaR/CVaR at 95%.
 
@@ -311,3 +319,109 @@ diffusion variance (floored at half), orientation (`flip`: q, d -> 1-q, -d), cov
 off-diagonal by `shrink`. Same seed => same numbers as the server (parity tests: engine/tests/test_wasm_parity.py,
 backend/tests/test_overview_model.py). Overrides on markets outside `events` and hedged runs still need POST
 /risk/simulate.
+
+## For you: every portfolio gets its own lens (`services/profile.py`, `api/foryou.py`)
+
+No settings: the portfolio itself decides what Sidereon leads with and how much risk its models accept.
+
+**Risk style from size.** One relative risk aversion per portfolio, `quant.risk_gamma(W)`:
+`gamma = clip(2 + log10(W / $1k), 1.5, 5.5)`: $1k -> 2 (growth), $10k -> 3, $100k -> 4 (the old fixed value), $1M -> 5
+(protect). Why: a small portfolio is a small part of a person's total wealth (savings + future earnings), so the same
+percentage loss hurts less and people rationally take more risk with it (decreasing relative risk aversion over the
+portfolio). Every model uses it: hedge size theta*, materiality tiers, the plan's certainty equivalent, the simulation's
+CE, and bet sizes (fraction-Kelly = 1/gamma, cap = 8%/gamma of the portfolio: 2% at gamma 4, 4% at gamma 2).
+Styles: gamma < 2.75 growth, < 4.25 balanced, else protect.
+
+```ts
+type SizeTier = "starter" | "growing" | "established" | "large";     // < $5k, < $50k, < $500k, above
+type PortfolioMix = "stocks" | "crypto" | "predictions" | "cash" | "mixed";  // >= 60% of value in one bucket, else mixed
+type RiskStyle = "growth" | "balanced" | "protect";
+type FocusKey = "upside" | "protect" | "book" | "idle";
+
+interface PortfolioProfile { total_value_usd: number; size_tier: SizeTier; mix: PortfolioMix; style: RiskStyle;
+  gamma: number; stake_cap_share: number /* max share of the portfolio for one bet or boost */;
+  shares: { stocks: number; crypto: number; predictions: number; cash: number; other: number } /* 0..1 of value */;
+  on_solana_share: number /* 0..1 held in Solana wallets */;
+  label: string /* "Growth · $1.2k · mostly crypto" */; why: string /* one short line, <= 12 words */;
+  focus: FocusKey[] /* the order the app leads with; only keys that have content */; }
+
+interface Boost { side: "yes" | "no"; price: number /* ask incl. half spread */; stake_usd: number; shares: number;
+  payout_usd: number /* shares x $1 */; multiple: number /* payout / stake */;
+  expected_cost_usd: number /* stake - calibrated chance x payout: what it costs on average (the spread), >= 0 usually */;
+  executable_on_solana: boolean; action_path?: string | null /* "/api/actions/protect/{id}?side=yes&amount=25" (Blink) */; }
+interface UpsideIdea { market_id: string; question: string; short: string /* <= 30 chars */; image?: string | null;
+  venue: Venue; category?: CategoryKey | null; end_date?: string | null;
+  side: "yes" | "no" /* the outcome that lifts the holdings */; prob: number /* market chance of that outcome */;
+  gain_usd: number /* what the holdings gain if it happens, vs today's expected value */;
+  symbols: string[]; logos: (string | null)[]; boost?: Boost | null /* growth/balanced only, null when not tradable */; }
+
+interface BookPosition { holding_id: string; market_id?: string | null; question: string; image?: string | null;
+  outcome: string /* "YES" / "NO" / team */; shares: number; value_usd: number; price: number;
+  payout_usd: number /* if right */; profit_if_right_usd: number /* payout - value */;
+  chance: number /* market chance of the held outcome */; fair_chance?: number | null /* calibrated (model pack) */;
+  expected_usd: number /* fair_chance (else chance) x payout */; ends_in_days?: number | null; category?: CategoryKey | null;
+  read: "hold" | "even" | "sell"; read_line: string /* "Fair price: no edge either way" */; }
+interface PredictionBook { positions: BookPosition[] /* biggest first */; value_usd: number; max_payout_usd: number;
+  expected_usd: number; settling_7d: number; settling_7d_usd: number;
+  top_category?: CategoryKey | null; top_category_share: number; headline: string; }
+
+interface IdleMoney { holding_id: string; symbol: string; value_usd: number; kind: "stake_sol"; apy: number;
+  yearly_usd: number; line: string /* "Idle SOL could earn ~$46/yr staked" */; amount: number /* SOL to stake */;
+  output_symbol: string /* "JupSOL" */; wallet?: string | null; }
+
+interface ForYou { profile: PortfolioProfile; headline: string; upside: UpsideIdea[] /* <= 4 */;
+  book: PredictionBook | null; idle: IdleMoney[];
+  good_case_usd?: number | null /* p90 - start, 90 days */; bad_case_usd?: number | null /* start - p5, 90 days */; }
+```
+
+| Method | Path | Body / query | Returns |
+|---|---|---|---|
+| GET | /profile | - | `PortfolioProfile` |
+| GET | /foryou | - | `ForYou` (cached 5 min per portfolio) |
+| POST | /foryou/stake | `{holding_id, wallet, amount?}` | `{transaction_b64: string \| null, note}` unsigned Jupiter swap SOL -> JupSOL (liquid staking) |
+| POST | /portfolio/demo | `persona=maya\|starter\|stocks\|predictions` (query, default maya) | `Portfolio` |
+
+Upside: events whose good side lifts the holdings (gain_usd = the better of impact_yes / impact_no), ranked by
+gain x sqrt(chance); "the bad thing does not happen" (NO side, labelled "No recession in 2027") ranks at 0.35x so real
+catalysts come first. Boost = the outcome token of that good side when it is tradable on Solana, stake =
+clamp(stake_cap_share x W, $5 Jupiter minimum, $250) rounded to $5, only at prices 3c..67c (pays >= 1.5x) and only when
+it loses at most 10% of the stake on average at the calibrated odds (overpriced long shots get none). A small, honest
+upside bet (expected cost shown), never advice. Protect-style portfolios get no boosts.
+Book: one row per prediction holding; read = hold when the calibrated chance beats the bid by > 2 points, sell when it
+is below the bid by > 2 points (selling now returns more than it is worth on average), else even.
+
+## Platform v3: plan, Autopilot, notifications (docs/PLATFORM_V3.md)
+
+Session-scoped like every route (`X-Sidereon-Session`). Pydantic models in `domain/models.py` ("platform v3") mirror
+`frontend/src/lib/types.ts`. Services: `services/plan.py` (`PlanServiceImpl`), `services/autopilot.py`
+(`AutopilotServiceImpl`); routers `api/plan.py`, `api/autopilot.py`; SQLite tables `autopilot_rules`, `notifications`.
+
+| Method | Path | Body / query | Returns |
+|---|---|---|---|
+| GET | /plan | `horizon_days=90` (1..365), `coverage=0.5` (0.05..1) | `PlanResponse` (cached 5 min per portfolio + held positions + horizon + coverage) |
+| GET | /autopilot/rules | - | `AutopilotRule[]` (first call with holdings seeds 3 starter rules) |
+| POST | /autopilot/rules | `AutopilotRuleInput` | `AutopilotRule` (201; 404 unknown market, 400 over 20 rules, 422 bad trigger) |
+| PATCH | /autopilot/rules/{id} | partial `AutopilotRuleInput` | `AutopilotRule` (404 unknown rule) |
+| DELETE | /autopilot/rules/{id} | - | `{ok: true}` |
+| POST | /autopilot/run | - | `AutopilotRunResult` (evaluates enabled rules now) |
+| GET | /notifications | `limit=30` (1..100) | `AppNotification[]` newest first; runs the rules first when the last run is > 10 min old |
+| POST | /notifications/read | `{ids: string[] \| null}` (null = all) | `{ok: true}` |
+
+**Plan algorithm.** `risk.analysis(fast=True)`; candidates = the 4 simulated events with the biggest worst-side loss,
+each sized by `hedge.quote(market_id, coverage)` (2% premium budget), plus a rebalance (biggest non-cash holding above
+28% trimmed to 25% into USDC, else the best of the 3 biggest risky holdings trimmed to 60% of their weight). All runs
+use ONE engine input set (Rust, 20k paths, seed 7): unit hedge columns (`sim_inputs(..., hedges=)`) and a zero-vol USDC
+column are switched on by scaling their values, so every before/after shares its random numbers. Metrics are shifted
+by (plain baseline - CRN baseline) so `baseline` equals `/risk/simulate` and the in-browser cone exactly. Kept: gain
+>= max($50, 0.5% of |bad case|), at most 2 protect + 1 rebalance, ranked by gain; `with_plan` is one run with all kept
+steps. `coverage_*` = payouts (held outcome shares on the bad side, plus the plan's) capped at each event's worst loss,
+over the top-3 events plus the plan's events. Copy is templated; no LLM.
+
+**Autopilot.** Triggers `odds_above|odds_below {market_id, threshold}`, `odds_move {market_id, points, window_hours}`
+(24 h: the index's `change_24h`; longer: price history), `bad_case_below {usd, horizon_days}` (same simulation as the
+plan), `schedule {every day|week, weekday 0=Sunday, hour UTC}`. Actions `notify`, `prepare_protection` (odds triggers
+only; dropped elsewhere). A condition fires at most once per 24 h, a schedule once per due slot after the rule was
+created. `prepare_protection` computes a hedge quote and links the notification to `protect:<market_id>`
+(`action.type = open_step`): it never builds or sends a transaction. Seed rules: biggest-risk event odds beyond
+max(p + 10 pts, 40%) (or below min(p - 10 pts, 60%) when NO is the bad side) -> prepare + notify; every Monday 08:00
+check-up; bad case worse than 1.25x today's. MCP tools: `get_plan`, `list_autopilot_rules`.

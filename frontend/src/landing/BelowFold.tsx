@@ -33,7 +33,7 @@ export function BelowFoldMain() {
         <BookHeatmap />
       </Lazy>
       {/* framed sections */}
-      <div className="mx-auto max-w-[1440px] px-3 pt-4 sm:px-6 sm:pt-6">
+      <div>
         <Lazy m={1200} d={870}>
           <Belief />
         </Lazy>
@@ -56,7 +56,7 @@ export function BelowFoldMain() {
 
 export function BelowFoldFooter() {
   return (
-    <div className="mx-auto max-w-[1440px] px-3 sm:px-6">
+    <div>
       <Lazy m={560} d={570}>
         <Footer />
       </Lazy>

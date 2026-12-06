@@ -5,14 +5,15 @@ import { hasKnownHoldings } from '@/lib/mirror'
 // Each remembers its module once loaded, so a route element for an already-loaded screen renders without suspending.
 export const screens = {
   onboarding: loader(() => import('./screens/Onboarding')),
-  portfolio: loader(() => import('./screens/Portfolio')),
-  markets: loader(() => import('./screens/Markets')),
-  marketDetail: loader(() => import('./screens/MarketDetail')),
-  risk: loader(() => import('./screens/Risk')),
+  today: loader(() => import('./screens/Today')),
+  future: loader(() => import('./screens/Future')),
+  protect: loader(() => import('./screens/Protect')),
   ask: loader(() => import('./screens/Ask')),
-  hedges: loader(() => import('./screens/Hedges')),
+  explore: loader(() => import('./screens/Markets')),
+  exploreDetail: loader(() => import('./screens/MarketDetail')),
   accounts: loader(() => import('./screens/Accounts')),
   developers: loader(() => import('./screens/Developers')),
+  verify: loader(() => import('./screens/Verify')),
 }
 
 export const overlays = {
@@ -20,6 +21,8 @@ export const overlays = {
   chat: loader(() => import('./components/Chat')),
   hedge: loader(() => import('./components/HedgeTicket')),
   attest: loader(() => import('./components/AttestDialog')),
+  /** "Show me" on a rebalance step (useUi().rebalance) */
+  rebalance: loader(() => import('./components/v3/RebalanceSheet')),
 }
 
 const loaded = new Set<() => Promise<unknown>>()
@@ -29,18 +32,19 @@ function warm(load: () => Promise<unknown>) {
   load().catch(() => loaded.delete(load))
 }
 
-/** The screen loader for an /app path (null for unknown paths). */
+/** The screen loader for an /app path (null for unknown paths). Old v2 paths load the screen they redirect to. */
 export function loaderFor(pathname: string): (() => Promise<unknown>) | null {
   const p = pathname.replace(/\/+$/, '')
-  if (p === '/app') return screens.portfolio
+  if (p === '/app') return screens.today
   if (p === '/app/connect') return screens.onboarding
-  if (p === '/app/markets') return screens.markets
-  if (p.startsWith('/app/markets/') || p.startsWith('/app/signals/')) return screens.marketDetail
-  if (p === '/app/risk') return screens.risk
+  if (p === '/app/future' || p === '/app/risk') return screens.future
+  if (p === '/app/protect' || p.startsWith('/app/protect/') || p === '/app/hedges') return screens.protect
   if (p === '/app/ask') return screens.ask
-  if (p === '/app/hedges') return screens.hedges
+  if (p === '/app/explore' || p === '/app/markets' || p === '/app/signals') return screens.explore
+  if (/^\/app\/(explore|markets|signals)\/./.test(p)) return screens.exploreDetail
   if (p === '/app/accounts') return screens.accounts
   if (p === '/app/developers') return screens.developers
+  if (p === '/app/verify' || p.startsWith('/app/verify/')) return screens.verify
   return null
 }
 
@@ -50,7 +54,7 @@ export function loaderFor(pathname: string): (() => Promise<unknown>) | null {
  */
 export function screenReady(pathname: string): Promise<unknown> {
   const loads = [loaderFor(pathname)]
-  // /app shows onboarding instead of the portfolio when this browser has no holdings yet
+  // /app shows onboarding instead of Today when this browser has no holdings yet
   if (/^\/app\/?$/.test(pathname) && !hasKnownHoldings()) loads.push(screens.onboarding)
   return Promise.all(loads.map((load) => load?.().catch(() => undefined)))
 }
@@ -67,14 +71,14 @@ export function prefetchRoute(pathname: string) {
  */
 type WarmManifest = { f: string[]; k: Record<string, number[]> }
 const warmOrder: Array<[keyof typeof screens | keyof typeof overlays, () => Promise<unknown>]> = [
-  ['portfolio', screens.portfolio],
-  ['markets', screens.markets],
-  ['risk', screens.risk],
-  ['hedges', screens.hedges],
+  ['today', screens.today],
+  ['future', screens.future],
+  ['protect', screens.protect],
   ['ask', screens.ask],
+  ['explore', screens.explore],
   ['palette', overlays.palette],
   ['chat', overlays.chat],
-  ['marketDetail', screens.marketDetail],
+  ['exploreDetail', screens.exploreDetail],
   ['hedge', overlays.hedge],
   ['accounts', screens.accounts],
   ['developers', screens.developers],

@@ -138,7 +138,7 @@ export function AiNative() {
       id="developers"
       aria-label="AI-native: your analyst in any AI"
       className={cn(
-        'relative isolate scroll-mt-24 overflow-hidden rounded-[20px] px-4 pt-[clamp(72px,7.6vw,110px)] pb-[clamp(72px,7.6vw,110px)] sm:px-8 lg:px-10',
+        'relative isolate scroll-mt-24 overflow-hidden px-4 pt-[clamp(72px,7.6vw,110px)] pb-[clamp(72px,7.6vw,110px)] sm:px-10 lg:px-[max(64px,calc((100%-1312px)/2))]',
         !play && 'lp-paused',
       )}
       style={{

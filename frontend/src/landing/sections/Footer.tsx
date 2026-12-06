@@ -67,7 +67,7 @@ function FooterLink({ l }: { l: L }) {
 
 export function Footer() {
   return (
-    <footer className="relative isolate mb-3 flex flex-col gap-10 overflow-hidden rounded-b-[20px] bg-[#0e0d0c] px-5 pt-16 pb-10 sm:mb-6 sm:px-8 lg:px-10">
+    <footer className="relative isolate flex flex-col gap-10 overflow-hidden bg-[#0e0d0c] px-4 pt-16 pb-10 sm:px-10 lg:px-[max(64px,calc((100%-1312px)/2))]">
       <div className="flex flex-col gap-12 md:flex-row md:justify-between">
         <Reveal y={14} className="flex flex-col gap-3">
           <span className="inline-flex items-center gap-2.5">

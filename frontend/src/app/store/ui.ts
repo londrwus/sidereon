@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import type { Instrument } from '@/lib/types'
+import type { AppNotification, Instrument, PlanStep } from '@/lib/types'
+import { usePlan } from './plan'
 
 export type Persona = 'trader' | 'predictions' | 'investor'
 
@@ -35,6 +36,10 @@ interface UiState {
   openHedge: (marketId: string, instrument?: Instrument) => void
   closeHedge: () => void
   setAttest: (open: boolean) => void
+  /** platform v3 (shell+today): the rebalance step whose "Show me" sheet is open (RebalanceSheet, global overlay) */
+  rebalance: PlanStep | null
+  openRebalance: (step: PlanStep) => void
+  closeRebalance: () => void
 }
 
 export const useUi = create<UiState>((set) => ({
@@ -58,4 +63,35 @@ export const useUi = create<UiState>((set) => ({
   openHedge: (marketId, instrument) => set({ hedge: { marketId, instrument } }),
   closeHedge: () => set({ hedge: null }),
   setAttest: (attestOpen) => set({ attestOpen }),
+  rebalance: null,
+  openRebalance: (rebalance) => set({ rebalance }),
+  closeRebalance: () => set({ rebalance: null }),
 }))
+
+// ------------------------------------------------------------------------------------------------ platform v3 (shell+today)
+
+/** Explore paths (platform v3: markets live under Explore). */
+export const explorePath = (marketId?: string | null) => (marketId ? `/app/explore/${encodeURIComponent(marketId)}` : '/app/explore')
+
+/** A plan step's button: protection opens the hedge ticket, a rebalance opens its "Show me" sheet. */
+export function reviewStep(step: PlanStep) {
+  const ui = useUi.getState()
+  if (step.kind === 'rebalance') ui.openRebalance(step)
+  else if (step.market_id) ui.openHedge(step.market_id)
+}
+
+/**
+ * Follow a notification's action (bell popover, Protect's list): open_plan -> Today's plan row, open_step -> the
+ * step's review (hedge ticket / rebalance sheet), open_market -> Explore.
+ */
+export function followNotification(n: AppNotification, navigate: (to: string) => void) {
+  const a = n.action
+  if (!a) return
+  if (a.type === 'open_market') return navigate(explorePath(a.market_id))
+  if (a.type === 'open_step') {
+    const step = usePlan.getState().plan?.steps.find((s) => s.id === a.step_id)
+    if (step) return reviewStep(step)
+    if (a.market_id) return useUi.getState().openHedge(a.market_id)
+  }
+  navigate('/app#plan')
+}

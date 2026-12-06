@@ -8,7 +8,8 @@ Pipeline per (session, portfolio hash), cached ~45 s:
   -> EventRisk list (sorted by swing).
 Ranking: risk = |D| sqrt(p(1-p)) x estimate confidence x relevance x market quality (liquidity + venue confidence),
 so a thin niche book needs a much larger exposure to outrank a deep, clearly relevant market.
-Simulation: prior-based covariance with diagonal-target shrinkage, event jumps from the top events oriented so that
+Simulation: covariance from the fitted factor model and live GARCH vols where the model pack provides them
+(services/quant.py), else prior-based with diagonal-target shrinkage; event jumps from the top events oriented so that
 YES is the bad state for the portfolio (a positive copula correlation then means bad outcomes cluster).
 """
 from __future__ import annotations
@@ -39,6 +40,7 @@ from app.domain.models import (
     Simulation,
     SimulationRequest,
 )
+from app.services import materiality, quant
 from app.services.impact import (
     DeltaEstimate,
     ImpactEstimator,
@@ -137,17 +139,34 @@ class CovarianceModel:
                     corr[i, j] = corr[j, i] = 0.99
         return corr, np.array([max(p.vol, 0.0) for p in profiles])
 
+    def parts_for(self, profiles: list[TickerProfile], risks: list[quant.AssetRisk | None] | None,
+                  horizon_days: float) -> quant.CovParts:
+        """(corr, vol, shrink) at a horizon: the fitted factor model and live GARCH vols (services/quant.py) where the
+        model pack provides them, these priors elsewhere. With the factor correlation the shrink is 0 (B F B' + D is
+        already a structured, positive definite estimate), so the browser's rebuild from (corr, vol, shrink) is exact."""
+        corr, vol = self.parts(profiles)
+        n = len(profiles)
+        if not quant.enabled() or n == 0:
+            return quant.CovParts(corr, vol, self.shrink, ["prior"] * n, vol.copy(), vol.copy())
+        try:
+            return quant.covariance_parts(profiles, list(risks or [None] * n), horizon_days, corr, vol, self.shrink)
+        except Exception:
+            log.warning("quant covariance failed; using priors", exc_info=True)
+            return quant.CovParts(corr, vol, self.shrink, ["prior"] * n, vol.copy(), vol.copy())
+
     def build(self, profiles: list[TickerProfile], event_var: np.ndarray | None = None,
-              horizon_years: float = 0.25) -> np.ndarray:
+              horizon_years: float = 0.25, risks: list[quant.AssetRisk | None] | None = None,
+              horizon_days: float | None = None) -> np.ndarray:
         if not profiles:
             return np.zeros((0, 0))
-        corr, vol = self.parts(profiles)
+        cp = self.parts_for(profiles, risks, horizon_days if horizon_days is not None else horizon_years * 365.0)
+        corr, vol, shrink = cp.corr, cp.vol, cp.shrink
         if event_var is not None:
             annual_event_var = event_var / max(horizon_years, 1e-6)
             var = np.maximum(vol**2 - annual_event_var, 0.5 * vol**2)
             vol = np.sqrt(var)
         cov = corr * np.outer(vol, vol)
-        cov = (1.0 - self.shrink) * cov + self.shrink * np.diag(np.diag(cov))
+        cov = (1.0 - shrink) * cov + shrink * np.diag(np.diag(cov))
         return cov
 
 
@@ -181,6 +200,7 @@ class PortfolioAnalysis:
     events: list[EventModel]
     matches: dict[str, list[MarketMatch]] = field(default_factory=dict)
     built_at: float = field(default_factory=time.monotonic)
+    risks: dict[str, quant.AssetRisk] = field(default_factory=dict)  # holding_id -> live vol / beta estimates
 
     @property
     def total(self) -> float:
@@ -188,6 +208,15 @@ class PortfolioAnalysis:
 
     def event(self, market_id: str) -> EventModel | None:
         return next((e for e in self.events if e.market.id == market_id), None)
+
+
+def _opt(x: Any, digits: int) -> float | None:
+    """Optional engine metric: rounded float, None when absent or not finite."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return round(v, digits) if math.isfinite(v) else None
 
 
 def _fmt_usd(x: float) -> str:
@@ -213,6 +242,11 @@ def portfolio_hash(p: Portfolio) -> str:
     return hashlib.sha1(json.dumps(rows).encode()).hexdigest()[:16]
 
 
+
+def counts(h: Holding) -> bool:
+    """Holdings the factor model sees: positive values, plus Phoenix perp shorts (negative = short exposure)."""
+    return h.value_usd > 0 or (h.source == "phoenix" and h.value_usd < 0)
+
 class EventRiskBuilder:
     """Turns matches + impact estimates into EventModels and the API's EventRisk objects."""
 
@@ -226,7 +260,7 @@ class EventRiskBuilder:
         deltas: dict[str, float] = {}
         for h in holdings:
             est = ests.get(h.id)
-            if est is None or abs(est.delta) < MIN_DELTA or h.value_usd <= 0:
+            if est is None or abs(est.delta) < MIN_DELTA or not counts(h):
                 continue
             iy, ino = impact_identity(p, est.delta)
             conf = round(min(market.confidence if market.confidence else 0.5, est.confidence), 3)
@@ -347,6 +381,7 @@ class EventRiskBuilder:
             portfolio_impact_yes_usd=round(yes, 2), portfolio_impact_no_usd=round(no, 2),
             swing_usd=round(abs(yes - no), 2), severity=self.severity(sub, total),  # type: ignore[arg-type]
             headline=self.headline(sub, total, exps),
+            materiality=materiality.assess_event(ev, total),  # the whole portfolio's view, also on a holding's page
         )
 
 
@@ -382,7 +417,7 @@ class RiskServiceImpl:
         try:
             portfolio = await self.c.portfolio.load_demo(WARM_SESSION)
             key = f"{WARM_SESSION}:{portfolio_hash(portfolio)}"
-            analysis = await self._build(key, portfolio, llm_wait=45.0, rounds=WARM_ROUNDS)
+            analysis = await self._build(key, portfolio, llm_wait=45.0, rounds=WARM_ROUNDS, quant_wait=True)
             self._analyses[key] = analysis
             hedge = getattr(self.c, "hedge", None)
             if hedge is not None and hasattr(hedge, "solana_tradable"):
@@ -491,13 +526,26 @@ class RiskServiceImpl:
                                                  else UNMATCHED_RELEVANCE)
         return ests, rel
 
+    async def _quant(self, key: str, holdings: list[Holding], profiles: dict[str, TickerProfile],
+                     wait: bool) -> dict[str, quant.AssetRisk]:
+        """Live vol/beta estimates from cached prices (misses fetched in the background); {} when switched off."""
+        if not quant.enabled() or not holdings:
+            return {}
+        try:
+            return await quant.store().prepare(self.c, key.rsplit(":", 1)[0], holdings, profiles, wait=wait)
+        except Exception:
+            log.warning("quant estimates failed; using priors", exc_info=True)
+            return {}
+
     async def _build(self, key: str, portfolio: Portfolio, llm_wait: float | None = None,
-                     rounds: int = 1, interactive_wait: float | None = None) -> PortfolioAnalysis:
+                     rounds: int = 1, interactive_wait: float | None = None,
+                     quant_wait: bool = False) -> PortfolioAnalysis:
         # prediction shares are event bets themselves, not assets an event moves: they stay out of the factor model
-        holdings = [h for h in portfolio.holdings if h.value_usd > 0 and h.asset_class != "prediction"]
+        holdings = [h for h in portfolio.holdings if counts(h) and h.asset_class != "prediction"]
         profiles = {h.id: self.graph.profile(h) for h in holdings}
         if not holdings:
             return PortfolioAnalysis(key, portfolio, holdings, profiles, [])
+        risks = await self._quant(key, holdings, profiles, quant_wait)  # first: impact priors read the betas
         matches = await self.matcher.match_holdings(holdings)
         per_market: dict[str, dict[str, MarketMatch]] = {}
         markets: dict[str, Market] = {}
@@ -522,7 +570,7 @@ class RiskServiceImpl:
             mid = ev.market.id
             floor = LLM_MATERIAL * abs(ev.dollar_delta)
             for hid, est in prior_ests[mid].items():
-                if est.mechanical or abs(est.delta) < MIN_DELTA or values[hid] * abs(est.delta) < floor:
+                if est.mechanical or abs(est.delta) < MIN_DELTA or abs(values[hid] * est.delta) < floor:
                     continue
                 pairs.append((ev.market, profiles[hid], est))
                 index.append((mid, hid))
@@ -543,13 +591,26 @@ class RiskServiceImpl:
         final = self.builder.select(final, 30)
         if pending is not None and llm_wait is None:
             self._rebuild_when_done(key, portfolio, pending)
-        return PortfolioAnalysis(key, portfolio, holdings, profiles, final, matches)
+        return PortfolioAnalysis(key, portfolio, holdings, profiles, final, matches, risks=risks)
 
     # ------------------------------------------------------------ RiskService
     async def event_risks(self, session: str, limit: int = 12, fast: bool = False) -> list[EventRisk]:
         a = await self.analysis(session, fast=fast)
         events = sorted(self.builder.select(a.events, max(limit, 1)), key=lambda e: e.swing, reverse=True)
-        return [self.builder.to_api(ev, a.total) for ev in events]
+        return await self._settle([self.builder.to_api(ev, a.total) for ev in events], session, a)
+
+    async def _settle(self, risks: list[EventRisk], session: str, a: PortfolioAnalysis) -> list[EventRisk]:
+        """'act' only with a plan step (materiality.settle), from the cached default plan when there is one."""
+        plan = getattr(self.c, "plan", None)
+        try:
+            covered = await plan.cached_covers(session, a) if plan is not None else None
+        except Exception:
+            log.debug("no cached plan for materiality", exc_info=True)
+            covered = None
+        if covered is not None:
+            for r in risks:
+                r.materiality = materiality.settle(r.materiality, r.market.id in covered)
+        return risks
 
     async def holding_events(self, session: str, symbol: str) -> list[EventRisk]:
         a = await self.analysis(session)
@@ -576,7 +637,7 @@ class RiskServiceImpl:
                 seen.add(ev.market.id)
                 out.append(self.builder.to_api(ev, a.total, only_holding=h.id))
         out.sort(key=lambda r: r.swing_usd, reverse=True)
-        return out[:10]
+        return await self._settle(out[:10], session, a)
 
     async def event_for_market(self, session: str, market_id: str) -> tuple[PortfolioAnalysis, EventModel | None]:
         """The EventModel for any market (shortlisted or not), for hedging and beliefs."""
@@ -617,13 +678,17 @@ class RiskServiceImpl:
         rows: list[list[float]] = []
         event_var = np.zeros(n_h)
         scales: list[float] = []
+        loadings: list[float | None] = []
         for ev in events:
             p_mkt = ev.market.prob_yes
             q = float(overrides.get(ev.market.id, ev.market.prob_adj or p_mkt))
             q = min(max(q, 0.0), 1.0)
             d = np.array([ev.deltas.get(h.id, 0.0) for h in holdings])
-            # resolution inside the horizon: full jump; later: only part of the information arrives
-            frac = min(1.0, t / max(years_to(ev.market, floor_days=1.0, cap_days=3650.0), 1e-6))
+            # resolution inside the horizon: full jump; later: only part of the information arrives,
+            # F = 1 - (1 - T/tau)^c with the category's fitted c (Tier B; c = 1 -> T/tau)
+            frac = quant.arrival_fraction(t, years_to(ev.market, floor_days=1.0, cap_days=3650.0),
+                                          quant.info_arrival_c(ev.market.category))
+            loadings.append(quant.event_corr_loading(ev.market.category))
             d = d * math.sqrt(frac)
             scales.append(math.sqrt(frac))
             for i in range(n_h):  # belief / de-bias drift: E[jump] moves from 0 to (q - p) Delta
@@ -634,7 +699,8 @@ class RiskServiceImpl:
             probs.append(q)
             rows.append(d.tolist())
         profiles = [a.profiles[h.id] for h in holdings]
-        cov = self.cov_model.build(profiles, event_var, t)
+        cov = self.cov_model.build(profiles, event_var, t, risks=[a.risks.get(h.id) for h in holdings],
+                                   horizon_days=max(horizon_days, 1))
         # hedge assets (value 0 in the base run keeps common random numbers between runs)
         hedge_cols: list[tuple[float, float, list[float]]] = []
         for hg in hedges or []:
@@ -668,8 +734,11 @@ class RiskServiceImpl:
                 mu += [0.0, 0.0]
                 for k, row in enumerate(rows):
                     row += [col[k], 0.0]
-        return {"values": values, "mu": mu, "cov": cov.tolist(), "event_probs": probs, "event_deltas": rows,
-                "event_corr": EVENT_CORR, "horizon_days": horizon_days, "events": events}
+        out = {"values": values, "mu": mu, "cov": cov.tolist(), "event_probs": probs, "event_deltas": rows,
+               "event_corr": EVENT_CORR, "horizon_days": horizon_days, "events": events}
+        if loadings and all(x is not None for x in loadings):  # fitted per-category copula loadings (Tier B)
+            out["event_corr_vec"] = [float(x) for x in loadings]
+        return out
 
     async def simulate(self, session: str, req: SimulationRequest, fast: bool = False) -> Simulation:
         a = await self.analysis(session, fast=fast)
@@ -684,10 +753,17 @@ class RiskServiceImpl:
         async def compute() -> dict:
             inp = self.sim_inputs(a, horizon, req.prob_overrides, hedges, extra_events=extra)
             events = inp.pop("events")
-            out = await asyncio.to_thread(self.engine.run, **inp, paths=paths, seed=SIM_SEED, student_t_df=STUDENT_T_DF)
+            out = await asyncio.to_thread(self.engine.run, **inp, paths=paths, seed=SIM_SEED,
+                                          student_t_df=self.t_df(horizon),
+                                          **quant.engine_kwargs(self.engine, quant.risk_gamma(a.total)))
             return self._to_simulation(out, events, horizon, paths, a.total).model_dump(mode="json")
 
         return Simulation.model_validate(await cached(key, 60, compute))
+
+    @staticmethod
+    def t_df(horizon_days: float) -> float:
+        """Student-t degrees of freedom of the diffusion at this horizon (fitted table, else STUDENT_T_DF)."""
+        return quant.t_df(horizon_days, STUDENT_T_DF)
 
     # ------------------------------------------------------------ browser what-if model
     async def model(self, session: str, horizon_days: int = 90, fast: bool = False,
@@ -713,7 +789,11 @@ class RiskServiceImpl:
         holdings = a.holdings
         inp = self.sim_inputs(a, horizon, extra_events=extra)
         events: list[EventModel] = inp.pop("events")
-        corr, vol = self.cov_model.parts([a.profiles[h.id] for h in holdings])
+        profiles = [a.profiles[h.id] for h in holdings]
+        risks = [a.risks.get(h.id) for h in holdings]
+        cp = self.cov_model.parts_for(profiles, risks, horizon)
+        corr, vol = cp.corr, cp.vol
+        t_df = self.t_df(horizon)
         spec = []
         for ev in events:
             p = float(ev.market.prob_yes)
@@ -721,9 +801,12 @@ class RiskServiceImpl:
                 "market_id": ev.market.id, "question": ev.market.question, "prob_market": p,
                 "prob": min(max(float(ev.market.prob_adj or p), 0.0), 1.0),
                 "years_to_resolution": float(years_to(ev.market, floor_days=1.0, cap_days=3650.0)),
+                "info_c": quant.info_arrival_c(ev.market.category),
                 "flip": bool(ev.dollar_delta > 0),
                 "deltas": [float(ev.deltas.get(h.id, 0.0)) for h in holdings],
             })
+            if "event_corr_vec" in inp:
+                spec[-1]["corr_loading"] = inp["event_corr_vec"][len(spec) - 1]
         return {
             "version": 1,
             "portfolio_key": a.key,
@@ -732,9 +815,9 @@ class RiskServiceImpl:
             "horizons": list(MODEL_HORIZONS),
             "paths": SIM_PATHS,
             "seed": SIM_SEED,
-            "student_t_df": STUDENT_T_DF,
+            "student_t_df": t_df,
             "event_corr": EVENT_CORR,
-            "shrink": self.cov_model.shrink,
+            "shrink": float(cp.shrink),
             "assets": [{"holding_id": h.id, "symbol": h.symbol, "name": h.name, "value_usd": float(h.value_usd)}
                        for h in holdings],
             "values": [float(h.value_usd) for h in holdings],
@@ -749,13 +832,33 @@ class RiskServiceImpl:
                 "event_probs": [float(x) for x in inp["event_probs"]],
                 "event_deltas": [[float(x) for x in row] for row in inp["event_deltas"]],
                 "event_corr": float(inp["event_corr"]),
+                **({"event_corr_vec": inp["event_corr_vec"]} if "event_corr_vec" in inp else {}),
                 "horizon_days": horizon,
                 "paths": SIM_PATHS,
                 "seed": SIM_SEED,
-                "student_t_df": STUDENT_T_DF,
+                "student_t_df": t_df,
                 "market_ids": [e["market_id"] for e in spec],
                 "questions": [e["question"] for e in spec],
             },
+            "quant": self._quant_info(profiles, risks, cp),
+        }
+
+    def _quant_info(self, profiles: list[TickerProfile], risks: list[quant.AssetRisk | None],
+                    cp: quant.CovParts) -> dict[str, Any]:
+        """Where each vol came from, plus the horizon-dependent parts: `vol` and `student_t_df` hold for
+        `horizon_days`; other horizons use vol_by_horizon / t_df_by_horizon (vols move from today's level toward
+        the long run as the horizon grows)."""
+        by_h = {str(h): [round(float(x), 6) for x in self.cov_model.parts_for(profiles, risks, h).vol]
+                for h in MODEL_HORIZONS}
+        return {
+            "enabled": quant.enabled() and quant.get_pack() is not None,
+            "gamma": quant.GAMMA,
+            "vol_source": list(cp.sources),
+            "vol_now": [round(float(x), 6) for x in cp.vol_now],
+            "vol_long_run": [round(float(x), 6) for x in cp.vol_long_run],
+            "vol_by_horizon": by_h,
+            "t_df_by_horizon": {str(h): float(self.t_df(h)) for h in MODEL_HORIZONS},
+            "history_weeks": [int(r.n_weeks) if r is not None else 0 for r in risks],
         }
 
     async def _override_events(self, session: str, a: PortfolioAnalysis,
@@ -791,17 +894,22 @@ class RiskServiceImpl:
             prob_loss_10pct=round(float(out["prob_loss_10pct"]), 4), prob_gain=round(float(out["prob_gain"]), 4),
             event_contributions=contrib, engine=out.get("engine", self.engine.name),
             elapsed_ms=round(float(out.get("elapsed_ms", 0.0)), 2),
+            certainty_equivalent=_opt(out.get("certainty_equivalent"), 2),
+            prob_drawdown_20=_opt(out.get("prob_drawdown_20"), 4),
+            drawdown_p95=_opt(out.get("drawdown_p95"), 4),
+            drawdown_median=_opt(out.get("drawdown_median"), 4),
+            prob_recover=_opt(out.get("prob_recover"), 4),
         )
 
     async def _default_hedges(self, session: str, a: PortfolioAnalysis, n: int = 3) -> list[dict]:
-        """The default hedge quote (half coverage, 2% premium budget) on the top simulated events: the same sizing
-        function as HedgeService, without network calls."""
+        """The default hedge quote (automatic cost-aware size, 2% premium budget) on the top simulated events: the
+        same sizing function as HedgeService, without network calls."""
         from app.services.hedge import DEFAULT_BUDGET_SHARE, size_outcome_hedge
 
         out = []
         for ev in [e for e in a.events if not e.mechanical][:n]:
-            side, price, shares, _ = size_outcome_hedge(ev.dollar_delta, ev.market, 0.5,
-                                                        DEFAULT_BUDGET_SHARE * max(a.total, 0.0))
+            side, price, shares, _ = size_outcome_hedge(ev.dollar_delta, ev.market, None,
+                                                        DEFAULT_BUDGET_SHARE * max(a.total, 0.0), wealth=a.total)
             if shares > 0:
                 out.append({"market_id": ev.market.id, "side": side, "shares": shares, "price": round(price, 4)})
         return out

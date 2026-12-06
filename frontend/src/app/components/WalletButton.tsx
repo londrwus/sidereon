@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowSquareOutIcon, CopyIcon, SignOutIcon, WalletIcon } from '@phosphor-icons/react'
+import { ArrowSquareOutIcon, BellRingingIcon, CopyIcon, SignOutIcon, WalletIcon } from '@phosphor-icons/react'
 import { useUi } from '../store/ui'
 import { toast } from 'sonner'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -8,18 +8,23 @@ import { explorerAddress } from '@/lib/solana-lite'
 import { requestWalletRuntime, useWallet, useWalletModal, whenWalletReady } from '@/lib/wallet'
 import { cn } from '@/lib/utils'
 import { Orbit } from '../motion/Loader'
+import { useSolflareAlerts } from './SolflareAlerts'
+import { useSolflareReturn } from './useSolflareReturn'
 
-/** Opens the wallet picker, or a friendly install prompt when no Solana wallet is in the browser. */
+/**
+ * Opens the wallet picker when a wallet is installed; otherwise the Solflare-first prompt (web wallet, MetaMask Snap,
+ * the Solflare app on phones, install links). Solflare's adapter is always "Loadable", so it does not count here.
+ */
 export function useConnectWallet() {
   const setNoWallet = useUi((s) => s.setNoWallet)
   return () =>
     // The wallet runtime is lazy; the first click loads it (usually already there after idle) and then decides.
     whenWalletReady().then(({ wallet, modal }) => {
-      const ready = wallet.wallets.some((w) => {
+      const installed = wallet.wallets.some((w) => {
         const state: string = w.readyState
-        return state === 'Installed' || state === 'Loadable'
+        return state === 'Installed'
       })
-      if (ready) modal.setVisible(true)
+      if (installed) modal.setVisible(true)
       else setNoWallet(true)
     })
 }
@@ -28,6 +33,8 @@ export function WalletButton({ className, compact }: { className?: string; compa
   const { publicKey, connected, connecting, disconnect, wallet } = useWallet()
   const { setVisible } = useWalletModal()
   const connectWallet = useConnectWallet()
+  const openAlerts = useSolflareAlerts((s) => s.setOpen)
+  useSolflareReturn()
   // While the lazy wallet runtime loads after the first click, the icon becomes the orbit loader.
   const [opening, setOpening] = useState(false)
   const open = () => {
@@ -73,6 +80,9 @@ export function WalletButton({ className, compact }: { className?: string; compa
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => window.open(explorerAddress(addr), '_blank', 'noopener')}>
           <ArrowSquareOutIcon /> View on explorer
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => openAlerts(true)}>
+          <BellRingingIcon /> Alerts in Solflare
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => setVisible(true)}>
           <WalletIcon /> Change wallet

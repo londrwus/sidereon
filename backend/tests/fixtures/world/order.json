@@ -1,0 +1,18 @@
+{
+  "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "inAmount": "11730000",
+  "outputMint": "EspNo111111111111111111111111111111111111111",
+  "outAmount": "20000000",
+  "otherAmountThreshold": "19600000",
+  "minOutAmount": "19600000",
+  "slippageBps": 200,
+  "priceImpactPct": "0.004",
+  "contextSlot": 380000123,
+  "executionMode": "sync",
+  "transactionVersion": "v0",
+  "isNativePredictionMarketOutput": true,
+  "lastValidBlockHeight": 360000456,
+  "computeUnitLimit": 310000,
+  "prioritizationFeeLamports": 5000,
+  "transaction": "__TX__"
+}

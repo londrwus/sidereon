@@ -32,7 +32,7 @@ def run(coro):
 
 
 class _Portfolio(FakePortfolio):
-    async def load_demo(self, session: str):
+    async def load_demo(self, session: str, persona: str = "maya"):
         return self.p
 
 
@@ -67,7 +67,9 @@ def _build_from_model(m: dict, horizon: int, overrides: dict[str, float]) -> dic
     probs, rows = [], []
     for e in m["events"]:
         q = min(max(overrides.get(e["market_id"], e["prob"]), 0.0), 1.0)
-        d = np.array(e["deltas"]) * math.sqrt(min(1.0, t / max(e["years_to_resolution"], 1e-6)))
+        frac = min(1.0, t / max(e["years_to_resolution"], 1e-6))
+        c = e.get("info_c", 1.0)  # Tier B information arrival: F = 1 - (1 - T/tau)^c
+        d = np.array(e["deltas"]) * math.sqrt(frac if c == 1.0 else 1.0 - (1.0 - frac) ** c)
         mu += (q - e["prob_market"]) * d / t
         ev_var += q * (1 - q) * d**2
         if e["flip"]:
@@ -127,6 +129,7 @@ def test_wasm_what_if_matches_server(tmp_path):
     want = c.risk.sim_inputs(a, 30, {mid: 0.9})
     want.pop("events")
     _assert_inputs_close(what_if["inputs"], want)
+    assert what_if["inputs"].get("event_corr_vec") == want.get("event_corr_vec")
     assert what_if["inputs"]["horizon_days"] == 30
     server = run(c.risk.simulate("s", SimulationRequest()))
     sim = base["sim"]

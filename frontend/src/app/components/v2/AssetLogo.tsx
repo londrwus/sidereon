@@ -22,6 +22,7 @@ const PROVIDERS: Record<string, string> = {
   jup: 'jup',
   phoenix: 'phoenix',
   dflow: 'jup',
+  world: 'world',
 }
 
 /** Logo for a venue / wallet / broker key (polymarket, kalshi, phantom, trading212, ibkr, ...). */

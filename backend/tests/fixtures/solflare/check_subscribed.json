@@ -1,0 +1,17 @@
+{
+  "data": {
+    "domain": "sidereon.app",
+    "providedPublicKey": {
+      "publicKey": "{PUBLIC_KEY}",
+      "account": "6620d4a1c3f0b2e5a1d0c9e8",
+      "preferences": ["general", "security", "transactional"]
+    },
+    "account": {
+      "_id": "6620d4a1c3f0b2e5a1d0c9e8",
+      "name": "Sidereon",
+      "status": "active",
+      "type": "provider",
+      "logo": "https://sidereon.app/favicon.svg"
+    }
+  }
+}

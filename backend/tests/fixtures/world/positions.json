@@ -1,0 +1,35 @@
+{
+  "positions": [
+    {
+      "marketTicker": "WXFIFAWCM26-26JUN15ESPFRA-ESP",
+      "eventTicker": "WXFIFAWCM26-26JUN15ESPFRA",
+      "marketTitle": "Spain vs France: Spain",
+      "shortTitle": "WC26",
+      "imageUrl": "https://img.world.xyz/fifa/esp-fra.png",
+      "outcome": "no",
+      "outcomeMint": "EspNo111111111111111111111111111111111111111",
+      "settlementMint": "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH",
+      "size": "25000000",
+      "avgEntryPrice": "0.55",
+      "costBasisUsd": "13750000",
+      "markPrice": "0.58",
+      "marketValueUsd": "14500000",
+      "unrealizedPnlUsd": "750000",
+      "unrealizedPnlPercent": "5.45",
+      "status": "active"
+    },
+    {
+      "marketTicker": "WXBTC60M-26DEC061100-UP",
+      "eventTicker": "WXBTC60M-26DEC061100",
+      "marketTitle": "BTC Up or Down - 1 hour",
+      "shortTitle": "BTC 1H",
+      "outcome": "yes",
+      "outcomeMint": "BtcUpSettled1111111111111111111111111111111",
+      "settlementMint": "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH",
+      "size": "3000000",
+      "avgEntryPrice": "0.50",
+      "costBasisUsd": "1500000",
+      "status": "determined"
+    }
+  ]
+}

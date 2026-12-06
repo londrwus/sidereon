@@ -9,10 +9,12 @@ export interface SimInput {
     event_probs?: number[];         // K probabilities of the (oriented) bad outcome
     event_deltas?: number[][];      // K x N relative moves YES vs NO
     event_corr?: number;            // copula correlation, default 0.25
+    event_corr_vec?: number[];      // optional K per-event loadings rho_k (corr(k, l) = sqrt(rho_k rho_l))
     horizon_days?: number;          // default 90
     paths?: number;                 // default 20000
     seed?: number;                  // default 7
     student_t_df?: number;          // default 5 (<= 2 = Gaussian)
+    gamma?: number;                 // CRRA risk aversion for certainty_equivalent, default 0 (= null output)
     market_ids?: string[];          // K, for event_contributions
     questions?: string[];           // K
 }
@@ -33,6 +35,15 @@ export interface Simulation {
     prob_loss_10pct: number;
     prob_gain: number;
     event_contributions: EventContribution[];
+    /** CRRA certainty equivalent of the end value in USD (null when gamma = 0 or start <= 0). */
+    certainty_equivalent: number | null;
+    /** P(drawdown >= 20% at any point within the horizon), Brownian-bridge model (null when start <= 0). */
+    prob_drawdown_20: number | null;
+    /** 95th percentile of the max drawdown within the horizon, fraction of start (1-in-20 worst dip). */
+    drawdown_p95: number | null;
+    drawdown_median: number | null;
+    /** P(end value >= start); prob_gain is the strict P(end > start). */
+    prob_recover: number;
     engine: "wasm";
     elapsed_ms: number;
 }
@@ -47,6 +58,15 @@ export interface RawSimulation {
     prob_loss_10pct: number;
     prob_gain: number;
     event_cvar_share: number[];
+    /** CRRA certainty equivalent of the end value in USD (null when gamma = 0 or start <= 0). */
+    certainty_equivalent: number | null;
+    /** P(drawdown >= 20% at any point within the horizon), Brownian-bridge model (null when start <= 0). */
+    prob_drawdown_20: number | null;
+    /** 95th percentile of the max drawdown within the horizon, fraction of start (1-in-20 worst dip). */
+    drawdown_p95: number | null;
+    drawdown_median: number | null;
+    /** P(end value >= start); prob_gain is the strict P(end > start). */
+    prob_recover: number;
     start_value: number;
     elapsed_ms: number;
     engine: "wasm";
@@ -58,6 +78,8 @@ export interface ModelEvent {
     prob_market: number;            // market price of YES
     prob: number;                   // model probability (de-biased), before orientation
     years_to_resolution: number;
+    info_c?: number;                // information-arrival exponent c, F = 1 - (1 - T/tau)^c (default 1 = T/tau)
+    corr_loading?: number;          // per-event copula loading rho_k (all events need one, else event_corr)
     flip: boolean;                  // YES is good for the portfolio: simulated as the NO side
     deltas: number[];               // N raw relative moves YES vs NO (before horizon scaling)
 }
@@ -75,6 +97,7 @@ export interface RiskModel {
     paths?: number;
     seed?: number;
     student_t_df?: number;
+    gamma?: number;
     inputs?: SimInput;
     [key: string]: unknown;
 }
@@ -83,6 +106,7 @@ export interface WhatIf {
     horizon_days?: number;
     paths?: number;
     seed?: number;
+    gamma?: number;                           // CRRA risk aversion (overrides the model's)
     prob_overrides?: Record<string, number>;  // market_id -> probability of YES
 }
 
@@ -115,9 +139,9 @@ export function simulateRaw(input: SimInput): RawSimulation;
 
 /**
  * Typed-array entry point (no JSON conversion of the matrices): `cov` is N*N and `event_deltas` K*N, row-major.
- * Inputs are passed to the engine as given (no clamping); returns the raw output.
+ * Inputs are passed to the engine as given (no clamping); returns the raw output. `gamma` is optional (default 0).
  */
-export function simulateTyped(values: Float64Array | number[], mu: Float64Array | number[], cov: Float64Array | number[], event_probs: Float64Array | number[], event_deltas: Float64Array | number[], event_corr: number, horizon_days: number, paths: number, seed: number, student_t_df: number): RawSimulation;
+export function simulateTyped(values: Float64Array | number[], mu: Float64Array | number[], cov: Float64Array | number[], event_probs: Float64Array | number[], event_deltas: Float64Array | number[], event_corr: number, horizon_days: number, paths: number, seed: number, student_t_df: number, gamma?: number | null): RawSimulation;
 
 /**
  * Engine version string.
@@ -133,7 +157,7 @@ export interface InitOutput {
     readonly simulate: (a: any) => [number, number, number];
     readonly simulateModel: (a: any, b: number) => [number, number, number];
     readonly simulateRaw: (a: any) => [number, number, number];
-    readonly simulateTyped: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => [number, number, number];
+    readonly simulateTyped: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => [number, number, number];
     readonly version: () => [number, number];
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

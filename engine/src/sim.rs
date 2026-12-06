@@ -5,11 +5,23 @@
 //!   z ~ MVN(0, cov*T) (Cholesky; multivariate Student-t scaled to the same covariance when df > 2)
 //!   g_i = exp((mu_i - cov_ii/2) T + z_i)
 //!   event k resolves YES iff Phi(sqrt(rho) M + sqrt(1-rho) eps_k) < p_k
+//!   (optional per-event loadings event_corr_vec: rho -> rho_k, so corr(k, l) = sqrt(rho_k rho_l); absent = scalar)
 //!   J_i = sum_k (YES ? (1-p_k) : -p_k) * delta_ki, end value V_i g_i max(1 + J_i, 0.01)
+//!
+//! Path risk on top of the terminal model (no extra time steps):
+//!   certainty equivalent (CRRA gamma, 0 = off): x = max(W, 1e-9 S) / S,
+//!     gamma = 1: S exp(mean ln x), else S (mean x^(1-gamma))^(1/(1-gamma)) (log-sum-exp, no overflow)
+//!   drawdown: ln(V_t / S) is treated as a Brownian bridge from 0 to c = ln x with variance
+//!     s^2 = (v' Cov v / S^2) T (times the path's Student-t scale^2), so its minimum is
+//!     m = (c - sqrt(c^2 - 2 s^2 ln U)) / 2, U ~ U(0,1) from a SEPARATE stream (the chunk stream after a
+//!     xoshiro long_jump, so the terminal numbers do not change); drawdown = 1 - exp(min(m, c, 0)).
+//!     Approximations: the portfolio's log value is a single Brownian motion (sum of GBMs is not GBM), and
+//!     event jumps are folded into the bridge endpoint (as if they resolve at the horizon). S <= 0 -> NaN.
 
 #![allow(clippy::excessive_precision, clippy::needless_range_loop, clippy::neg_cmp_op_on_partial_ord)]
 
 use rand::SeedableRng;
+use rand::distr::Open01;
 use rand_distr::{ChiSquared, Distribution, StandardNormal};
 use rand_xoshiro::Xoshiro256PlusPlus;
 #[cfg(feature = "parallel")]
@@ -41,10 +53,14 @@ pub struct Inputs {
     pub event_probs: Vec<f64>,
     pub event_deltas: Vec<Vec<f64>>,
     pub event_corr: f64,
+    /// Optional per-event one-factor loadings rho_k in [0, 1] (len K); None = `event_corr` for every event.
+    pub event_corr_vec: Option<Vec<f64>>,
     pub horizon_days: i64,
     pub paths: i64,
     pub seed: u64,
     pub student_t_df: f64,
+    /// CRRA risk aversion for `certainty_equivalent` (0 = skip, output NaN).
+    pub gamma: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -58,6 +74,15 @@ pub struct Output {
     pub prob_loss_10pct: f64,
     pub prob_gain: f64,
     pub event_cvar_share: Vec<f64>,
+    /// CRRA certainty equivalent of W in dollars (NaN when gamma == 0 or S <= 0).
+    pub certainty_equivalent: f64,
+    /// P(max drawdown within the horizon >= 20%) under the Brownian-bridge model (NaN when S <= 0).
+    pub prob_drawdown_20: f64,
+    /// 95th percentile of the max drawdown (fraction of S; the 1-in-20 worst dip).
+    pub drawdown_p95: f64,
+    pub drawdown_median: f64,
+    /// P(W >= S) (prob_gain is the strict P(W > S)).
+    pub prob_recover: f64,
     pub elapsed_ms: f64,
 }
 
@@ -120,6 +145,14 @@ pub fn validate(inp: &Inputs) -> Result<(), String> {
     if !(0.0..=1.0).contains(&inp.event_corr) {
         return Err(format!("event_corr={} must be in [0, 1]", inp.event_corr));
     }
+    if let Some(v) = &inp.event_corr_vec {
+        if v.len() != k {
+            return Err(format!("event_corr_vec has length {} (expected K={k})", v.len()));
+        }
+        if let Some(e) = v.iter().position(|r| !(0.0..=1.0).contains(r)) {
+            return Err(format!("event_corr_vec[{e}]={} must be in [0, 1]", v[e]));
+        }
+    }
     if inp.horizon_days < 1 || inp.horizon_days > MAX_HORIZON_DAYS {
         return Err(format!("horizon_days={} must be in [1, {MAX_HORIZON_DAYS}]", inp.horizon_days));
     }
@@ -128,6 +161,9 @@ pub fn validate(inp: &Inputs) -> Result<(), String> {
     }
     if inp.student_t_df.is_nan() {
         return Err("student_t_df is NaN (use <= 2 or inf for Gaussian diffusion)".into());
+    }
+    if !inp.gamma.is_finite() {
+        return Err(format!("gamma={} must be finite (0 = no certainty equivalent)", inp.gamma));
     }
     Ok(())
 }
@@ -313,8 +349,18 @@ struct Model {
     up: Vec<f64>,
     down: Vec<f64>,
     deltas: Vec<f64>,
-    sqrt_rho: f64,
-    sqrt_1m_rho: f64,
+    sqrt_rho: Vec<f64>,
+    sqrt_1m_rho: Vec<f64>,
+    start: f64,
+    bridge_var: f64,
+}
+
+/// Per-event loadings: `event_corr_vec` when given, else the scalar `event_corr` for every event.
+fn rho_vec(inp: &Inputs) -> Vec<f64> {
+    match &inp.event_corr_vec {
+        Some(v) => v.clone(),
+        None => vec![inp.event_corr; inp.event_probs.len()],
+    }
 }
 
 impl Model {
@@ -326,6 +372,14 @@ impl Model {
         let mut chol = cholesky_with_jitter(&inp.cov)?;
         chol.iter_mut().for_each(|x| *x *= sqrt_t);
         let drift = (0..n).map(|i| (inp.mu[i] - 0.5 * inp.cov[i][i]) * t).collect();
+        let start: f64 = inp.values.iter().sum();
+        let mut port_var = 0.0;
+        for i in 0..n {
+            for j in 0..n {
+                port_var += inp.values[i] * inp.cov[i][j] * inp.values[j];
+            }
+        }
+        let bridge_var = if start > 0.0 { (port_var / (start * start)).max(0.0) * t } else { 0.0 };
         let df = inp.student_t_df;
         let chi2 = if df > 2.0 && df.is_finite() {
             Some(ChiSquared::new(df).map_err(|e| format!("invalid student_t_df={df}: {e}"))?)
@@ -344,14 +398,18 @@ impl Model {
             up: inp.event_probs.iter().map(|&p| 1.0 - p).collect(),
             down: inp.event_probs.iter().map(|&p| -p).collect(),
             deltas: inp.event_deltas.iter().flatten().copied().collect(),
-            sqrt_rho: inp.event_corr.sqrt(),
-            sqrt_1m_rho: (1.0 - inp.event_corr).sqrt(),
+            sqrt_rho: rho_vec(inp).iter().map(|r| r.sqrt()).collect(),
+            sqrt_1m_rho: rho_vec(inp).iter().map(|r| (1.0 - r).sqrt()).collect(),
+            start,
+            bridge_var,
         })
     }
 
     /// Simulates one chunk of paths: writes terminal W per path and the K per-event jump P&L
-    /// contributions (sum_i V_i g_i f_k delta_ki, before the jump floor) per path.
-    fn run_chunk(&self, rng: &mut Xoshiro256PlusPlus, w_out: &mut [f64], contrib_out: &mut [f64], stride: usize) {
+    /// contributions (sum_i V_i g_i f_k delta_ki, before the jump floor) per path, and the bridge max drawdown
+    /// (uniforms from `bridge_rng` only, so `rng`'s stream and W are unchanged by the drawdown model).
+    fn run_chunk(&self, rng: &mut Xoshiro256PlusPlus, bridge_rng: &mut Xoshiro256PlusPlus, w_out: &mut [f64],
+                 contrib_out: &mut [f64], dd_out: &mut [f64], stride: usize) {
         let (n, k) = (self.n, self.k);
         let mut normals = vec![0.0; n];
         let mut vg = vec![0.0; n];
@@ -372,11 +430,10 @@ impl Model {
             jump.iter_mut().for_each(|j| *j = 0.0);
             if k > 0 {
                 let m: f64 = StandardNormal.sample(rng);
-                let common = self.sqrt_rho * m;
                 let contrib = &mut contrib_out[p * stride..p * stride + k];
                 for e in 0..k {
                     let eps: f64 = StandardNormal.sample(rng);
-                    let latent = common + self.sqrt_1m_rho * eps;
+                    let latent = self.sqrt_rho[e] * m + self.sqrt_1m_rho[e] * eps;
                     let f = if latent < self.thresholds[e] { self.up[e] } else { self.down[e] };
                     let d = &self.deltas[e * n..(e + 1) * n];
                     let mut pnl = 0.0;
@@ -392,8 +449,64 @@ impl Model {
                 w += vg[i] * (1.0 + jump[i]).max(JUMP_FLOOR);
             }
             *w_slot = w;
+            let u: f64 = Open01.sample(bridge_rng);
+            dd_out[p] = if self.start > 0.0 {
+                bridge_drawdown((w / self.start).max(W_FLOOR), self.bridge_var * t_scale * t_scale, u)
+            } else {
+                f64::NAN
+            };
         }
     }
+}
+
+/// Floor on W / S for logs and powers (wipe-outs and net-short negatives).
+pub const W_FLOOR: f64 = 1e-9;
+pub const DRAWDOWN_LINE: f64 = 0.20;
+
+/// Max drawdown of a Brownian bridge in log value from 0 to c = ln x with total variance `var`, U = `u` in (0, 1].
+/// When the minimum is the start or the end point it is exact: max(0, 1 - x).
+pub fn bridge_drawdown(x: f64, var: f64, u: f64) -> f64 {
+    let c = x.ln();
+    let m = 0.5 * (c - (c * c - 2.0 * var * u.ln()).sqrt());
+    if !(m < c.min(0.0)) {
+        (1.0 - x).max(0.0)
+    } else {
+        -m.exp_m1()
+    }
+}
+
+/// CRRA certainty equivalent of the terminal values (see the module doc); NaN when gamma == 0 or start <= 0.
+pub fn certainty_equivalent(w: &[f64], start: f64, gamma: f64) -> f64 {
+    if gamma == 0.0 || !(start > 0.0) || w.is_empty() {
+        return f64::NAN;
+    }
+    let n = w.len() as f64;
+    let logs = || w.iter().map(|&x| (x / start).max(W_FLOOR).ln());
+    if gamma == 1.0 {
+        return start * (logs().sum::<f64>() / n).exp();
+    }
+    let a = 1.0 - gamma;
+    let hi = logs().map(|l| a * l).fold(f64::NEG_INFINITY, f64::max);
+    let s: f64 = logs().map(|l| (a * l - hi).exp()).sum();
+    start * ((hi + (s / n).ln()) / a).exp()
+}
+
+/// Linear percentile (as `percentile_sorted`) by selection, reordering `v`; no NaNs expected.
+fn percentile_select(v: &mut [f64], q: f64) -> f64 {
+    let n = v.len();
+    if n == 1 {
+        return v[0];
+    }
+    let h = (n - 1) as f64 * (q / 100.0);
+    let lo = (h.floor() as usize).min(n - 1);
+    let (_, a, right) = v.select_nth_unstable_by(lo, f64::total_cmp);
+    let a = *a;
+    let frac = h - lo as f64;
+    if lo >= n - 1 || frac == 0.0 {
+        return a;
+    }
+    let b = right.iter().copied().fold(f64::INFINITY, f64::min);
+    a + frac * (b - a)
 }
 
 /// Wall clock for `elapsed_ms`: `Instant` natively; `Date.now()` on wasm32-unknown-unknown, where `Instant` panics.
@@ -432,15 +545,23 @@ fn wasm_now_ms() -> f64 {
 
 /// Runs every chunk of 2048 paths. Chunk c always uses the RNG stream `chunk_seed(seed, c)`, so the parallel
 /// (rayon) and sequential (wasm) paths produce identical numbers.
-fn run_chunks(model: &Model, seed: u64, w: &mut [f64], contrib: &mut [f64], stride: usize) {
-    let job = |(c, (w_chunk, contrib_chunk)): (usize, (&mut [f64], &mut [f64]))| {
+/// The drawdown uniforms come from the same seed after a xoshiro `long_jump` (2^192 steps ahead): a disjoint stream.
+fn run_chunks(model: &Model, seed: u64, w: &mut [f64], contrib: &mut [f64], dd: &mut [f64], stride: usize) {
+    type Slices<'a> = ((&'a mut [f64], &'a mut [f64]), &'a mut [f64]);
+    let job = |(c, ((w_chunk, contrib_chunk), dd_chunk)): (usize, Slices<'_>)| {
         let mut rng = Xoshiro256PlusPlus::seed_from_u64(chunk_seed(seed, c as u64));
-        model.run_chunk(&mut rng, w_chunk, contrib_chunk, stride);
+        let mut bridge_rng = rng.clone();
+        bridge_rng.long_jump();
+        model.run_chunk(&mut rng, &mut bridge_rng, w_chunk, contrib_chunk, dd_chunk, stride);
     };
     #[cfg(feature = "parallel")]
-    w.par_chunks_mut(CHUNK).zip(contrib.par_chunks_mut(CHUNK * stride)).enumerate().for_each(job);
+    w.par_chunks_mut(CHUNK)
+        .zip(contrib.par_chunks_mut(CHUNK * stride))
+        .zip(dd.par_chunks_mut(CHUNK))
+        .enumerate()
+        .for_each(job);
     #[cfg(not(feature = "parallel"))]
-    w.chunks_mut(CHUNK).zip(contrib.chunks_mut(CHUNK * stride)).enumerate().for_each(job);
+    w.chunks_mut(CHUNK).zip(contrib.chunks_mut(CHUNK * stride)).zip(dd.chunks_mut(CHUNK)).enumerate().for_each(job);
 }
 
 fn sort_values(v: &mut [f64]) {
@@ -460,7 +581,8 @@ pub fn simulate(inp: &Inputs) -> Result<Output, String> {
 
     let mut w = vec![0.0_f64; paths];
     let mut contrib = vec![0.0_f64; paths * stride];
-    run_chunks(&model, inp.seed, &mut w, &mut contrib, stride);
+    let mut dd = vec![0.0_f64; paths];
+    run_chunks(&model, inp.seed, &mut w, &mut contrib, &mut dd, stride);
 
     let start: f64 = inp.values.iter().sum();
     let expected = w.iter().sum::<f64>() / paths as f64;
@@ -476,6 +598,7 @@ pub fn simulate(inp: &Inputs) -> Result<Output, String> {
     let mut tail_contrib = vec![0.0; k];
     let mut n_loss10 = 0usize;
     let mut n_gain = 0usize;
+    let mut n_recover = 0usize;
     let loss_line = 0.9 * start;
     for (p, &wp) in w.iter().enumerate() {
         if wp <= p5 {
@@ -491,6 +614,9 @@ pub fn simulate(inp: &Inputs) -> Result<Output, String> {
         if wp > start {
             n_gain += 1;
         }
+        if wp >= start {
+            n_recover += 1;
+        }
     }
     let tail_n_f = tail_n.max(1) as f64;
     let cvar95 = start - tail_sum / tail_n_f;
@@ -504,6 +630,15 @@ pub fn simulate(inp: &Inputs) -> Result<Output, String> {
 
     let histogram = histogram(&w, &sorted);
 
+    let (prob_drawdown_20, drawdown_p95, drawdown_median) = if start > 0.0 {
+        let n_dd = dd.iter().filter(|&&d| d >= DRAWDOWN_LINE - 1e-12).count();
+        let p95 = percentile_select(&mut dd, 95.0);
+        let p50 = percentile_select(&mut dd, 50.0);
+        (n_dd as f64 / paths as f64, p95, p50)
+    } else {
+        (f64::NAN, f64::NAN, f64::NAN)
+    };
+
     Ok(Output {
         start_value: start,
         percentiles,
@@ -514,6 +649,11 @@ pub fn simulate(inp: &Inputs) -> Result<Output, String> {
         prob_loss_10pct: n_loss10 as f64 / paths as f64,
         prob_gain: n_gain as f64 / paths as f64,
         event_cvar_share,
+        certainty_equivalent: certainty_equivalent(&w, start, inp.gamma),
+        prob_drawdown_20,
+        drawdown_p95,
+        drawdown_median,
+        prob_recover: n_recover as f64 / paths as f64,
         elapsed_ms: started.ms(),
     })
 }
@@ -569,10 +709,12 @@ pub fn synthetic_inputs(paths: i64, seed: u64) -> Inputs {
         event_probs,
         event_deltas,
         event_corr: 0.3,
+        event_corr_vec: None,
         horizon_days: 90,
         paths,
         seed,
         student_t_df: 5.0,
+        gamma: 0.0,
     }
 }
 
@@ -588,10 +730,12 @@ mod tests {
             event_probs: vec![],
             event_deltas: vec![],
             event_corr: 0.0,
+            event_corr_vec: None,
             horizon_days: 90,
             paths: 10_000,
             seed: 7,
             student_t_df: 0.0,
+            gamma: 0.0,
         }
     }
 
@@ -674,8 +818,160 @@ mod tests {
         assert_eq!(a.percentiles, b.percentiles);
         assert_eq!(a.expected, b.expected);
         assert_eq!(a.event_cvar_share, b.event_cvar_share);
+        assert_eq!(a.prob_drawdown_20, b.prob_drawdown_20);
+        assert_eq!(a.drawdown_p95.to_bits(), b.drawdown_p95.to_bits());
+        assert_eq!(a.drawdown_median.to_bits(), b.drawdown_median.to_bits());
+        let mut g = inp.clone();
+        g.gamma = 3.0;
+        let ga = simulate(&g).unwrap();
+        let gb = pool.install(|| simulate(&g).unwrap());
+        assert_eq!(ga.certainty_equivalent.to_bits(), gb.certainty_equivalent.to_bits());
+        // gamma and the drawdown stream leave every terminal output untouched
+        assert_eq!(ga.percentiles, a.percentiles);
+        assert_eq!(ga.expected, a.expected);
+        assert_eq!(ga.drawdown_p95.to_bits(), a.drawdown_p95.to_bits());
         let c = simulate(&synthetic_inputs(20_000, 43)).unwrap();
         assert_ne!(a.expected, c.expected);
+    }
+
+    #[test]
+    fn event_corr_vec_matches_scalar_and_changes_dependence() {
+        let inp = synthetic_inputs(20_000, 11);
+        let a = simulate(&inp).unwrap();
+        let mut v = inp.clone();
+        v.event_corr_vec = Some(vec![inp.event_corr; inp.event_probs.len()]);
+        let b = simulate(&v).unwrap();
+        assert_eq!(a.percentiles, b.percentiles);
+        assert_eq!(a.expected.to_bits(), b.expected.to_bits());
+        assert_eq!(a.event_cvar_share, b.event_cvar_share);
+        // lower loadings on half the events -> a different (less clustered) tail
+        let mut lo = inp.clone();
+        lo.event_corr_vec = Some((0..inp.event_probs.len()).map(|e| if e % 2 == 0 { 0.0 } else { 0.3 }).collect());
+        assert_ne!(simulate(&lo).unwrap().percentiles, a.percentiles);
+        let mut bad = inp.clone();
+        bad.event_corr_vec = Some(vec![0.2; 3]);
+        assert!(validate(&bad).is_err());
+        bad.event_corr_vec = Some(vec![1.5; inp.event_probs.len()]);
+        assert!(validate(&bad).is_err());
+    }
+
+    fn norm_cdf(x: f64) -> f64 {
+        // erfc (Numerical Recipes erfcc, |rel err| < 1.2e-7)
+        let z = x.abs() / std::f64::consts::SQRT_2;
+        let t = 1.0 / (1.0 + 0.5 * z);
+        let r = t * (-z * z - 1.26551223
+            + t * (1.00002368
+                + t * (0.37409196
+                    + t * (0.09678418
+                        + t * (-0.18628806
+                            + t * (0.27886807
+                                + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))))
+            .exp();
+        if x >= 0.0 { 1.0 - 0.5 * r } else { 0.5 * r }
+    }
+
+    #[test]
+    fn certainty_equivalent_orders_and_limits() {
+        let mut inp = base(1);
+        inp.cov = vec![vec![0.16]];
+        inp.mu = vec![0.08];
+        inp.horizon_days = 365;
+        inp.paths = 100_000;
+        let mut prev = f64::INFINITY;
+        let mut mean = 0.0;
+        for g in [1e-7, 0.5, 1.0, 2.0, 5.0, 20.0] {
+            inp.gamma = g;
+            let out = simulate(&inp).unwrap();
+            assert!(out.certainty_equivalent < prev, "gamma {g}: {} >= {prev}", out.certainty_equivalent);
+            prev = out.certainty_equivalent;
+            if g == 1e-7 {
+                mean = out.expected;
+                assert!((out.certainty_equivalent - mean).abs() < 1e-3 * mean);
+            }
+        }
+        // lognormal: CE(gamma) = S exp((mu - gamma s^2 / 2) T); gamma = 2 -> 1000 exp(0.08 - 0.16) = 923.1
+        inp.gamma = 2.0;
+        let ce2 = simulate(&inp).unwrap().certainty_equivalent;
+        assert!((ce2 - 1000.0 * (-0.08f64).exp()).abs() < 3.0, "{ce2}");
+        assert!(mean > ce2);
+        inp.gamma = 0.0;
+        assert!(simulate(&inp).unwrap().certainty_equivalent.is_nan());
+        assert!(certainty_equivalent(&[0.0, 2.0], 1.0, 60.0).is_finite());
+        inp.gamma = f64::NAN;
+        assert!(simulate(&inp).unwrap_err().contains("gamma"));
+    }
+
+    #[test]
+    fn zero_vol_drawdown_is_terminal_loss() {
+        let mut inp = base(2);
+        inp.event_probs = vec![0.3];
+        inp.event_deltas = vec![vec![-0.5, 0.1]];
+        let out = simulate(&inp).unwrap();
+        // YES: 1000*(1-0.35) + 1000*1.07 = 1720 (dd 0.14); NO: 1000*1.15 + 1000*0.97 = 2120 (dd 0)
+        assert_eq!(out.prob_drawdown_20, 0.0);
+        assert!((out.drawdown_p95 - 0.14).abs() < 1e-12, "{}", out.drawdown_p95);
+        assert_eq!(out.drawdown_median, 0.0);
+        assert!((out.prob_recover - out.prob_gain).abs() < 1e-12 && (out.prob_recover - 0.7).abs() < 0.02);
+        inp.event_deltas = vec![vec![-0.9, 0.0]];
+        let out = simulate(&inp).unwrap();
+        // YES: 1000*(1-0.63) + 1000 = 1370 (dd 0.315)
+        assert!((out.prob_drawdown_20 - 0.3).abs() < 0.02);
+        assert!((out.drawdown_p95 - 0.315).abs() < 1e-12);
+        let flat = simulate(&base(3)).unwrap();
+        assert_eq!((flat.prob_drawdown_20, flat.drawdown_p95, flat.drawdown_median), (0.0, 0.0, 0.0));
+        assert_eq!(flat.prob_recover, 1.0);
+        assert_eq!(bridge_drawdown(0.8, 0.0, 0.3), 1.0 - 0.8);
+        assert_eq!(bridge_drawdown(1.2, 0.0, 1e-9), 0.0);
+    }
+
+    #[test]
+    fn bridge_drawdown_matches_gbm_running_minimum() {
+        // log X_t = nu t + s W_t; P(min_t<=T <= b) = Phi((b - nu T)/(s sqrt T)) + exp(2 nu b / s^2) Phi((b + nu T)/(s sqrt T))
+        let (s, t) = (0.5f64, 1.0f64);
+        let nu = -0.5 * s * s;
+        let mut inp = base(1);
+        inp.cov = vec![vec![s * s]];
+        inp.horizon_days = 365;
+        inp.paths = 400_000;
+        let out = simulate(&inp).unwrap();
+        let b = 0.8f64.ln();
+        let st = s * t.sqrt();
+        let p = norm_cdf((b - nu * t) / st) + (2.0 * nu * b / (s * s)).exp() * norm_cdf((b + nu * t) / st);
+        let se = (p * (1.0 - p) / inp.paths as f64).sqrt();
+        assert!((out.prob_drawdown_20 - p).abs() < 4.0 * se, "{} vs {p}", out.prob_drawdown_20);
+        // p95 drawdown d solves P(min <= ln(1 - d)) = 0.05
+        let tail = |d: f64| {
+            let b = (1.0 - d).ln();
+            norm_cdf((b - nu * t) / st) + (2.0 * nu * b / (s * s)).exp() * norm_cdf((b + nu * t) / st)
+        };
+        let (mut lo, mut hi) = (0.0, 0.999);
+        for _ in 0..60 {
+            let mid = 0.5 * (lo + hi);
+            if tail(mid) > 0.05 { lo = mid } else { hi = mid }
+        }
+        assert!((out.drawdown_p95 - lo).abs() < 0.005, "{} vs {lo}", out.drawdown_p95);
+    }
+
+    #[test]
+    fn negative_start_has_no_drawdown() {
+        let mut inp = base(2);
+        inp.values = vec![1000.0, -1500.0];
+        inp.cov = vec![vec![0.04, 0.0], vec![0.0, 0.04]];
+        inp.gamma = 2.0;
+        let out = simulate(&inp).unwrap();
+        assert!(out.prob_drawdown_20.is_nan() && out.drawdown_p95.is_nan() && out.certainty_equivalent.is_nan());
+        assert!((0.0..=1.0).contains(&out.prob_recover));
+    }
+
+    #[test]
+    fn percentile_select_matches_sorted() {
+        let v: Vec<f64> = (0..1001).map(|i| ((i * 7919) % 1001) as f64 * 0.37).collect();
+        let mut s = v.clone();
+        s.sort_by(f64::total_cmp);
+        for q in [0.0, 5.0, 50.0, 95.0, 99.9, 100.0] {
+            let mut w = v.clone();
+            assert_eq!(percentile_select(&mut w, q), percentile_sorted(&s, q));
+        }
     }
 
     #[test]

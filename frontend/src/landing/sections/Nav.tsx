@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AnimatePresence, motion, useMotionValueEvent, useScroll } from 'motion/react'
 import { ListIcon, XIcon } from '@phosphor-icons/react'
@@ -17,48 +17,104 @@ const LINKS = [
 
 const target = (ids: string[]) => ids.find((id) => document.getElementById(id)) ?? ids[0]
 
+const LAST = LINKS[LINKS.length - 1].label
+
 /**
  * Label of the last section (in page order) whose top has passed 45% of the viewport.
- * One IntersectionObserver on a 0-height line at 45%: it reports only when a section edge crosses the line, so nothing
- * is measured per scroll frame.
+ * One IntersectionObserver on a 0-height line at 45%: it fires only when a section edge crosses the line, so nothing
+ * is measured per scroll frame. Below-the-fold sections mount after first paint, so a MutationObserver re-collects
+ * the targets until all of them exist.
+ * Sections inside a content-visibility wrapper (.lp-cv) are measured by the wrapper: while offscreen their own boxes
+ * are skipped and report a top of 0, which would read as "passed".
+ * A nav click selects its link at once and holds it while the smooth scroll passes the sections in between.
  */
 function useActive() {
   const [active, setActive] = useState<string | null>(null)
+  const lockRef = useRef<{ label: string; until: number } | null>(null)
+  const atBottomRef = useRef(false)
+  const computeRef = useRef<() => void>(() => {})
+
+  const set = (label: string | null) => {
+    const lock = lockRef.current
+    if (lock) {
+      if (performance.now() < lock.until && label !== lock.label) return
+      lockRef.current = null
+    }
+    setActive(label)
+  }
+
   useEffect(() => {
-    const els = LINKS.map((l) => ({ label: l.label, el: document.getElementById(target(l.ids)) })).filter(
-      (x): x is { label: string; el: HTMLElement } => x.el != null,
-    )
-    if (els.length === 0) return
-    const passed = new Map<Element, boolean>()
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          const line = e.rootBounds ? e.rootBounds.top : window.innerHeight * 0.45
-          passed.set(e.target, e.isIntersecting || e.boundingClientRect.top <= line)
+    let els: { label: string; box: HTMLElement }[] = []
+    let io: IntersectionObserver | null = null
+
+    const compute = () => {
+      if (atBottomRef.current) return set(LAST)
+      const line = window.innerHeight * 0.45
+      let best: { label: string; top: number } | null = null
+      for (const { label, box } of els) {
+        const top = box.getBoundingClientRect().top
+        if (top > line) continue
+        if (!best || top > best.top) best = { label, top }
+      }
+      set(best?.label ?? null)
+    }
+    computeRef.current = compute
+
+    const collect = () => {
+      const next = LINKS.flatMap((l) => {
+        const el = document.getElementById(target(l.ids))
+        return el ? [{ label: l.label, box: el.closest<HTMLElement>('.lp-cv') ?? el }] : []
+      })
+      if (next.length === els.length && next.every((x, i) => x.box === els[i].box)) return next.length === LINKS.length
+      els = next
+      io?.disconnect()
+      io = new IntersectionObserver(compute, { rootMargin: '-45% 0px -55% 0px', threshold: 0 })
+      els.forEach(({ box }) => io!.observe(box))
+      return els.length === LINKS.length
+    }
+
+    let mo: MutationObserver | null = null
+    if (!collect()) {
+      mo = new MutationObserver(() => {
+        if (collect()) {
+          mo?.disconnect()
+          mo = null
         }
-        let best: { label: string; top: number } | null = null
-        for (const { label, el } of els) {
-          if (!passed.get(el)) continue
-          const top = el.getBoundingClientRect().top
-          if (!best || top > best.top) best = { label, top }
-        }
-        setActive(best?.label ?? null)
-      },
-      { rootMargin: '-45% 0px -55% 0px', threshold: 0 },
-    )
-    els.forEach(({ el }) => io.observe(el))
-    return () => io.disconnect()
+      })
+      mo.observe(document.body, { childList: true, subtree: true })
+    }
+    return () => {
+      mo?.disconnect()
+      io?.disconnect()
+    }
   }, [])
-  return active
+
+  /** Called per scroll frame: the last section may never reach the 45% line, so the page bottom selects it. */
+  const onScroll = (y: number) => {
+    const bottom = y + window.innerHeight >= document.documentElement.scrollHeight - 4
+    if (bottom === atBottomRef.current) return
+    atBottomRef.current = bottom
+    computeRef.current()
+  }
+
+  const select = (label: string) => {
+    lockRef.current = { label, until: performance.now() + 1600 }
+    setActive(label)
+  }
+
+  return { active, onScroll, select }
 }
 
 export function Nav() {
-  const active = useActive()
+  const { active, onScroll, select } = useActive()
   const [open, setOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
   const { scrollY } = useScroll()
   /* React bails out unless the boolean flips, so this is one compare per scroll frame */
-  useMotionValueEvent(scrollY, 'change', (y) => setScrolled(y > 40))
+  useMotionValueEvent(scrollY, 'change', (y) => {
+    setScrolled(y > 40)
+    onScroll(y)
+  })
 
   useEffect(() => {
     if (!open) return
@@ -67,9 +123,10 @@ export function Nav() {
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
-  const go = (ids: string[]) => {
+  const go = (l: (typeof LINKS)[number]) => {
     setOpen(false)
-    scrollToId(target(ids))
+    select(l.label)
+    scrollToId(target(l.ids))
   }
 
   return (
@@ -103,7 +160,7 @@ export function Nav() {
                   aria-current={active === l.label ? 'true' : undefined}
                   onClick={(e) => {
                     e.preventDefault()
-                    go(l.ids)
+                    go(l)
                   }}
                   className={cn(
                     'lp-focus relative block rounded-full px-3 py-2 text-[13.5px] leading-4 transition-colors duration-200 hover:text-text-light',
@@ -162,7 +219,7 @@ export function Nav() {
                     href={`#${l.ids[0]}`}
                     onClick={(e) => {
                       e.preventDefault()
-                      go(l.ids)
+                      go(l)
                     }}
                     className={cn(
                       'lp-focus block rounded-2xl px-4 py-3 text-[15px] transition-colors',

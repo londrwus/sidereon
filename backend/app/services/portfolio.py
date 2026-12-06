@@ -38,7 +38,9 @@ from app.providers.prices.coingecko import CoinGeckoPrices
 from app.providers.prices.jupiter import JupiterPrices
 from app.providers.prices.logos import LogoResolver
 from app.providers.prices.markets import MarketSharePrices
+from app.providers.prices.xstocks import xstock_symbol
 from app.providers.prices.yahoo import YahooPrices
+from app.services.venues.phoenix import PhoenixPrices
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +73,28 @@ def _dt(iso: str) -> datetime:
         return datetime.now(UTC)
 
 
+
+XSTOCK_BAND = 1.5  # an xStock tracks one share: a Jupiter quote outside 1/1.5x..1.5x of the share price is a thin pool
+
+
+def xstock_base(symbol: str, price_key: str | None, asset_class: str | None) -> str | None:
+    """'NVDAx' (priced on Jupiter, equity/ETF) -> 'NVDA'; None for anything else."""
+    if asset_class not in ("equity", "etf") or not (price_key or "").startswith("jup:"):
+        return None
+    if len(symbol) < 2 or symbol[-1] not in "xX":
+        return None
+    return symbol[:-1].upper()
+
+
+def canonical_symbol(d: PositionDraft) -> str:
+    """Upper-case tickers, except xStocks keep their lower-case suffix (NVDAx, CLSKx)."""
+    known_sym = xstock_symbol(d.symbol)
+    if known_sym:
+        return known_sym
+    if xstock_base(d.symbol, d.price_key, d.asset_class):
+        return d.symbol[:-1].upper() + "x"
+    return d.symbol.upper()
+
 class PortfolioServiceImpl:
     def __init__(self, container) -> None:
         self.container = container
@@ -81,7 +105,8 @@ class PortfolioServiceImpl:
         self.yahoo = YahooPrices(http)
         self.coingecko = CoinGeckoPrices(http)
         self.jupiter = JupiterPrices(http)
-        self.prices = PriceBook([self.yahoo, self.coingecko, self.jupiter, MarketSharePrices(self._indexed_market)])
+        self.prices = PriceBook([self.yahoo, self.coingecko, self.jupiter, MarketSharePrices(self._indexed_market),
+                                 PhoenixPrices()])
         self.resolver = SymbolResolver(self.yahoo)
         self.logos = LogoResolver(http)
         self._logo_tasks: set[asyncio.Task] = set()
@@ -169,6 +194,28 @@ class PortfolioServiceImpl:
         await asyncio.gather(self._reprice(holdings), self._fill_logos(holdings, persist=True))
         return self._build(accounts, holdings)
 
+    async def _xstock_refs(self, items: list[tuple[str, str | None, str | None]]) -> dict[str, float]:
+        """Share price of each xStock's underlying ({'NVDA': 182.1}), used to reject thin-pool Jupiter quotes."""
+        bases = sorted({b for s, k, c in items if (b := xstock_base(s, k, c))})
+        if not bases:
+            return {}
+        try:
+            infos = await self.resolver.resolve_many(bases)
+            keys = {b: i.price_key for b, i in infos.items() if i and i.price_key and not i.price_key.startswith("jup:")}
+            quotes = await asyncio.wait_for(self.prices.quotes(list(set(keys.values()))), PRICE_TIMEOUT_S) if keys else {}
+        except Exception:  # noqa: BLE001  the check is best-effort; Jupiter's price stands without it
+            log.warning("xStock reference prices unavailable")
+            return {}
+        return {b: q.price_usd for b, k in keys.items() if (q := quotes.get(k)) and q.price_usd > 0}
+
+    @staticmethod
+    def _sane_price(symbol: str, price_key: str | None, asset_class: str | None, price: float,
+                    refs: dict[str, float]) -> float:
+        ref = refs.get(xstock_base(symbol, price_key, asset_class) or "")
+        if ref and price > 0 and not (1 / XSTOCK_BAND <= price / ref <= XSTOCK_BAND):
+            return ref
+        return price
+
     async def _reprice(self, holdings: list[HoldingRow]) -> None:
         keys = [h.price_key for h in holdings if h.price_key]
         if not keys:
@@ -178,13 +225,15 @@ class PortfolioServiceImpl:
         except TimeoutError:
             log.warning("price refresh timed out; using stored prices")
             return
+        refs = await self._xstock_refs([(h.symbol, h.price_key, h.asset_class) for h in holdings])
         updates = []
         for h in holdings:
             q = quotes.get(h.price_key or "")
             if not q or q.price_usd <= 0:
+                h.price_usd = self._sane_price(h.symbol, h.price_key, h.asset_class, h.price_usd, refs)
                 h.value_usd = h.quantity * h.price_usd
                 continue
-            h.price_usd = q.price_usd
+            h.price_usd = self._sane_price(h.symbol, h.price_key, h.asset_class, q.price_usd, refs)
             h.change_24h_pct = q.change_24h_pct if q.change_24h_pct is not None else h.change_24h_pct
             h.value_usd = h.quantity * h.price_usd
             updates.append((h.price_usd, h.value_usd, h.change_24h_pct, h.id))
@@ -194,7 +243,8 @@ class PortfolioServiceImpl:
             log.exception("could not persist refreshed prices")
 
     def _build(self, accounts: list[AccountRow], holdings: list[HoldingRow]) -> Portfolio:
-        total = sum(max(h.value_usd, 0.0) for h in holdings)
+        # perp shorts (and their cash leg) are real negative values; elsewhere a negative value is bad data
+        total = sum(h.value_usd if h.source == "phoenix" else max(h.value_usd, 0.0) for h in holdings)
         change_usd = 0.0
         out: list[Holding] = []
         for h in sorted(holdings, key=lambda x: -x.value_usd):
@@ -278,17 +328,19 @@ class PortfolioServiceImpl:
                 quotes = await asyncio.wait_for(self.prices.quotes(keys), PRICE_TIMEOUT_S)
             except TimeoutError:
                 log.warning("pricing timed out while storing %s", acc.id)
+        refs = await self._xstock_refs([(d.symbol, d.price_key, d.asset_class) for d in drafts])
         rows: list[HoldingRow] = []
         for d in drafts:
             q = quotes.get(d.price_key or "")
             price = q.price_usd if q and q.price_usd > 0 else (d.price_usd or 0.0)
+            price = self._sane_price(d.symbol, d.price_key, d.asset_class, price, refs)
             chg = q.change_24h_pct if q and q.change_24h_pct is not None else d.change_24h_pct
             rows.append(
                 HoldingRow(
                     id=holding_id(acc.id, draft_key(d)),
                     account_id=acc.id,
                     session=acc.session,
-                    symbol=d.symbol.upper(),
+                    symbol=canonical_symbol(d),
                     name=d.name or d.symbol.upper(),
                     asset_class=d.asset_class or "other",
                     quantity=d.quantity,
@@ -303,9 +355,9 @@ class PortfolioServiceImpl:
             )
         self.db.holdings.replace(acc.id, rows)
 
-    async def load_demo(self, session: str) -> Portfolio:
+    async def load_demo(self, session: str, persona: str = "maya") -> Portfolio:
         self.db.accounts.delete_demo(session)
-        for demo in demo_accounts(await self._live_markets()):
+        for demo in demo_accounts(await self._live_markets(), persona):
             acc = self.db.accounts.add(
                 AccountRow(
                     id=new_id("acc"),
@@ -345,6 +397,7 @@ class PortfolioServiceImpl:
         )
         self.db.accounts.add(acc)
         await self._sync_row(acc)
+        await self._link_phoenix(acc)
         return await self._account_out(session, acc.id)
 
     async def _sync_row(self, acc: AccountRow) -> None:
@@ -397,4 +450,16 @@ class PortfolioServiceImpl:
         if acc is None:
             raise LookupError("account not found")
         await self._sync_row(acc)
+        await self._link_phoenix(acc)
         return await self._account_out(session, account_id)
+
+    async def _link_phoenix(self, acc: AccountRow) -> None:
+        """A Solana wallet that trades on Phoenix brings its perp positions along as a linked Phoenix account."""
+        if acc.provider != "solana" or not acc.address or acc.is_demo:
+            return
+        from app.providers.portfolio.phoenix_positions import link_wallets
+
+        try:
+            await link_wallets(self, acc.session, acc.address.split(",")[:5])
+        except Exception:
+            log.warning("phoenix link failed for %s", acc.id, exc_info=True)

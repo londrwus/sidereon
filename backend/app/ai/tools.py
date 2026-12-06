@@ -355,11 +355,11 @@ async def get_allocation_suggestions(
 async def quote_hedge(
     container: Any, session: str, args: dict[str, Any]
 ) -> dict[str, Any]:
-    coverage = args.get("coverage", 0.5)
+    coverage = args.get("coverage")  # None = automatic, cost-aware size
     try:
-        coverage = max(0.05, min(1.0, float(coverage)))
+        coverage = max(0.05, min(1.0, float(coverage))) if coverage not in (None, "") else None
     except (TypeError, ValueError):
-        coverage = 0.5
+        coverage = None
     budget = args.get("budget_usd")
     req = HedgeQuoteRequest(
         instrument=args.get("instrument") or "outcome",
@@ -437,6 +437,39 @@ _EMPTY: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+async def get_for_you(container: Any, session: str, args: dict[str, Any]) -> dict[str, Any]:
+    f = await container.foryou.foryou(session)
+    p = f.profile
+    out: dict[str, Any] = {
+        "profile": {"label": p.label, "style": p.style, "size_tier": p.size_tier, "mix": p.mix,
+                    "risk_aversion_gamma": p.gamma, "max_single_bet_pct": _pct(p.stake_cap_share), "why": p.why,
+                    "focus": p.focus},
+        "headline": f.headline,
+        "good_case_90d_usd": _r(f.good_case_usd), "bad_case_90d_usd": _r(f.bad_case_usd),
+        "upside": [
+            {"event": u.question, "market_id": u.market_id, "venue": u.venue, "good_outcome": u.side.upper(),
+             "chance_pct": _pct(u.prob), "gain_if_it_happens_usd": _r(u.gain_usd), "holdings": u.symbols,
+             "boost": None if u.boost is None else {
+                 "stake_usd": u.boost.stake_usd, "pays_usd": u.boost.payout_usd, "multiple": u.boost.multiple,
+                 "average_cost_usd": u.boost.expected_cost_usd}}
+            for u in f.upside
+        ],
+        "idle": [{"symbol": i.symbol, "value_usd": i.value_usd, "staking_apy_pct": _pct(i.apy),
+                  "per_year_usd": i.yearly_usd} for i in f.idle],
+    }
+    if f.book is not None:
+        b = f.book
+        out["prediction_book"] = {
+            "headline": b.headline, "value_usd": b.value_usd, "max_payout_usd": b.max_payout_usd,
+            "expected_usd": b.expected_usd, "settling_7d": b.settling_7d,
+            "positions": [{"question": _short(x.question, 100), "outcome": x.outcome, "value_usd": x.value_usd,
+                           "pays_if_right_usd": x.payout_usd, "market_chance_pct": _pct(x.chance),
+                           "fair_chance_pct": _pct(x.fair_chance), "ends_in_days": x.ends_in_days, "read": x.read,
+                           "read_line": x.read_line} for x in b.positions[:8]],
+        }
+    return out
+
+
 TOOLS: list[Tool] = [
     Tool(
         name="get_portfolio",
@@ -499,7 +532,7 @@ TOOLS: list[Tool] = [
     Tool(
         name="search_markets",
         description=(
-            "Search live prediction markets (Polymarket, Kalshi) by keywords. Returns market ids, questions, odds, "
+            "Search live prediction markets (Polymarket, Kalshi, World) by keywords. Returns market ids, questions, odds, "
             "venue and volume. Use to find the market id for an event the user mentions."
         ),
         input_schema={
@@ -529,7 +562,7 @@ TOOLS: list[Tool] = [
             "properties": {
                 "market_id": {
                     "type": "string",
-                    "description": "Market id, e.g. 'polymarket:12345' or 'kalshi:TICKER'.",
+                    "description": "Market id, e.g. 'polymarket:12345', 'kalshi:TICKER' or 'world:TICKER'.",
                 },
                 "interval": {
                     "type": "string",
@@ -579,6 +612,18 @@ TOOLS: list[Tool] = [
         handler=simulate_portfolio,
     ),
     Tool(
+        name="get_for_you",
+        description=(
+            "What matters most for THIS portfolio: its profile (size, mix, risk style from portfolio size: growth for "
+            "small portfolios, protect for large ones), upside events that would lift the holdings (with optional small "
+            "upside bets and their average cost), a read on prediction-market positions (payout, market vs fair "
+            "chance, hold/even/sell) and idle SOL that could earn staking yield. Use it for 'what should I focus on', "
+            "'how can this grow', 'how are my bets' and to pitch answers at the right risk level."
+        ),
+        input_schema=_EMPTY,
+        handler=get_for_you,
+    ),
+    Tool(
         name="get_allocation_suggestions",
         description=(
             "Rebalancing and hedging ideas from a tail-risk (CVaR) optimiser: trims, adds, diversification and hedges, "
@@ -592,7 +637,8 @@ TOOLS: list[Tool] = [
         description=(
             "Price a hedge against one event: which side to buy, shares, cost, payout and how the portfolio looks "
             "hedged vs unhedged in both outcomes. instrument 'outcome' buys prediction-market shares (Solana via "
-            "Jupiter when executable); 'perp' shorts a Phoenix perpetual (market_id 'phoenix:<SYMBOL>'). Quotes only; "
+            "Jupiter when executable); 'perp' shorts a Phoenix perpetual (market_id 'phoenix:<SYMBOL>'); 'trim' sells part of "
+            "a position held in the user's Solana wallet (e.g. an xStock like NVDAx) into USDC via Jupiter. Quotes only; "
             "nothing is executed."
         ),
         input_schema={
@@ -603,9 +649,9 @@ TOOLS: list[Tool] = [
                     "type": "number",
                     "minimum": 0.05,
                     "maximum": 1,
-                    "description": "Fraction of the loss to protect (default 0.5).",
+                    "description": "Fraction of the loss to protect. Omit for the automatic, cost-aware size.",
                 },
-                "instrument": {"type": "string", "enum": ["outcome", "perp"]},
+                "instrument": {"type": "string", "enum": ["outcome", "perp", "trim"]},
                 "budget_usd": {
                     "type": "number",
                     "minimum": 0,

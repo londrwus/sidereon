@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { cn } from '@/lib/utils'
 import { DUR, EASE, Orbit, Reveal, STAGGER, useFlash } from '../motion'
 import { usePortfolio } from '../store/portfolio'
+import { ConnectorLogo, PROVIDER_NAME } from './connectorMeta'
 
 export { EASE }
 
@@ -165,6 +166,8 @@ export function Spinner({ className, size, label }: { className?: string; size?:
   return <Orbit size={size} label={label} className={className} />
 }
 
+const CONNECT_LOGOS = ['trading212', 'ibkr', 'coinbase', 'binance', 'phantom', 'polymarket', 'bitcoin', 'kraken']
+
 /** Shown instead of a screen's analytics when there is nothing to analyse yet. */
 export function NoPortfolio({ what, image = '/assets/objects/compass.webp' }: { what: string; image?: string }) {
   const loadDemo = usePortfolio((s) => s.loadDemo)
@@ -174,7 +177,17 @@ export function NoPortfolio({ what, image = '/assets/objects/compass.webp' }: { 
     <Card initial="hidden" animate="show" className="flex flex-col items-center gap-4 px-6 py-14 text-center">
       <img src={image} alt="" width={112} height={112} loading="lazy" decoding="async" className="h-28 w-auto object-contain drop-shadow-[0_18px_30px_rgba(0,0,0,0.5)]" />
       <div className="font-display text-[26px] text-text-light">Connect a portfolio first</div>
-      <p className="max-w-md text-[13.5px] text-[#8C8880]">Sidereon needs to know what you hold to show {what}. It takes a minute, or explore with Maya’s demo portfolio.</p>
+      <div className="flex items-center" aria-label="Brokers, exchanges and wallets you can connect">
+        {CONNECT_LOGOS.map((id, i) => (
+          <span key={id} className="rounded-full ring-2 ring-[#161514]" style={{ marginLeft: i ? -8 : 0, zIndex: CONNECT_LOGOS.length - i }}>
+            <ConnectorLogo id={id} label={PROVIDER_NAME[id]} size={30} className="rounded-full" />
+          </span>
+        ))}
+        <span className="ml-2 font-mono text-[11px] text-[#8C8880]">+6</span>
+      </div>
+      <div className="font-mono text-[10.5px] tracking-[0.08em] text-[#8C8880] uppercase">
+        Read-only · 1 minute · to see {what}
+      </div>
       <div className="mt-1 flex flex-wrap justify-center gap-2">
         <button className="btn btn-md btn-primary" disabled={demoLoading} onClick={() => void loadDemo()}>
           {demoLoading && <Spinner />} Load the demo portfolio

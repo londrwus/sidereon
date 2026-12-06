@@ -65,3 +65,37 @@ def test_scenarios_are_gross_returns():
     assert r.shape == (1000, 2)
     assert set(np.round(r[:, 0], 6)) == {1.05, 0.95}
     assert np.allclose(r[:, 1], 1.0)
+
+
+def test_numpy_twin_path_metrics():
+    sim = NumpySimulator()
+    flat = _run(sim, values=[1000.0], mu=[0.0], cov=[[0.0]], event_probs=[0.4], event_deltas=[[-0.6]], paths=50_000)
+    assert flat["drawdown_p95"] == pytest.approx(0.36, abs=1e-12)
+    assert flat["drawdown_median"] == 0.0
+    assert flat["certainty_equivalent"] is None
+    assert flat["prob_recover"] == pytest.approx(1 - flat["prob_drawdown_20"], abs=1e-12)
+    kw = {"values": [1000.0], "mu": [0.08], "cov": [[0.16]], "horizon_days": 365, "paths": 100_000, "student_t_df": 0.0}
+    ces = [_run(sim, gamma=g, **kw)["certainty_equivalent"] for g in (1e-7, 1.0, 2.0, 5.0)]
+    assert ces == sorted(ces, reverse=True)
+    assert ces[0] == pytest.approx(_run(sim, **kw)["expected"], rel=1e-6)
+    assert ces[2] == pytest.approx(1000 * np.exp(0.08 - 0.16), rel=5e-3)  # lognormal CRRA closed form
+    base = _run(sim, **kw)
+    with_gamma = _run(sim, gamma=3.0, **kw)
+    assert base["percentiles"] == with_gamma["percentiles"] and base["drawdown_p95"] == with_gamma["drawdown_p95"]
+
+
+def test_engine_path_metrics_match_numpy_twin():
+    """Rust and the twin use different RNG streams: agreement is within Monte Carlo error."""
+    eng = SimulationEngine()
+    kw = {"values": [5000.0, 3000.0, 400.0], "mu": [0.06, 0.08, 0.0],
+          "cov": [[0.04, 0.012, 0.0], [0.012, 0.36, 0.0], [0.0, 0.0, 0.0]], "event_probs": [0.3, 0.1],
+          "event_deltas": [[-0.1, -0.2, 0.0], [0.02, -0.3, 2.0]], "paths": 200_000, "horizon_days": 180,
+          "gamma": 3.0}
+    a = _run(eng, **kw)
+    b = _run(NumpySimulator(), **kw)
+    assert a["prob_drawdown_20"] == pytest.approx(b["prob_drawdown_20"], abs=0.006)
+    assert a["drawdown_p95"] == pytest.approx(b["drawdown_p95"], abs=0.006)
+    assert a["drawdown_median"] == pytest.approx(b["drawdown_median"], abs=0.004)
+    assert a["prob_recover"] == pytest.approx(b["prob_recover"], abs=0.006)
+    assert a["certainty_equivalent"] == pytest.approx(b["certainty_equivalent"], rel=0.005)
+    assert a["certainty_equivalent"] < a["expected"]

@@ -166,7 +166,7 @@ class PolymarketProvider:
             tags=list(dict.fromkeys(tag_list))[:12],
             description=(f"{ev.get('title', '')}. {desc}" if multi else desc)[:1500],
             prob_yes=round(p, 4),
-            prob_adj=round(adjust_probability(p, days, category), 4),
+            prob_adj=round(adjust_probability(p, days, category, spread), 4),
             confidence=confidence(vol_1w, spread, days),
             volume_usd=fnum(m.get("volumeNum")) or fnum(m.get("volume")) or 0.0,
             volume_24h_usd=fnum(m.get("volume24hr")) or 0.0,
@@ -237,7 +237,7 @@ class PolymarketProvider:
         return market.model_copy(
             update={
                 "prob_yes": round(p, 4),
-                "prob_adj": round(adjust_probability(p, days, market.category), 4),
+                "prob_adj": round(adjust_probability(p, days, market.category, spread), 4),
                 "change_24h": change,
                 "spread": spread if spread is not None else market.spread,
                 "outcomes": [
@@ -259,17 +259,17 @@ class JupiterThrottle:
         self._last = 0.0
 
     async def __aenter__(self):
+        # spaces request *starts* only: a slow response (an index page can take 40 s) must not hold up quotes and orders
         if self._lock is None:
             self._lock = asyncio.Lock()
-        await self._lock.acquire()
-        wait = self.gap - (time.monotonic() - self._last)
-        if wait > 0:
-            await asyncio.sleep(wait)
+        async with self._lock:
+            wait = self.gap - (time.monotonic() - self._last)
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._last = time.monotonic()
 
     async def __aexit__(self, *exc):
-        self._last = time.monotonic()
-        if self._lock is not None:
-            self._lock.release()
+        return None
 
 
 jupiter_throttle = JupiterThrottle(2.05)

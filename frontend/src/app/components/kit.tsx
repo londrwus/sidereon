@@ -73,7 +73,7 @@ export function Tag({ className, children, active, ...rest }: ComponentProps<'sp
 
 export function VenueBadge({ venue, url, className }: { venue: Venue; url?: string; className?: string }) {
   const label = VENUE_LABEL[venue] ?? venue
-  const dot = venue === 'kalshi' || venue === 'dflow' ? 'bg-[#6FB7A0]' : venue === 'phoenix' ? 'bg-[#D9775C]' : 'bg-[#7C8CF0]'
+  const dot = venue === 'kalshi' || venue === 'dflow' ? 'bg-[#6FB7A0]' : venue === 'phoenix' ? 'bg-[#D9775C]' : venue === 'world' ? 'bg-[#E3A6D8]' : 'bg-[#7C8CF0]'
   const inner = (
     <>
       <span className={cn('size-1.5 rounded-full', dot)} />

@@ -1,7 +1,7 @@
 // Demo data used when the backend is unreachable: Maya's portfolio, a curated set of live-looking markets,
 // and the per-holding sensitivities that turn them into EventRisk objects (same formulas as the backend:
 // impact_yes = (1-p)·Δ, impact_no = -p·Δ).
-import type { Account, AssetClass, EventRisk, Exposure, Holding, Market, Portfolio, Provider, Severity, Venue } from './types'
+import type { Account, AssetClass, EventRisk, Exposure, Holding, Market, Materiality, Portfolio, Provider, Severity, Venue } from './types'
 
 const NOW = () => new Date().toISOString()
 const inDays = (d: number) => new Date(Date.now() + d * 86400000).toISOString()
@@ -139,6 +139,75 @@ export function mayaState(): { accounts: Account[]; holdings: Holding[] } {
     const info = assetInfo(s.symbol)
     return makeHolding(s.symbol, s.value / info.price, acc)
   })
+  return { accounts, holdings }
+}
+
+type PersonaKey = 'maya' | 'starter' | 'stocks' | 'predictions'
+type SeedAccount = { id: string; provider: Provider; label: string; address?: string }
+
+const PERSONA_SEEDS: Record<Exclude<PersonaKey, 'maya'>, { accounts: SeedAccount[]; seeds: Seed[] }> = {
+  starter: {
+    accounts: [{ id: 'acc_phantom', provider: 'solana', label: 'Phantom', address: MAYA_WALLET }],
+    seeds: [
+      { symbol: 'SOL', value: 640, account: 'acc_phantom' },
+      { symbol: 'JUP', value: 310, account: 'acc_phantom' },
+      { symbol: 'USDC', value: 250, account: 'acc_phantom' },
+    ],
+  },
+  stocks: {
+    accounts: [
+      { id: 'acc_ibkr', provider: 'ibkr', label: 'IBKR' },
+      { id: 'acc_t212', provider: 'trading212', label: 'Trading 212' },
+    ],
+    seeds: [
+      { symbol: 'VWRL', value: 42000, account: 'acc_ibkr' },
+      { symbol: 'SPY', value: 24000, account: 'acc_ibkr' },
+      { symbol: 'NVDA', value: 14000, account: 'acc_t212' },
+      { symbol: 'TSLA', value: 8000, account: 'acc_t212' },
+      { symbol: 'CASH', value: 12000, account: 'acc_ibkr' },
+    ],
+  },
+  predictions: {
+    accounts: [{ id: 'acc_poly', provider: 'polymarket', label: 'Polymarket' }],
+    seeds: [{ symbol: 'USDC', value: 900, account: 'acc_poly' }],
+  },
+}
+
+/** Kai's prediction positions (offline predictions persona): market id, held side, shares. */
+const KAI_POSITIONS: [string, 'YES' | 'NO', number][] = [
+  ['polymarket:sol-spot-etf-approved-march', 'YES', 2400],
+  ['polymarket:fed-cut-january', 'YES', 1800],
+  ['polymarket:tesla-robotaxi-delayed-june', 'NO', 1500],
+]
+
+/** The demo portfolios behind POST /portfolio/demo?persona= (offline copies; Maya is the default). */
+export function personaState(persona: PersonaKey = 'maya'): { accounts: Account[]; holdings: Holding[] } {
+  if (persona === 'maya') return mayaState()
+  const def = PERSONA_SEEDS[persona]
+  const accounts: Account[] = def.accounts.map((a) => ({ ...a, address: a.address ?? null, status: 'ok', error: null, last_synced: NOW(), holdings_count: 0, value_usd: 0 }))
+  const holdings = def.seeds.map((s) => makeHolding(s.symbol, s.value / assetInfo(s.symbol).price, def.accounts.find((a) => a.id === s.account)!))
+  if (persona === 'predictions') {
+    for (const [id, side, qty] of KAI_POSITIONS) {
+      const d = EVENT_DEFS.find((e) => e.id === id)
+      if (!d) continue
+      const px = side === 'YES' ? d.p : 1 - d.p
+      holdings.push({
+        id: `h_acc_poly_${d.id}`,
+        account_id: 'acc_poly',
+        symbol: `${d.short.slice(0, 18)} · ${side}`,
+        name: d.question,
+        asset_class: 'prediction',
+        quantity: qty,
+        price_usd: px,
+        value_usd: qty * px,
+        weight: 0,
+        change_24h_pct: 0,
+        logo_url: null,
+        source: 'polymarket',
+        market_id: d.id,
+      })
+    }
+  }
   return { accounts, holdings }
 }
 
@@ -383,6 +452,26 @@ export function severityFor(swing: number, total: number): Severity {
   return r > 0.04 ? 'high' : r > 0.015 ? 'moderate' : 'low'
 }
 
+/** Expected hit (probability x loss) at which an event is worth acting on, as a share of the portfolio. */
+const ACT_LOSS_SHARE = 0.02
+/** Loss if it happens below which an event is quiet for this portfolio. */
+const QUIET_WORST_SHARE = 0.015
+
+/** How much an event matters for this portfolio (offline stand-in for the backend's materiality). */
+export function materialityFor(yesUsd: number, noUsd: number, p: number, total: number): Materiality {
+  const worst = Math.min(yesUsd, noUsd)
+  const badYes = yesUsd <= noUsd
+  const pBad = badYes ? p : 1 - p
+  const worst_share = total > 0 ? Math.max(0, -worst) / total : 0
+  const loss_share = pBad * worst_share
+  if (loss_share >= ACT_LOSS_SHARE) return { tier: 'act', loss_share, worst_share, watch_level: null, note: 'Big enough to act on' }
+  if (worst_share < QUIET_WORST_SHARE) return { tier: 'quiet', loss_share, worst_share, watch_level: null, note: 'Small for your portfolio' }
+  const pAct = ACT_LOSS_SHARE / worst_share
+  if (pAct >= 0.95) return { tier: 'quiet', loss_share, worst_share, watch_level: null, note: 'Unlikely to matter' }
+  const level = Math.round((badYes ? pAct : 1 - pAct) * 20) / 20
+  return { tier: 'watch', loss_share, worst_share, watch_level: level, note: `Matters ${badYes ? 'above' : 'below'} ${Math.round(level * 100)}%` }
+}
+
 export function buildEventRisks(holdings: Holding[], overrides: Record<string, number> = {}): EventRisk[] {
   const total = holdings.reduce((s, h) => s + h.value_usd, 0)
   const out: EventRisk[] = []
@@ -421,6 +510,7 @@ export function buildEventRisks(holdings: Holding[], overrides: Record<string, n
       portfolio_impact_no_usd: no,
       swing_usd: swing,
       severity: severityFor(swing, total),
+      materiality: materialityFor(yes, no, p, total),
       headline:
         bad === 'YES'
           ? `If this happens (${Math.round(p * 100)}%), you'd lose about $${fmt(Math.abs(yes))}, mostly through ${top.symbol}.`

@@ -1,0 +1,475 @@
+[
+ {
+  "symbol": "GOLD",
+  "assetId": 65556,
+  "marketStatus": "active",
+  "commodityMetadata": {
+   "isCommodity": true,
+   "isReopen": false,
+   "isAfterHours": true,
+   "status": "afterHours",
+   "afterHoursRadius": {
+    "value": 151800,
+    "decimals": 3,
+    "ui": "151.800"
+   },
+   "lastKnownIndexPrice": {
+    "value": 3796400,
+    "decimals": 3,
+    "ui": "3796.400"
+   },
+   "markPriceBand": {
+    "min": {
+     "value": 3644600,
+     "decimals": 3,
+     "ui": "3644.600"
+    },
+    "max": {
+     "value": 3948200,
+     "decimals": 3,
+     "ui": "3948.200"
+    }
+   },
+   "executionPriceBand": {
+    "min": {
+     "value": 3644600,
+     "decimals": 3,
+     "ui": "3644.600"
+    },
+    "max": {
+     "value": 3948200,
+     "decimals": 3,
+     "ui": "3948.200"
+    }
+   },
+   "lastIndexExpiryTimestamp": 1796598300
+  },
+  "metadata": {
+   "name": "Gold",
+   "assetClass": "commodities",
+   "logoUri": "https://phoenixcdn.trade/logos/GOLD/f745ce39bc4dac585e4b10077ff7c54e2f8192c0aa21b244e6122def06f9fe7e.svg"
+  },
+  "marketPubkey": "7B7hDscDNBGFpNGypFygoiANCpdM3JR2PY3JbvPvQtmk",
+  "splinePubkey": "4Xf7mkyTyWfiWnRo4oHjfwopSF46aLk8XciWotfG8voB",
+  "tickSize": 100,
+  "baseLotsDecimals": 3,
+  "takerFee": 0.00035,
+  "makerFee": 5e-05,
+  "leverageTiers": [
+   {
+    "maxLeverage": 25.0,
+    "maxSizeBaseLots": 696379,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 696380,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 696381,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 696382,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   }
+  ],
+  "riskFactors": {
+   "maintenance": 50.0,
+   "maintenanceBps": 5000,
+   "backstop": 20.0,
+   "backstopBps": 2000,
+   "highRisk": 10.0,
+   "highRiskBps": 1000,
+   "upnl": 100.0,
+   "upnlBps": 10000,
+   "upnlForWithdrawals": 0.0,
+   "upnlForWithdrawalsBps": 0,
+   "cancelOrder": 75.0,
+   "cancelOrderBps": 7500
+  },
+  "fundingIntervalSeconds": 3600,
+  "fundingPeriodSeconds": 28800,
+  "maxFundingRatePerInterval": 7845,
+  "maxFundingRatePerIntervalPercentage": 0.20687200042191867,
+  "openInterestCapBaseLots": "696379",
+  "maxLiquidationSizeBaseLots": "20000",
+  "isolatedOnly": true,
+  "statsSnapshot": {
+   "slot": 478185835,
+   "slotIndex": 524,
+   "openInterestBaseLots": "14985",
+   "fundingStartIntervalTimestamp": "1796558400",
+   "cumulativeFundingRate": "267810"
+  }
+ },
+ {
+  "symbol": "NVDA",
+  "assetId": 39,
+  "marketStatus": "active",
+  "commodityMetadata": {
+   "isCommodity": true,
+   "isReopen": false,
+   "isAfterHours": true,
+   "status": "afterHours",
+   "afterHoursRadius": {
+    "value": 6680,
+    "decimals": 3,
+    "ui": "6.680"
+   },
+   "lastKnownIndexPrice": {
+    "value": 133660,
+    "decimals": 3,
+    "ui": "133.660"
+   },
+   "markPriceBand": {
+    "min": {
+     "value": 126980,
+     "decimals": 3,
+     "ui": "126.980"
+    },
+    "max": {
+     "value": 140340,
+     "decimals": 3,
+     "ui": "140.340"
+    }
+   },
+   "executionPriceBand": {
+    "min": {
+     "value": 126980,
+     "decimals": 3,
+     "ui": "126.980"
+    },
+    "max": {
+     "value": 140340,
+     "decimals": 3,
+     "ui": "140.340"
+    }
+   },
+   "lastIndexExpiryTimestamp": 1796605500
+  },
+  "metadata": {
+   "name": "NVIDIA",
+   "assetClass": "equities",
+   "logoUri": "https://phoenixcdn.trade/logos/NVDA/625b14891bf1562684704d0f8f2b3b536b9ca13d2d2ae96f9094f0b728259f25.svg"
+  },
+  "marketPubkey": "AzySnZQCNjkQMtm5ZDd2FjKYTjBoNb5Bv5Dsm3WyRkbj",
+  "splinePubkey": "2t9xoesj3HtbmfyTKgsh6F5SBUZgZKGDtL3QwmMaw7xv",
+  "tickSize": 10,
+  "baseLotsDecimals": 3,
+  "takerFee": 0.00035,
+  "makerFee": 5e-05,
+  "leverageTiers": [
+   {
+    "maxLeverage": 20.0,
+    "maxSizeBaseLots": 31975443,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 31975444,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 31975445,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 31975446,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   }
+  ],
+  "riskFactors": {
+   "maintenance": 50.0,
+   "maintenanceBps": 5000,
+   "backstop": 20.0,
+   "backstopBps": 2000,
+   "highRisk": 10.0,
+   "highRiskBps": 1000,
+   "upnl": 100.0,
+   "upnlBps": 10000,
+   "upnlForWithdrawals": 1.0,
+   "upnlForWithdrawalsBps": 100,
+   "cancelOrder": 75.0,
+   "cancelOrderBps": 7500
+  },
+  "fundingIntervalSeconds": 3600,
+  "fundingPeriodSeconds": 28800,
+  "maxFundingRatePerInterval": 329,
+  "maxFundingRatePerIntervalPercentage": 0.24289405684754523,
+  "openInterestCapBaseLots": "31975443",
+  "maxLiquidationSizeBaseLots": "1490000",
+  "isolatedOnly": false,
+  "statsSnapshot": {
+   "slot": 478185835,
+   "slotIndex": 524,
+   "openInterestBaseLots": "6436033",
+   "fundingStartIntervalTimestamp": "1796558400",
+   "cumulativeFundingRate": "15670"
+  }
+ },
+ {
+  "symbol": "SPY",
+  "assetId": 78,
+  "marketStatus": "active",
+  "commodityMetadata": {
+   "isCommodity": true,
+   "isReopen": false,
+   "isAfterHours": true,
+   "status": "afterHours",
+   "afterHoursRadius": {
+    "value": 36170,
+    "decimals": 3,
+    "ui": "36.170"
+   },
+   "lastKnownIndexPrice": {
+    "value": 723450,
+    "decimals": 3,
+    "ui": "723.450"
+   },
+   "markPriceBand": {
+    "min": {
+     "value": 687280,
+     "decimals": 3,
+     "ui": "687.280"
+    },
+    "max": {
+     "value": 759620,
+     "decimals": 3,
+     "ui": "759.620"
+    }
+   },
+   "executionPriceBand": {
+    "min": {
+     "value": 687280,
+     "decimals": 3,
+     "ui": "687.280"
+    },
+    "max": {
+     "value": 759620,
+     "decimals": 3,
+     "ui": "759.620"
+    }
+   },
+   "lastIndexExpiryTimestamp": 1796605500
+  },
+  "metadata": {
+   "name": "SPY",
+   "assetClass": "equities",
+   "logoUri": "https://phoenixcdn.trade/logos/SPY/b063b0e5de7a638f097536717c762c8f682edb8a6b5586df74297e2952493806.svg"
+  },
+  "marketPubkey": "FbkK74mnwf51gyccTJxDLWQNw9yN3Ff8jsUXUCEw4LPZ",
+  "splinePubkey": "57RbXMGfTw9cLu4rYLbiGzymPee2G1s46cEwG9Grw7Fk",
+  "tickSize": 10,
+  "baseLotsDecimals": 3,
+  "takerFee": 0.00035,
+  "makerFee": 5e-05,
+  "leverageTiers": [
+   {
+    "maxLeverage": 20.0,
+    "maxSizeBaseLots": 3920000,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 3921000,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 3922000,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 3923000,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   }
+  ],
+  "riskFactors": {
+   "maintenance": 50.0,
+   "maintenanceBps": 5000,
+   "backstop": 20.0,
+   "backstopBps": 2000,
+   "highRisk": 10.0,
+   "highRiskBps": 1000,
+   "upnl": 100.0,
+   "upnlBps": 10000,
+   "upnlForWithdrawals": 1.0,
+   "upnlForWithdrawalsBps": 100,
+   "cancelOrder": 75.0,
+   "cancelOrderBps": 7500
+  },
+  "fundingIntervalSeconds": 3600,
+  "fundingPeriodSeconds": 28800,
+  "maxFundingRatePerInterval": 1588,
+  "maxFundingRatePerIntervalPercentage": 0.21823079143018126,
+  "openInterestCapBaseLots": "3920000",
+  "maxLiquidationSizeBaseLots": "390000",
+  "isolatedOnly": false,
+  "statsSnapshot": {
+   "slot": 478185835,
+   "slotIndex": 524,
+   "openInterestBaseLots": "182971",
+   "fundingStartIntervalTimestamp": "1796558400",
+   "cumulativeFundingRate": "19206"
+  }
+ },
+ {
+  "symbol": "BTC",
+  "assetId": 1,
+  "marketStatus": "active",
+  "metadata": {
+   "name": "Bitcoin",
+   "assetClass": "crypto",
+   "logoUri": "https://phoenixcdn.trade/logos/BTC/29e92755162f3146841609e71d09b81142196df38b3d7301c82d4cb51dd692dd.svg"
+  },
+  "marketPubkey": "AXFz1MuzMUBHi5UKJuK3FDCQ73o3rSzubGU2mPr4LLU7",
+  "splinePubkey": "Dh9NrYjzzdvcYgFSbrkATQ1rPkPjDovXWnFVhfWmD2ZF",
+  "tickSize": 100,
+  "baseLotsDecimals": 4,
+  "takerFee": 0.00035,
+  "makerFee": 5e-05,
+  "leverageTiers": [
+   {
+    "maxLeverage": 40.0,
+    "maxSizeBaseLots": 7350672,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 7350673,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 7350674,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 7350675,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   }
+  ],
+  "riskFactors": {
+   "maintenance": 50.0,
+   "maintenanceBps": 5000,
+   "backstop": 20.0,
+   "backstopBps": 2000,
+   "highRisk": 10.0,
+   "highRiskBps": 1000,
+   "upnl": 100.0,
+   "upnlBps": 10000,
+   "upnlForWithdrawals": 70.0,
+   "upnlForWithdrawalsBps": 7000,
+   "cancelOrder": 70.0,
+   "cancelOrderBps": 7000
+  },
+  "fundingIntervalSeconds": 3600,
+  "fundingPeriodSeconds": 28800,
+  "maxFundingRatePerInterval": 10239,
+  "maxFundingRatePerIntervalPercentage": 0.21695554519642327,
+  "openInterestCapBaseLots": "7350672",
+  "maxLiquidationSizeBaseLots": "73507",
+  "isolatedOnly": false,
+  "statsSnapshot": {
+   "slot": 478185835,
+   "slotIndex": 524,
+   "openInterestBaseLots": "1473259",
+   "fundingStartIntervalTimestamp": "1796558400",
+   "cumulativeFundingRate": "78264"
+  }
+ },
+ {
+  "symbol": "SOL",
+  "assetId": 0,
+  "marketStatus": "active",
+  "metadata": {
+   "name": "Solana",
+   "assetClass": "crypto",
+   "logoUri": "https://phoenixcdn.trade/logos/SOL/b82944495839f0a92b535eaa8923ea68283b875e8c444840b9eff4fac8819c01.svg"
+  },
+  "marketPubkey": "71Si24E4uc3oCaPbPZTozC1ptSNNqygjjebxSmErSsC2",
+  "splinePubkey": "EVhkquLbfm5rDRXtZu9FoyDSXX5mYq2EYU6yD8zfKEqM",
+  "tickSize": 100,
+  "baseLotsDecimals": 2,
+  "takerFee": 0.00035,
+  "makerFee": 5e-05,
+  "leverageTiers": [
+   {
+    "maxLeverage": 25.0,
+    "maxSizeBaseLots": 32164684,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 32164685,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 32164686,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   },
+   {
+    "maxLeverage": 1.0,
+    "maxSizeBaseLots": 32164687,
+    "limitOrderRiskFactor": 100.0,
+    "limitOrderRiskFactorBps": 10000
+   }
+  ],
+  "riskFactors": {
+   "maintenance": 50.0,
+   "maintenanceBps": 5000,
+   "backstop": 20.0,
+   "backstopBps": 2000,
+   "highRisk": 10.0,
+   "highRiskBps": 1000,
+   "upnl": 100.0,
+   "upnlBps": 10000,
+   "upnlForWithdrawals": 70.0,
+   "upnlForWithdrawalsBps": 7000,
+   "cancelOrder": 75.0,
+   "cancelOrderBps": 7500
+  },
+  "fundingIntervalSeconds": 3600,
+  "fundingPeriodSeconds": 28800,
+  "maxFundingRatePerInterval": 1305,
+  "maxFundingRatePerIntervalPercentage": 0.21058576730676135,
+  "openInterestCapBaseLots": "32164684",
+  "maxLiquidationSizeBaseLots": "500000",
+  "isolatedOnly": false,
+  "statsSnapshot": {
+   "slot": 478185835,
+   "slotIndex": 524,
+   "openInterestBaseLots": "2841811",
+   "fundingStartIntervalTimestamp": "1796558400",
+   "cumulativeFundingRate": "51951"
+  }
+ }
+]

@@ -1,0 +1,185 @@
+{
+ "authority": "8vvB9j4Lja9Y7LSA3EaX4pVWXqS6mfnp2DaxoCXLi8az",
+ "traderPdaIndex": 0,
+ "slot": 478185833,
+ "slotIndex": 773,
+ "snapshot": {
+  "version": 1,
+  "capabilities": {
+   "flags": 62,
+   "state": "cold",
+   "capabilities": {
+    "placeLimitOrder": {
+     "immediate": false,
+     "viaColdActivation": true
+    },
+    "placeMarketOrder": {
+     "immediate": true
+    },
+    "riskIncreasingTrade": {
+     "immediate": true
+    },
+    "riskReducingTrade": {
+     "immediate": true
+    },
+    "depositCollateral": {
+     "immediate": true
+    },
+    "withdrawCollateral": {
+     "immediate": true
+    }
+   }
+  },
+  "makerFeeOverrideMultiplier": 0.9,
+  "takerFeeOverrideMultiplier": 0.9,
+  "subaccounts": [
+   {
+    "subaccountIndex": 1,
+    "sequence": 0,
+    "collateral": "7461696",
+    "spotCollaterals": [
+     {
+      "assetIndex": 4294901760,
+      "symbol": "SOL",
+      "balance": "0",
+      "decimals": 9,
+      "maxBalance": "1000000000000"
+     }
+    ],
+    "lockedDeposit": {
+     "lockedQuoteLots": "0",
+     "consumedQuoteLots": "0"
+    },
+    "escrowRequests": [],
+    "cooldownStatus": {
+     "lastDepositSlot": 478184713,
+     "cooldownPeriodInSlots": 0
+    },
+    "margin": {
+     "effectiveCollateral": {
+      "value": 4479696,
+      "decimals": 6,
+      "ui": "4.479696"
+     },
+     "effectiveCollateralForWithdrawals": {
+      "value": 4479696,
+      "decimals": 6,
+      "ui": "4.479696"
+     },
+     "withdrawableQuoteCollateral": {
+      "value": 0,
+      "decimals": 6,
+      "ui": "0.000000"
+     },
+     "lockedDepositRemaining": {
+      "value": 0,
+      "decimals": 6,
+      "ui": "0.000000"
+     },
+     "unrealizedPnl": {
+      "value": -2982000,
+      "decimals": 6,
+      "ui": "-2.982000"
+     },
+     "discountedUnrealizedPnl": {
+      "value": -2982000,
+      "decimals": 6,
+      "ui": "-2.982000"
+     },
+     "unsettledFundingOwed": {
+      "value": 0,
+      "decimals": 6,
+      "ui": "0.000000"
+     },
+     "accumulatedFunding": {
+      "value": 0,
+      "decimals": 6,
+      "ui": "0.000000"
+     },
+     "portfolioValue": {
+      "value": 4479696,
+      "decimals": 6,
+      "ui": "4.479696"
+     },
+     "maintenanceMargin": {
+      "value": 3539550,
+      "decimals": 6,
+      "ui": "3.539550"
+     },
+     "cancelMargin": {
+      "value": 4955370,
+      "decimals": 6,
+      "ui": "4.955370"
+     },
+     "initialMargin": {
+      "value": 7079100,
+      "decimals": 6,
+      "ui": "7.079100"
+     },
+     "initialMarginForWithdrawals": {
+      "value": 7079100,
+      "decimals": 6,
+      "ui": "7.079100"
+     },
+     "riskState": "unhealthy",
+     "riskTier": "cancellable",
+     "positions": {
+      "BTC": {
+       "positionValue": {
+        "value": -283164000,
+        "decimals": 6,
+        "ui": "-283.164000"
+       },
+       "positionInitialMargin": {
+        "value": 7079100,
+        "decimals": 6,
+        "ui": "7.079100"
+       },
+       "initialMargin": {
+        "value": 7079100,
+        "decimals": 6,
+        "ui": "7.079100"
+       },
+       "maintenanceMargin": {
+        "value": 3539550,
+        "decimals": 6,
+        "ui": "3.539550"
+       },
+       "backstopMargin": {
+        "value": 1415820,
+        "decimals": 6,
+        "ui": "1.415820"
+       },
+       "limitOrderMargin": {
+        "value": 0,
+        "decimals": 6,
+        "ui": "0.000000"
+       },
+       "liquidationPrice": {
+        "value": 4734900,
+        "decimals": 2,
+        "ui": "47349.00"
+       }
+      }
+     }
+    },
+    "positions": [
+     {
+      "symbol": "BTC",
+      "positionSequenceNumber": "199",
+      "basePositionLots": "-60",
+      "entryPriceTicks": "46697",
+      "entryPriceUsd": "46697",
+      "virtualQuotePositionLots": "280182000",
+      "unsettledFundingQuoteLots": "0",
+      "accumulatedFundingQuoteLots": "0",
+      "takeProfitTriggers": [],
+      "stopLossTriggers": [],
+      "conditionalTakeProfitTriggers": [],
+      "conditionalStopLossTriggers": []
+     }
+    ]
+   }
+  ]
+ }
+}

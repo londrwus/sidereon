@@ -5,16 +5,18 @@
 Sidereon connects your brokerage and crypto accounts to live prediction markets. You see the real odds of every
 event that could move your money, what each outcome would cost you, and you can hedge it in one tap on Solana.
 
-Built for the Solana *Perps & Prediction Markets* hackathon (Dec 2026).
+Built for the Solana *Perps & Prediction Markets* hackathon (Dec 2026), **Infrastructure** category
+(risk dashboards, data and analytics). See [docs/PRODUCT.md](docs/PRODUCT.md#category-fit-what-judges-should-see).
 
 ## What it does
-- **Connect**: Phantom/Solflare wallet, any Solana address (watch-only), Trading 212 API, CSV exports (Trading 212, IBKR, CoinMarketCap, Coinbase), manual holdings, or a demo portfolio.
+- **Connect**: Phantom/Solflare wallet (incl. tokenized stocks such as NVDAx), any Solana address (watch-only), Trading 212 API, CSV exports (Trading 212, IBKR, CoinMarketCap, Coinbase), manual holdings, or a demo portfolio.
 - **Foresee**: every holding is matched to live Polymarket and Kalshi markets. Each event shows what happens to you if it resolves YES, if it resolves NO, the swing in dollars, the venue, volume and confidence.
 - **Simulate**: 10,000+ futures per click on a Rust engine (correlated fat-tailed diffusion plus event jumps priced by the markets). Shows VaR, CVaR, the chance of losing 10%, and which events drive the bad tail.
 - **What-if**: drag an event’s probability and watch your outcome distribution change live.
 - **Ask**: type a belief in plain words. Sidereon compares the market’s odds with yours and shows what acting on it means for your holdings.
-- **Hedge on Solana**: outcome tokens via Jupiter Prediction and equity, index and crypto perps via Phoenix, sized so the bad outcome stops hurting. Transactions are signed in your own wallet.
-- **Risk receipts**: a hash of your risk snapshot stamped on Solana with a memo transaction.
+- **Protect on Solana**: outcome tokens via Jupiter Prediction, equity, index and crypto perps via Phoenix, or trim a Solana-held position (xStocks like NVDAx, SOL) into USDC via Jupiter Swap, sized so the bad outcome stops hurting. Signed in your own wallet; shareable as a Blink or signed on a phone with a Solana Pay QR.
+- **Coverage meter**: reads the Jupiter and Phoenix positions you hold on-chain and shows which top risks are protected.
+- **Risk receipts**: a hash of your risk snapshot stamped on Solana with a memo transaction, verifiable on a public page.
 - **AI-native**: an in-app analyst (Claude with tool use) and an MCP server, so Claude, ChatGPT or Cursor can query your event risk.
 
 ## Run locally (no Docker)

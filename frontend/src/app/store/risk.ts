@@ -4,7 +4,7 @@ import { api, fetchOverview, useBackend } from '@/lib/api'
 import { engineReadyFor, useEngine } from '@/lib/engine'
 import { portfolioKeyNow } from '../hooks/useWhatIf'
 import { usePortfolio } from './portfolio'
-import type { AllocationSuggestion, Brief, EventRisk, Simulation, ValuePoint } from '@/lib/types'
+import type { AllocationSuggestion, Brief, EventRisk, Instrument, Simulation, ValuePoint } from '@/lib/types'
 
 type Status = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -12,7 +12,7 @@ export interface PlacedHedge {
   market_id: string
   question: string
   side: 'yes' | 'no'
-  instrument: 'outcome' | 'perp'
+  instrument: Instrument
   shares: number
   cost_usd: number
   protected_loss_usd: number
@@ -310,3 +310,21 @@ export function shortQuestion(q: string, max = 40): string {
   s = s.charAt(0).toUpperCase() + s.slice(1)
   return s.length > max ? s.slice(0, max - 1).trimEnd() + '…' : s
 }
+
+// ------------------------------------------------------------------------------------------- v3: protect
+// Placed (signed or planned) protection feeds the "covered" number on Protect / Today: the share of the biggest
+// event losses (top 3 by downside, same basis as PlanResponse.coverage_now) the user's hedges pay back.
+
+/** Share (0..1) of the top-`top` event losses covered by the hedges placed in this browser. */
+export function placedCoverage(events: EventRisk[], hedges: PlacedHedge[], top = 3): number {
+  if (!hedges.length) return 0
+  const worst = [...events].sort((a, b) => downside(b) - downside(a)).slice(0, top)
+  const total = worst.reduce((s, e) => s + downside(e), 0)
+  if (total <= 0) return 0
+  const ids = new Set(worst.map((e) => e.market.id))
+  return Math.min(1, protectedUsd(worst, hedges.filter((h) => ids.has(h.market_id))) / total)
+}
+
+/** The covered share to show: the server's reading of held positions or the client-placed hedges, whichever is bigger. */
+export const coveredNow = (serverCoverage: number | null | undefined, events: EventRisk[], hedges: PlacedHedge[]) =>
+  Math.max(serverCoverage ?? 0, placedCoverage(events, hedges))

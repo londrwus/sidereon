@@ -1,23 +1,24 @@
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
+  ArrowRightIcon,
   BellIcon,
   BriefcaseIcon,
-  ChartBarIcon,
+  ChartLineUpIcon,
   CheckIcon,
   CodeIcon,
+  CompassIcon,
   HouseIcon,
   MagnifyingGlassIcon,
   PlusIcon,
   ShieldCheckIcon,
   SparkleIcon,
-  SquaresFourIcon,
   UploadSimpleIcon,
   UserIcon,
 } from '@phosphor-icons/react'
 import { Logo } from '@/components/brand/Logo'
-import { useBackend } from '@/lib/api'
-import { num, prob } from '@/lib/format'
+import { useBackend, whenApiQuiet } from '@/lib/api'
+import { num } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -30,9 +31,9 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { PERSONAS, useUi } from '../store/ui'
-import { usePortfolio } from '../store/portfolio'
-import { useRisk } from '../store/risk'
+import { followNotification, PERSONAS, useUi } from '../store/ui'
+import { personaName, usePortfolio } from '../store/portfolio'
+import { unreadCount, useAutopilot } from '../store/plan'
 import { WalletButton } from './WalletButton'
 import { useNarrow } from './kit'
 import { prefetchRoute } from '../routes'
@@ -40,15 +41,16 @@ import { TickerTape, useLiveCount } from './v2/TickerTape'
 import { NavInk } from '../motion/Route'
 import { LivePulse } from '../motion/Loader'
 import { useFlash } from '../motion/Ticker'
-import { iVar } from '../motion/tokens'
-import { deltaLabel, deltaTone, marketPath, MarketThumb } from './v2/MarketThumb'
+import { NotificationList } from './v3/Notifications'
+import { SolflareAlertsRow } from './SolflareAlerts'
 
+/** Platform v3 navigation (docs/PLATFORM_V3.md): the portfolio's future first, markets last under Explore. */
 export const NAV = [
-  { to: '/app', label: 'Home', icon: HouseIcon, end: true },
-  { to: '/app/markets', label: 'Markets', icon: SquaresFourIcon },
-  { to: '/app/risk', label: 'Risk', icon: ChartBarIcon },
+  { to: '/app', label: 'Today', icon: HouseIcon, end: true },
+  { to: '/app/future', label: 'Future', icon: ChartLineUpIcon },
+  { to: '/app/protect', label: 'Protect', icon: ShieldCheckIcon },
   { to: '/app/ask', label: 'Ask', icon: SparkleIcon },
-  { to: '/app/hedges', label: 'Hedges', icon: ShieldCheckIcon },
+  { to: '/app/explore', label: 'Explore', icon: CompassIcon },
 ] as const
 
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -62,9 +64,9 @@ export function DataSourceBadge({ className }: { className?: string }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span className={cn('m-fade-in eyebrow inline-flex cursor-default items-center gap-1.5 rounded-md border border-[#4A3A22] bg-[#1C1915] px-2 py-1 text-[9.5px] text-gold-light', className)}>
+        <span className={cn('m-fade-in eyebrow inline-flex cursor-default items-center gap-1.5 whitespace-nowrap rounded-md border border-[#4A3A22] bg-[#1C1915] px-2 py-1 text-[9.5px] text-gold-light', className)}>
           <span className="size-1.5 rounded-full bg-gold" />
-          {offline ? 'Offline demo data' : 'Partial demo data'}
+          {offline ? 'Demo data' : 'Partial demo'}
         </span>
       </TooltipTrigger>
       <TooltipContent side="bottom" className="max-w-64 text-xs">
@@ -92,7 +94,7 @@ function LiveCount({ className }: { className?: string }) {
   const offline = useBackend((s) => s.mode === 'offline')
   if (!n) return null
   return (
-    <Link to="/app/markets" className={cn('m-fade-in inline-flex items-center gap-1.5 font-mono text-[11px] text-text-dim transition-colors hover:text-text-light', className)}>
+    <Link to="/app/explore" className={cn('m-fade-in inline-flex items-center gap-1.5 font-mono text-[11px] text-text-dim transition-colors hover:text-text-light', className)}>
       {offline ? <span className="size-1.5 rounded-full bg-gold" /> : <LivePulse label={null} className="text-up" dotClassName="size-1.5" />}
       <LiveNumber n={n} />{' '}
       {offline ? 'demo' : 'live'}
@@ -100,40 +102,74 @@ function LiveCount({ className }: { className?: string }) {
   )
 }
 
+/** Autopilot's notifications. Loads once the first screen's data is in (cached in the store: revisits make no request). */
 function Bell() {
-  const events = useRisk((s) => s.events)
-  const moved = events.filter((e) => Math.abs(e.market.change_24h ?? 0) >= 1).slice(0, 5)
+  const items = useAutopilot((s) => s.notifications)
+  const status = useAutopilot((s) => s.status)
+  const load = useAutopilot((s) => s.load)
+  const markRead = useAutopilot((s) => s.markRead)
+  const navigate = useNavigate()
+  const [open, setOpen] = useState(false)
+  const unread = unreadCount(items)
+  useEffect(() => {
+    let alive = true
+    void whenApiQuiet(400, 8000).then(() => {
+      if (alive) void load()
+    })
+    return () => {
+      alive = false
+    }
+  }, [load])
+  const onOpenChange = (next: boolean) => {
+    setOpen(next)
+    // opening shows the gold dots; closing marks them read
+    if (!next && unread) void markRead().catch(() => undefined)
+  }
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
-        <button aria-label="Alerts" className="m-press m-tint relative grid size-9 place-items-center rounded-lg border border-[#2A2724] bg-[#161514] text-[#BDB8AF] hover:text-text-light">
+        <button aria-label={unread ? `Notifications, ${unread} new` : 'Notifications'} className="m-press m-tint relative grid size-9 place-items-center rounded-lg border border-[#2A2724] bg-[#161514] text-[#BDB8AF] hover:text-text-light">
           <BellIcon className="size-4" />
-          {moved.length > 0 && <span className="m-fade-in absolute top-2 right-2 size-1.5 rounded-full bg-gold" />}
+          {unread > 0 && <span className="m-fade-in absolute top-2 right-2 size-1.5 rounded-full bg-gold" />}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[340px] border-[#2A2724] bg-[#161514] p-0">
-        <div className="border-b border-[#2A2724] px-4 py-3">
-          <div className="text-[13px] font-medium text-text-light">Odds that moved today</div>
-          <div className="text-[11.5px] text-text-dim">Events mapped to your holdings, 24h change</div>
+      <PopoverContent align="end" className="w-[360px] border-[#2A2724] bg-[#161514] p-0">
+        <div className="flex items-center gap-3 border-b border-[#2A2724] px-4 py-3">
+          <img src="/assets/objects/telescope.webp" alt="" width={34} height={34} className="size-[34px] object-contain" />
+          <div className="min-w-0 flex-1">
+            <div className="font-display text-[17px] leading-none text-text-light">Autopilot</div>
+            <div className="mt-1 font-mono text-[10px] tracking-[0.08em] text-text-dim uppercase">{unread ? `${unread} new` : 'All quiet'}</div>
+          </div>
+          {unread > 0 && (
+            <button onClick={() => void markRead().catch(() => undefined)} className="text-[12px] text-text-dim hover:text-text-light">
+              Mark read
+            </button>
+          )}
         </div>
-        {moved.length ? (
-          <ul className="max-h-80 overflow-y-auto py-1">
-            {moved.map((e, i) => (
-              <li key={e.market.id} className="m-enter" style={iVar(i, { ['--m-delay' as string]: '60ms' })}>
-                <Link to={marketPath(e.market.id)} className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-white/[0.03]">
-                  <MarketThumb market={e.market} size={30} />
-                  <span className="min-w-0 flex-1 truncate text-[12.5px] text-[#D6D1C9]">{e.market.question}</span>
-                  <span className="text-right">
-                    <span className="block font-mono text-[12px] text-text-light tabular">{prob(e.market.prob_yes)}</span>
-                    <span className={cn('block font-mono text-[10px] tabular', deltaTone(e.market.change_24h))}>{deltaLabel(e.market.change_24h, 'short')}</span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+        {items.length ? (
+          <NotificationList
+            items={items}
+            limit={5}
+            className="max-h-[360px] overflow-y-auto px-2 py-1"
+            onAction={(n) => {
+              setOpen(false)
+              followNotification(n, navigate)
+            }}
+          />
         ) : (
-          <div className="m-fade-in px-4 py-6 text-center text-[12.5px] text-text-dim">Quiet day. Nothing that touches your holdings moved more than a point.</div>
+          <div className="m-fade-in flex flex-col items-center gap-2 px-4 py-7 text-center">
+            <CheckIcon className="size-5 text-up" />
+            <span className="text-[12.5px] text-text-dim">{status === 'loading' ? 'Checking…' : 'Nothing new'}</span>
+          </div>
         )}
+        <SolflareAlertsRow className="border-t border-[#2A2724] px-4 py-2.5 hover:bg-white/[0.02]" onOpen={() => setOpen(false)} />
+        <Link
+          to="/app/protect/autopilot"
+          onClick={() => setOpen(false)}
+          className="flex items-center justify-between border-t border-[#2A2724] px-4 py-3 text-[12.5px] font-medium text-gold-light hover:bg-white/[0.02]"
+        >
+          Manage rules <ArrowRightIcon className="size-3.5" />
+        </Link>
       </PopoverContent>
     </Popover>
   )
@@ -145,6 +181,7 @@ function AvatarMenu() {
   const setPersona = useUi((s) => s.setPersona)
   const setPalette = useUi((s) => s.setPalette)
   const isDemo = usePortfolio((s) => s.isDemo)
+  const demoPersona = usePortfolio((s) => s.demoPersona)
   const loadDemo = usePortfolio((s) => s.loadDemo)
   const accounts = usePortfolio((s) => s.portfolio?.accounts.length ?? 0)
   return (
@@ -156,7 +193,7 @@ function AvatarMenu() {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64 border-[#2A2724] bg-[#161514]">
         <DropdownMenuLabel className="flex flex-col gap-0.5 py-2">
-          <span className="text-[13px] font-medium text-text-light">{isDemo ? 'Maya (demo)' : 'Your workspace'}</span>
+          <span className="text-[13px] font-medium text-text-light">{isDemo ? `${personaName(demoPersona)} (demo)` : 'Your workspace'}</span>
           <span className="text-[11.5px] font-normal text-text-dim">
             {accounts} account{accounts === 1 ? '' : 's'} connected · read-only
           </span>
@@ -234,7 +271,7 @@ function TopBar() {
               className="m-press hidden h-9 w-[240px] items-center gap-2.5 rounded-lg border border-[#2A2724] bg-[#161514] px-3 text-left hover:border-[#3A3835] lg:flex xl:w-[320px]"
             >
               <MagnifyingGlassIcon className="size-[15px] text-text-dim" />
-              <span className="flex-1 truncate text-[13px] text-[#6B6862]">Search markets, tickers, events</span>
+              <span className="flex-1 truncate text-[13px] text-[#6B6862]">Ask anything or search an event</span>
               <kbd className="rounded bg-[#2A2724] px-1.5 py-0.5 font-mono text-[10px] text-[#8C8880]">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
             </button>
             <button
@@ -248,7 +285,7 @@ function TopBar() {
             <div className="hidden sm:block">
               <Bell />
             </div>
-            <WalletButton className="hidden sm:inline-flex" />
+            <WalletButton className="hidden whitespace-nowrap sm:inline-flex" />
             <AvatarMenu />
           </div>
         </div>

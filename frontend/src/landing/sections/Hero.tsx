@@ -33,6 +33,24 @@ function HeroHeadline({ text, className }: { text: string; className?: string })
   )
 }
 
+function SolanaMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 397.7 311.7" className={className} aria-hidden>
+      <defs>
+        <linearGradient id="sol-mark" gradientUnits="userSpaceOnUse" x1="0" y1="311.7" x2="397.7" y2="0">
+          <stop offset="0" stopColor="#9945FF" />
+          <stop offset="1" stopColor="#14F195" />
+        </linearGradient>
+      </defs>
+      <g fill="url(#sol-mark)">
+        <path d="M64.6 237.9c2.4-2.4 5.7-3.8 9.2-3.8h317.4c5.8 0 8.7 7 4.6 11.1l-62.7 62.7c-2.4 2.4-5.7 3.8-9.2 3.8H6.5c-5.8 0-8.7-7-4.6-11.1l62.7-62.7z" />
+        <path d="M64.6 3.8C67.1 1.4 70.4 0 73.8 0h317.4c5.8 0 8.7 7 4.6 11.1l-62.7 62.7c-2.4 2.4-5.7 3.8-9.2 3.8H6.5c-5.8 0-8.7-7-4.6-11.1L64.6 3.8z" />
+        <path d="M333.1 120.1c-2.4-2.4-5.7-3.8-9.2-3.8H6.5c-5.8 0-8.7 7-4.6 11.1l62.7 62.7c2.4 2.4 5.7 3.8 9.2 3.8h317.4c5.8 0 8.7-7 4.6-11.1l-62.7-62.7z" />
+      </g>
+    </svg>
+  )
+}
+
 /** Dark hero over a coast painting (Pen do0Pp). Pulled up under the sticky nav so the painting runs behind it. */
 export function Hero() {
   const { scrollY } = useScroll()
@@ -57,11 +75,15 @@ export function Hero() {
       </div>
 
       <div className="relative flex flex-col items-center px-5 pt-[clamp(56px,6.7vw,96px)] pb-[clamp(40px,3.9vw,56px)] text-center">
-        <p className="lp-sx-track font-mono text-[11px] leading-[1.3] tracking-[0.18em] text-gold-light uppercase sm:text-[11.5px]">
-          Prediction-market terminal<span className="mx-2.5 hidden sm:inline">·</span>
-          <br className="sm:hidden" />
+        <a
+          href="#solana"
+          className="lp-sx-fade lp-focus inline-flex items-center gap-2.5 rounded-full border border-white/15 bg-[#121110]/55 py-1 pr-4 pl-1 text-[13px] font-medium text-[#f7f3ec] transition-colors hover:border-white/30"
+        >
+          <span className="flex size-7 items-center justify-center rounded-full bg-black ring-1 ring-white/10">
+            <SolanaMark className="h-[11px] w-auto" />
+          </span>
           Built on Solana
-        </p>
+        </a>
 
         <HeroHeadline
           text={HEADLINE}
@@ -71,7 +93,7 @@ export function Hero() {
         <p
           className="lp-sx-rise mt-[22px] max-w-[30ch] text-[17px] leading-[1.45] text-[#d6d1c9] [animation-delay:0.7s] [animation-duration:0.8s] sm:max-w-none sm:text-[19px]"
         >
-          Live event odds on every position you hold.
+          Risk-intelligence on every position you hold.
         </p>
 
         <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
@@ -90,6 +112,7 @@ export function Hero() {
         <p className="lp-sx-fade mt-[22px] font-mono text-[10px] tracking-[0.2em] text-[#bdb7ae] [animation-delay:1.05s] sm:text-[10.5px]">
           POLYMARKET<span className="mx-2.5 text-[#6b6862]">·</span>KALSHI<span className="mx-2.5 text-[#6b6862]">·</span>JUPITER
           <span className="mx-2.5 text-[#6b6862]">·</span>PHOENIX
+          <span className="mx-2.5 text-[#6b6862]">·</span>SOLFLARE
         </p>
       </div>
 

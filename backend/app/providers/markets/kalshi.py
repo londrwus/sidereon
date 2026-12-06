@@ -225,7 +225,7 @@ class KalshiProvider:
             tags=list(dict.fromkeys(tags)),
             description=desc[:1500],
             prob_yes=round(p, 4),
-            prob_adj=round(adjust_probability(p, days, category), 4),
+            prob_adj=round(adjust_probability(p, days, category, spread), 4),
             confidence=confidence(_prior_week_volume(vol, v24, opened, now), spread, days),
             volume_usd=vol,
             volume_24h_usd=v24,
@@ -308,7 +308,7 @@ class KalshiProvider:
             update={
                 "prob_yes": round(p, 4),
                 "change_24h": day_change_pts(m, p),
-                "prob_adj": round(adjust_probability(p, days_until(market.end_date), market.category), 4),
+                "prob_adj": round(adjust_probability(p, days_until(market.end_date), market.category, spread), 4),
                 "spread": round(spread, 4) if spread is not None else market.spread,
                 "outcomes": [
                     Outcome(name=market.outcomes[0].name if market.outcomes else "Yes", price=round(p, 4)),

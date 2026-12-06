@@ -109,6 +109,7 @@ export const VENUE_LABEL: Record<string, string> = {
   dflow: 'Kalshi · DFlow',
   jupiter: 'Jupiter',
   phoenix: 'Phoenix',
+  world: 'World',
 }
 
 export const PROVIDER_LABEL: Record<string, string> = {

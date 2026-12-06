@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { motion, useReducedMotion } from 'motion/react'
 import { ArrowLeftIcon, BankIcon, ChartLineUpIcon, CheckIcon, ScalesIcon } from '@phosphor-icons/react'
@@ -7,9 +8,10 @@ import { cn } from '@/lib/utils'
 import { ConnectOptions } from '../components/ConnectOptions'
 import { DataSourceBadge } from '../components/Shell'
 import { Disclaimer, GoldButton, GhostButton } from '../components/kit'
+import { AssetLogo, venueLogo } from '../components/v2/AssetLogo'
 import { useExplore, useLiveCount } from '../components/v2/TickerTape'
-import { DUR, EASE, GrowBar, Ticker } from '../motion'
-import { usePortfolio } from '../store/portfolio'
+import { DUR, EASE, GrowBar, Orbit, Ticker } from '../motion'
+import { DEMO_PERSONAS, personaName, usePortfolio } from '../store/portfolio'
 import { PERSONAS, useUi, type Persona } from '../store/ui'
 
 const PERSONA_ICON: Record<Persona, typeof ChartLineUpIcon> = { trader: ChartLineUpIcon, predictions: ScalesIcon, investor: BankIcon }
@@ -20,7 +22,7 @@ const fmtCount = (v: number) => num(Math.round(v))
 const fmtVolume = (v: number) => compactUsd(v).replace('k', 'K')
 
 function Steps({ connected }: { connected: number }) {
-  const steps = ['Connect', 'Review', 'Your home']
+  const steps = ['Connect', 'Foresee', 'Act']
   const current = connected > 0 ? 1 : 0
   return (
     <ol className="flex items-center gap-3 text-[13px]">
@@ -48,6 +50,52 @@ function Steps({ connected }: { connected: number }) {
   )
 }
 
+/** The demo portfolios as small chips: logos + "Sam · $1.2k starter"; one click loads it and opens Today. */
+function DemoChips() {
+  const loadDemo = usePortfolio((s) => s.loadDemo)
+  const demoLoading = usePortfolio((s) => s.demoLoading)
+  const current = usePortfolio((s) => (s.isDemo ? s.demoPersona : null))
+  const navigate = useNavigate()
+  const [picked, setPicked] = useState<string | null>(null)
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="eyebrow text-[10px] text-text-dim">Or try a demo portfolio</div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-2.5">
+        {DEMO_PERSONAS.map((d) => {
+          const on = current === d.key
+          const busy = demoLoading && picked === d.key
+          return (
+            <button
+              key={d.key}
+              type="button"
+              disabled={demoLoading}
+              onClick={async () => {
+                setPicked(d.key)
+                if (await loadDemo(d.key)) navigate('/app')
+              }}
+              className={cn(
+                'm-press flex min-w-0 items-center gap-2.5 rounded-[10px] border px-3 py-2.5 text-left disabled:opacity-60',
+                on ? 'border-[#8A6A3E] bg-[#1C1915]' : 'border-[#2A2724] bg-[#161514] hover:border-[#3A3835]',
+              )}
+            >
+              <span className="flex shrink-0 -space-x-1.5">
+                {d.symbols.slice(0, 3).map((sym) => (
+                  <AssetLogo key={sym} symbol={sym} logoUrl={venueLogo(sym)} size={22} className="ring-2 ring-[#161514]" />
+                ))}
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-[12.5px] leading-tight font-medium text-text-light">{d.name}</span>
+                <span className="block truncate text-[11.5px] text-text-dim">{d.sub}</span>
+              </span>
+              {busy && <Orbit className="ml-auto shrink-0 text-text-dim" label="Loading" />}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 function ArtStats() {
   const live = useLiveCount()
   const { data } = useExplore({ sort: 'trending', limit: 100 })
@@ -55,7 +103,7 @@ function ArtStats() {
   const stats = [
     { k: 'live', v: live ? <Ticker value={live} format={fmtCount} flash memoryKey="onb-live" delay={0.3} /> : '—', l: 'live markets' },
     { k: 'vol', v: volume ? <Ticker value={volume} format={fmtVolume} memoryKey="onb-volume" delay={0.36} /> : '—', l: data && data.total > data.markets.length ? 'traded on the top 100' : 'traded on them' },
-    { k: 'hedge', v: '0.4s', l: 'to hedge on Solana' },
+    { k: 'hedge', v: '0.4s', l: 'to protect on Solana' },
   ]
   return (
     <div className="flex gap-6 sm:gap-10">
@@ -74,6 +122,9 @@ export default function Onboarding() {
   const demoLoading = usePortfolio((s) => s.demoLoading)
   const connected = usePortfolio((s) => s.portfolio?.accounts.length ?? 0)
   const isDemo = usePortfolio((s) => s.isDemo)
+  const demoPersona = usePortfolio((s) => s.demoPersona)
+  const reloading = isDemo && connected > 0
+  const demoName = personaName(reloading ? demoPersona : 'maya')
   const persona = useUi((s) => s.persona)
   const setPersona = useUi((s) => s.setPersona)
   const navigate = useNavigate()
@@ -114,7 +165,7 @@ export default function Onboarding() {
               <DataSourceBadge />
               {connected > 0 && (
                 <Link to="/app" className="m-fade-in inline-flex items-center gap-1 text-[13px] text-text-dim transition-colors hover:text-text-light">
-                  <ArrowLeftIcon className="size-3.5" /> Back home
+                  <ArrowLeftIcon className="size-3.5" /> Back to Today
                 </Link>
               )}
             </div>
@@ -159,6 +210,10 @@ export default function Onboarding() {
             <ConnectOptions />
           </motion.div>
 
+          <motion.div variants={item}>
+            <DemoChips />
+          </motion.div>
+
           <motion.div
             variants={item}
             className="sticky bottom-0 z-10 -mx-5 flex items-center gap-2 border-t border-[#2A2724] bg-[#0E0D0C] px-5 py-3 sm:static sm:mx-0 sm:gap-4 sm:bg-transparent sm:px-0 sm:pt-5 sm:pb-0"
@@ -169,10 +224,10 @@ export default function Onboarding() {
                 className="flex-1 sm:flex-none"
                 loading={demoLoading}
                 onClick={async () => {
-                  if (await loadDemo()) navigate('/app')
+                  if (await loadDemo(reloading ? (demoPersona ?? 'maya') : 'maya')) navigate('/app')
                 }}
               >
-                {isDemo && connected ? 'Reload Maya’s demo' : (
+                {reloading ? `Reload ${demoName}’s demo` : (
                   <span>
                     Try Maya’s demo<span className="hidden sm:inline"> portfolio</span>
                   </span>
@@ -181,7 +236,7 @@ export default function Onboarding() {
               <span className="hidden text-[12.5px] text-[#6B6862] md:inline">8 holdings · 4 accounts · no signup</span>
             </div>
             <GoldButton size="lg" className="flex-1 sm:ml-auto sm:flex-none" disabled={!connected} onClick={() => navigate('/app')}>
-              Continue{connected ? ` · ${connected} connected` : ''}
+              {connected ? `See my next 90 days · ${connected}` : 'See my next 90 days'}
             </GoldButton>
           </motion.div>
           <motion.div variants={item}>

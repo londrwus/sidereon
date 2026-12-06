@@ -19,7 +19,17 @@ from app.providers.portfolio.trading212 import t212_to_yahoo
 
 
 # ------------------------------------------------------------------ methodology
-def test_adjust_probability_is_identity_near_resolution_and_spreads_out_far():
+@pytest.fixture
+def handset_calibration():
+    """The hand-set horizon table (the fallback when model_pack.json has no fitted `calibration` section)."""
+    from app.services import quant
+
+    quant.set_pack({})
+    yield
+    quant.clear_pack_override()
+
+
+def test_adjust_probability_is_identity_near_resolution_and_spreads_out_far(handset_calibration):
     assert adjust_probability(0.3, 3) == pytest.approx(0.3)
     far_low, far_high = adjust_probability(0.1, 365), adjust_probability(0.9, 365)
     assert far_low < 0.1 and far_high > 0.9

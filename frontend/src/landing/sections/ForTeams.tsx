@@ -55,7 +55,7 @@ export function ForTeams() {
     <section
       id="teams"
       aria-label="Sidereon for teams"
-      className="scroll-mt-24 border-y border-line-light px-1 py-12 sm:px-4 lg:px-10 lg:py-16"
+      className="scroll-mt-24 border-y border-line-light px-4 py-12 sm:px-10 lg:px-[max(64px,calc((100%-1312px)/2))] lg:py-16"
     >
       <div className="flex flex-col gap-10 lg:flex-row lg:gap-12">
         <div className="flex shrink-0 flex-col gap-3.5 lg:w-[340px]">

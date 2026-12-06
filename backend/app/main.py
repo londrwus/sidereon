@@ -17,7 +17,8 @@ from app.deps import get_container, get_session
 log = logging.getLogger("sidereon")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-ROUTERS = ["health", "overview", "portfolio", "accounts", "markets", "risk", "hedge", "ask", "chat", "attest", "img"]
+ROUTERS = ["health", "overview", "portfolio", "accounts", "markets", "risk", "hedge", "ask", "chat", "attest", "img",
+           "plan", "autopilot", "monitor", "actions", "coverage", "solflare", "world", "phoenix", "rpc", "foryou"]
 KEEP_WARM_S = 60.0  # re-touch LLM/embedding hosts so their pooled TLS connections stay open (keep-alive 90 s)
 PRECOMPUTE_PATHS = ("/api/accounts", "/api/portfolio/demo")
 
@@ -156,6 +157,8 @@ def create_app() -> FastAPI:
             log.warning("router %s not available yet: %s", name, exc)
             continue
         app.include_router(module.router, prefix="/api")
+        if hasattr(module, "install"):
+            module.install(app)
     mcp_mod = _load_mcp()
     if mcp_mod and hasattr(mcp_mod, "build_asgi"):
         mcp_app = mcp_mod.build_asgi()

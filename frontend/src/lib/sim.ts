@@ -123,11 +123,13 @@ export function simulateLocal(
   let sum = 0
   let gain = 0
   let loss10 = 0
+  let loss20 = 0
   for (let k = 0; k < paths; k++) {
     const v = ends[k]
     sum += v
     if (v > start) gain++
     if (v < start * 0.9) loss10++
+    if (v < start * 0.8) loss20++
     const b = Math.floor((v - lo) / w)
     if (b >= 0 && b < nb) histogram[b].count++
   }
@@ -154,6 +156,8 @@ export function simulateLocal(
     cvar95_usd: tailN ? Math.max(0, start - tailSum / tailN) : var95,
     prob_loss_10pct: loss10 / paths,
     prob_gain: gain / paths,
+    // only end values are simulated here: a 20% dip at any point ~ twice the chance of ending 20% down (reflection)
+    prob_drawdown_20: start > 0 ? Math.min(1, (2 * loss20) / paths) : null,
     event_contributions: events
       .map((e, i) => ({ market_id: e.market.id, question: e.market.question, cvar_share: contrib[i] / totalContrib }))
       .filter((c) => c.cvar_share > 0.005)

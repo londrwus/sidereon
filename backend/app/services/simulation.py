@@ -2,7 +2,8 @@
 
 Spec (shared with the Rust crate `sidereon_engine`, engine/README.md):
 
-    run(values, mu, cov, event_probs, event_deltas, event_corr, horizon_days, paths, seed, student_t_df) -> dict
+    run(values, mu, cov, event_probs, event_deltas, event_corr, horizon_days, paths, seed, student_t_df,
+        gamma=0.0) -> dict
 
     values        N start values in USD (negative = short exposure)
     mu            N annual drifts
@@ -10,6 +11,8 @@ Spec (shared with the Rust crate `sidereon_engine`, engine/README.md):
     event_probs   K market probabilities of YES
     event_deltas  K x N, Delta_ki = return of asset i if event k resolves YES minus if NO
     event_corr    Gaussian-copula common-factor correlation rho in [0, 1]
+    event_corr_vec  optional K per-event loadings rho_k (run(..., event_corr_vec=...)); latent_k uses rho_k, so
+                  corr(k, l) = sqrt(rho_k rho_l); None = event_corr for every event (bit-identical to before)
     T = horizon_days / 365
 
     per path:  z = sqrt(T) L n (L L' = cov, n ~ N(0, I)); Student-t if 2 < df < inf: z *= sqrt((df-2)/chi2_df)
@@ -23,6 +26,18 @@ Spec (shared with the Rust crate `sidereon_engine`, engine/README.md):
                var95 = start - p5, cvar95 = start - mean(W | W <= p5), prob_loss_10pct = P(W < 0.9 start),
                prob_gain = P(W > start), event_cvar_share_k = tail loss of event k's pre-floor jump P&L divided
                by the sum of positive tail losses, elapsed_ms.
+
+    path risk  (S = start, x = max(W, 1e-9 S) / S; drawdown keys are None when S <= 0):
+               certainty_equivalent = CRRA certainty equivalent in USD for risk aversion gamma (None when gamma == 0):
+                   gamma = 1: S exp(mean ln x); else S (mean x^(1-gamma))^(1/(1-gamma)) (log-sum-exp)
+               drawdown: ln(V_t/S) as a Brownian bridge from 0 to c = ln x with variance s^2 = v'Cov v / S^2 * T
+                   (times the path's Student-t scale^2); min m = (c - sqrt(c^2 - 2 s^2 ln U)) / 2, U ~ U(0, 1] from a
+                   SEPARATE generator (so W is unchanged); drawdown = 1 - exp(min(m, c, 0)). Event jumps are folded
+                   into the endpoint (treated as resolving at the horizon); a zero-vol portfolio gives max(0, 1 - x).
+               prob_drawdown_20 = P(drawdown >= 20%), drawdown_p95 / drawdown_median (fractions of S),
+               prob_recover = P(W >= S) (prob_gain is the strict P(W > S)).
+               The Rust engine draws its uniforms from a different stream (xoshiro long_jump), so the twin's drawdown
+               numbers agree with Rust within Monte Carlo error, like every other output.
 
 Hedges are extra assets: an outcome-token YES position of h shares at price p has value h p, zero vol and
 Delta = 1/p on its own event (pays h on YES, 0 on NO); the NO side has value h (1-p) and Delta = -1/(1-p).
@@ -44,6 +59,9 @@ PCTS = (1, 5, 10, 25, 50, 75, 90, 95, 99)
 BINS = 40
 JUMP_FLOOR = 0.01
 _CHUNK = 25_000
+W_FLOOR = 1e-9
+DRAWDOWN_LINE = 0.20
+_BRIDGE_SALT = 0xB81D_6E5A
 
 
 def _psd_factor(cov: np.ndarray) -> np.ndarray:
@@ -51,6 +69,27 @@ def _psd_factor(cov: np.ndarray) -> np.ndarray:
     sym = 0.5 * (cov + cov.T)
     eigval, eigvec = np.linalg.eigh(sym)
     return eigvec * np.sqrt(np.clip(eigval, 0.0, None))
+
+
+def bridge_drawdown(x: np.ndarray, var: np.ndarray | float, u: np.ndarray) -> np.ndarray:
+    """Max drawdown of a log-value Brownian bridge 0 -> ln x with total variance `var`; u in (0, 1]."""
+    c = np.log(x)
+    m = 0.5 * (c - np.sqrt(c * c - 2.0 * var * np.log(u)))
+    end = np.maximum(1.0 - x, 0.0)
+    return np.where(m < np.minimum(c, 0.0), -np.expm1(m), end)
+
+
+def certainty_equivalent(w: np.ndarray, start: float, gamma: float) -> float | None:
+    """CRRA certainty equivalent of terminal values in USD; None when gamma == 0 or start <= 0."""
+    if gamma == 0.0 or not start > 0.0 or w.size == 0:
+        return None
+    logs = np.log(np.maximum(w / start, W_FLOOR))
+    if gamma == 1.0:
+        return float(start * math.exp(logs.mean()))
+    a = 1.0 - gamma
+    e = a * logs
+    hi = e.max()
+    return float(start * math.exp((hi + math.log(np.exp(e - hi).mean())) / a))
 
 
 def _ppf(p: float) -> float:
@@ -78,53 +117,75 @@ class NumpySimulator:
         factor = _psd_factor(cov_a) * math.sqrt(t)
         drift = (mu_a - 0.5 * np.diag(cov_a)) * t
         thr = np.array([_ppf(x) for x in p])
+        self._start = start = float(v.sum())
+        port_var = max(float(v @ (0.5 * (cov_a + cov_a.T)) @ v), 0.0)
+        self._bridge_var = port_var / start**2 * t if start > 0 else 0.0
         return v, p, d, factor, drift, thr
 
-    def _chunks(self, v, p, d, factor, drift, thr, event_corr, paths, seed, df):
-        """Yield (vg, f) per chunk: diffusion-grown values (m x N) and centred event factors (m x K)."""
+    def _chunks(self, v, p, d, factor, drift, thr, event_corr, paths, seed, df, event_corr_vec=None):
+        """Yield (vg, f, ts) per chunk: diffusion-grown values (m x N), centred event factors (m x K) and the
+        Student-t scale per path (m, ones when Gaussian)."""
         rng = np.random.default_rng(seed)
         n, k = v.size, p.size
         use_t = df is not None and 2.0 < df < math.inf
         rho = min(max(event_corr, 0.0), 1.0)
+        rho_v = None
+        if event_corr_vec is not None and len(event_corr_vec) == k:
+            rho_v = np.clip(np.asarray(event_corr_vec, dtype=float), 0.0, 1.0)
         for s in range(0, paths, _CHUNK):
             m = min(_CHUNK, paths - s)
             z = rng.standard_normal((m, n)) @ factor.T
+            ts = np.ones(m)
             if use_t:
-                z *= np.sqrt((df - 2.0) / rng.chisquare(df, m))[:, None]
+                ts = np.sqrt((df - 2.0) / rng.chisquare(df, m))
+                z *= ts[:, None]
             vg = v * np.exp(drift + z)
             if k:
-                latent = math.sqrt(rho) * rng.standard_normal((m, 1)) + math.sqrt(1.0 - rho) * rng.standard_normal((m, k))
+                if rho_v is None:
+                    latent = (math.sqrt(rho) * rng.standard_normal((m, 1))
+                              + math.sqrt(1.0 - rho) * rng.standard_normal((m, k)))
+                else:
+                    latent = np.sqrt(rho_v) * rng.standard_normal((m, 1)) + np.sqrt(1.0 - rho_v) * rng.standard_normal((m, k))
                 f = np.where(latent < thr, 1.0 - p, -p)
             else:
                 f = np.zeros((m, 0))
-            yield vg, f
+            yield vg, f, ts
 
     def simulate(self, values, mu, cov, event_probs, event_deltas, event_corr, horizon_days, paths, seed,
-                 student_t_df) -> dict[str, Any]:
+                 student_t_df, gamma: float = 0.0, event_corr_vec: list[float] | None = None) -> dict[str, Any]:
         t0 = time.perf_counter()
         v, p, d, factor, drift, thr = self._prepare(values, mu, cov, event_probs, event_deltas, horizon_days)
         w = np.empty(paths)
         contrib = np.empty((paths, p.size))
+        dd = np.empty(paths)
+        start, bvar = self._start, self._bridge_var
+        bridge = np.random.default_rng([seed, _BRIDGE_SALT])  # separate stream: W is unchanged
         s = 0
-        for vg, f in self._chunks(v, p, d, factor, drift, thr, event_corr, paths, seed, student_t_df):
+        for vg, f, ts in self._chunks(v, p, d, factor, drift, thr, event_corr, paths, seed, student_t_df,
+                                      event_corr_vec):
             m = vg.shape[0]
             jump = f @ d if p.size else 0.0
             if p.size:
                 contrib[s:s + m] = f * (vg @ d.T)
-            w[s:s + m] = (vg * np.maximum(1.0 + jump, JUMP_FLOOR)).sum(axis=1)
+            wc = (vg * np.maximum(1.0 + jump, JUMP_FLOOR)).sum(axis=1)
+            w[s:s + m] = wc
+            u = 1.0 - bridge.random(m)
+            if start > 0:
+                dd[s:s + m] = bridge_drawdown(np.maximum(wc / start, W_FLOOR), bvar * ts * ts, u)
             s += m
-        out = summarize(w, contrib, float(v.sum()))
+        out = summarize(w, contrib, start, dd if start > 0 else None, gamma)
         out["elapsed_ms"] = (time.perf_counter() - t0) * 1e3
         return out
 
     def scenarios(self, values, mu, cov, event_probs, event_deltas, event_corr, horizon_days, paths, seed,
-                  student_t_df) -> np.ndarray:
+                  student_t_df, event_corr_vec: list[float] | None = None) -> np.ndarray:
         """Per-asset gross returns (paths x N): end_i / V_i. Used by the CVaR optimiser."""
         v, p, d, factor, drift, thr = self._prepare(values, mu, cov, event_probs, event_deltas, horizon_days)
         unit = np.ones_like(v)
         out = np.empty((paths, v.size))
         s = 0
-        for g, f in self._chunks(unit, p, d, factor, drift, thr, event_corr, paths, seed, student_t_df):
+        for g, f, _ in self._chunks(unit, p, d, factor, drift, thr, event_corr, paths, seed, student_t_df,
+                                    event_corr_vec):
             m = g.shape[0]
             jump = f @ d if p.size else 0.0
             out[s:s + m] = g * np.maximum(1.0 + jump, JUMP_FLOOR)
@@ -132,7 +193,8 @@ class NumpySimulator:
         return out
 
 
-def summarize(w: np.ndarray, contrib: np.ndarray, start: float) -> dict[str, Any]:
+def summarize(w: np.ndarray, contrib: np.ndarray, start: float, drawdown: np.ndarray | None = None,
+              gamma: float = 0.0) -> dict[str, Any]:
     pct = np.percentile(w, PCTS)
     p5 = pct[1]
     tail = w <= p5
@@ -161,6 +223,11 @@ def summarize(w: np.ndarray, contrib: np.ndarray, start: float) -> dict[str, Any
         "prob_loss_10pct": float((w < 0.9 * start).mean()),
         "prob_gain": float((w > start).mean()),
         "event_cvar_share": share,
+        "certainty_equivalent": certainty_equivalent(w, start, gamma),
+        "prob_drawdown_20": None if drawdown is None else float((drawdown >= DRAWDOWN_LINE - 1e-12).mean()),
+        "drawdown_p95": None if drawdown is None else float(np.percentile(drawdown, 95)),
+        "drawdown_median": None if drawdown is None else float(np.percentile(drawdown, 50)),
+        "prob_recover": float((w >= start).mean()),
     }
 
 
@@ -184,7 +251,8 @@ class SimulationEngine:
 
     def run(self, values: list[float], mu: list[float], cov: list[list[float]], event_probs: list[float],
             event_deltas: list[list[float]], event_corr: float = 0.25, horizon_days: int = 90, paths: int = 20000,
-            seed: int = 7, student_t_df: float = 5.0) -> dict[str, Any]:
+            seed: int = 7, student_t_df: float = 5.0, gamma: float = 0.0,
+            event_corr_vec: list[float] | None = None) -> dict[str, Any]:
         paths = int(min(max(paths, 100), 2_000_000))
         horizon_days = int(min(max(horizon_days, 1), 3650))
         event_corr = float(min(max(event_corr, 0.0), 0.999))
@@ -200,14 +268,21 @@ class SimulationEngine:
             int(seed) & 0xFFFFFFFFFFFFFFFF,
             float(student_t_df),
         )
+        gamma = float(gamma) if math.isfinite(gamma) else 0.0
+        vec = None
+        if event_corr_vec is not None and len(event_corr_vec) == len(event_probs):
+            vec = [float(min(max(x, 0.0), 0.999)) for x in event_corr_vec]
+        kw: dict[str, Any] = {"gamma": gamma}
+        if vec is not None:
+            kw["event_corr_vec"] = vec
         if self._rust is not None:
             try:
-                out = dict(self._rust.simulate(*args))
+                out = dict(self._rust.simulate(*args, **kw))
                 out["engine"] = "rust"
                 return out
             except Exception:
                 log.exception("sidereon_engine failed, using numpy")
-        out = self._numpy.simulate(*args)
+        out = self._numpy.simulate(*args, **kw)
         out["engine"] = "numpy"
         return out
 

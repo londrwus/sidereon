@@ -217,6 +217,16 @@ export function ChatThread({ className, emptyTitle = 'An analyst that knows your
       </style>
       {turns.length === 0 ? (
         <div className="flex h-full flex-col justify-end gap-5 pb-2">
+          <img
+            src="/assets/objects/astrolabe.webp"
+            alt=""
+            width={120}
+            height={120}
+            loading="lazy"
+            decoding="async"
+            className="m-enter mx-auto h-[112px] w-auto object-contain opacity-90 drop-shadow-[0_14px_24px_rgba(0,0,0,0.6)]"
+            style={after(0, 60)}
+          />
           <div className="space-y-2">
             <div className="m-enter font-mono text-[10px] tracking-[0.08em] text-gold-light uppercase" style={after(0, 100)}>
               AI analyst · grounded in live odds
@@ -224,8 +234,8 @@ export function ChatThread({ className, emptyTitle = 'An analyst that knows your
             <div className="m-enter font-display text-[26px] leading-tight text-text-light" style={after(1, 100)}>
               {emptyTitle}
             </div>
-            <p className="m-enter text-[13px] text-[#8C8880]" style={after(2, 100)}>
-              Every answer is checked against your holdings and real prediction-market prices, not the model’s opinion.
+            <p className="m-enter font-mono text-[10.5px] tracking-[0.06em] text-[#8C8880] uppercase" style={after(2, 100)}>
+              Your holdings · live odds · no guesses
             </p>
           </div>
           <div className="flex flex-col gap-2">

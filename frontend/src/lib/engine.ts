@@ -151,8 +151,46 @@ const reqKey = (r: WhatIfRequest) =>
  * One what-if on the model, synchronously (memoized per model: toggling back to a scenario is free). Returns null
  * when the module is not loaded yet.
  */
-export function simulateWhatIf(model: RiskModel, req: WhatIfRequest): Simulation | null {
+interface QuantHorizons {
+  vol_by_horizon?: Record<string, number[]>
+  t_df_by_horizon?: Record<string, number>
+}
+
+const horizonModels = new WeakMap<RiskModel, Map<number, RiskModel>>()
+
+/** Value at `days` from points keyed by horizon in days, linear in log-days, flat outside the known range. */
+function interpLogDays<T>(points: [number, T][], days: number, mix: (a: T, b: T, w: number) => T): T {
+  const pts = [...points].sort((a, b) => a[0] - b[0])
+  if (days <= pts[0][0]) return pts[0][1]
+  const last = pts[pts.length - 1]
+  if (days >= last[0]) return last[1]
+  const i = pts.findIndex(([d]) => d >= days)
+  const [d0, v0] = pts[i - 1]
+  const [d1, v1] = pts[i]
+  return mix(v0, v1, (Math.log(days) - Math.log(d0)) / (Math.log(d1) - Math.log(d0)))
+}
+
+/** The model with the vols and Student-t df of `days` (backend `quant.vol_by_horizon`: today's vol fades toward the
+ *  long run as the horizon grows). Vols interpolate in variance. Models without quant data come back unchanged. */
+function modelForHorizon(model: RiskModel, days: number): RiskModel {
+  const q = model.quant as QuantHorizons | undefined
+  const vols = q?.vol_by_horizon ? Object.entries(q.vol_by_horizon).map(([d, v]) => [Number(d), v] as [number, number[]]) : []
+  if (!vols.length || vols.some(([, v]) => v.length !== model.vol.length)) return model
+  let byH = horizonModels.get(model)
+  if (!byH) horizonModels.set(model, (byH = new Map()))
+  const hit = byH.get(days)
+  if (hit) return hit
+  const vol = interpLogDays(vols, days, (a, b, w) => a.map((x, i) => Math.sqrt((1 - w) * x * x + w * b[i] * b[i])))
+  const dfs = Object.entries(q?.t_df_by_horizon ?? {}).map(([d, v]) => [Number(d), v] as [number, number])
+  const student_t_df = dfs.length ? interpLogDays(dfs, days, (a, b, w) => (1 - w) * a + w * b) : model.student_t_df
+  const out = { ...model, vol, student_t_df } as RiskModel
+  byH.set(days, out)
+  return out
+}
+
+export function simulateWhatIf(baseModel: RiskModel, req: WhatIfRequest): Simulation | null {
   if (!mod) return null
+  const model = modelForHorizon(baseModel, req.horizon_days)
   let cache = memo.get(model)
   if (!cache) memo.set(model, (cache = new Map()))
   const key = reqKey(req)

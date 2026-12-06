@@ -33,10 +33,12 @@ export interface SimInput {
   event_probs?: number[];         // K probabilities of the (oriented) bad outcome
   event_deltas?: number[][];      // K x N relative moves YES vs NO
   event_corr?: number;            // copula correlation, default 0.25
+  event_corr_vec?: number[];      // optional K per-event loadings rho_k (corr(k, l) = sqrt(rho_k rho_l))
   horizon_days?: number;          // default 90
   paths?: number;                 // default 20000
   seed?: number;                  // default 7
   student_t_df?: number;          // default 5 (<= 2 = Gaussian)
+  gamma?: number;                 // CRRA risk aversion for certainty_equivalent, default 0 (= null output)
   market_ids?: string[];          // K, for event_contributions
   questions?: string[];           // K
 }
@@ -57,6 +59,15 @@ export interface Simulation {
   prob_loss_10pct: number;
   prob_gain: number;
   event_contributions: EventContribution[];
+  /** CRRA certainty equivalent of the end value in USD (null when gamma = 0 or start <= 0). */
+  certainty_equivalent: number | null;
+  /** P(drawdown >= 20% at any point within the horizon), Brownian-bridge model (null when start <= 0). */
+  prob_drawdown_20: number | null;
+  /** 95th percentile of the max drawdown within the horizon, fraction of start (1-in-20 worst dip). */
+  drawdown_p95: number | null;
+  drawdown_median: number | null;
+  /** P(end value >= start); prob_gain is the strict P(end > start). */
+  prob_recover: number;
   engine: "wasm";
   elapsed_ms: number;
 }
@@ -71,6 +82,15 @@ export interface RawSimulation {
   prob_loss_10pct: number;
   prob_gain: number;
   event_cvar_share: number[];
+  /** CRRA certainty equivalent of the end value in USD (null when gamma = 0 or start <= 0). */
+  certainty_equivalent: number | null;
+  /** P(drawdown >= 20% at any point within the horizon), Brownian-bridge model (null when start <= 0). */
+  prob_drawdown_20: number | null;
+  /** 95th percentile of the max drawdown within the horizon, fraction of start (1-in-20 worst dip). */
+  drawdown_p95: number | null;
+  drawdown_median: number | null;
+  /** P(end value >= start); prob_gain is the strict P(end > start). */
+  prob_recover: number;
   start_value: number;
   elapsed_ms: number;
   engine: "wasm";
@@ -82,6 +102,8 @@ export interface ModelEvent {
   prob_market: number;            // market price of YES
   prob: number;                   // model probability (de-biased), before orientation
   years_to_resolution: number;
+  info_c?: number;                // information-arrival exponent c, F = 1 - (1 - T/tau)^c (default 1 = T/tau)
+  corr_loading?: number;          // per-event copula loading rho_k (all events need one, else event_corr)
   flip: boolean;                  // YES is good for the portfolio: simulated as the NO side
   deltas: number[];               // N raw relative moves YES vs NO (before horizon scaling)
 }
@@ -99,6 +121,7 @@ export interface RiskModel {
   paths?: number;
   seed?: number;
   student_t_df?: number;
+  gamma?: number;
   inputs?: SimInput;
   [key: string]: unknown;
 }
@@ -107,12 +130,16 @@ export interface WhatIf {
   horizon_days?: number;
   paths?: number;
   seed?: number;
+  gamma?: number;                           // CRRA risk aversion (overrides the model's)
   prob_overrides?: Record<string, number>;  // market_id -> probability of YES
 }
 "#;
 
 fn d_corr() -> f64 {
     DEFAULT_CORR
+}
+fn d_one() -> f64 {
+    1.0
 }
 fn d_horizon() -> i64 {
     DEFAULT_HORIZON
@@ -138,6 +165,8 @@ struct SimInput {
     event_deltas: Vec<Vec<f64>>,
     #[serde(default = "d_corr")]
     event_corr: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    event_corr_vec: Option<Vec<f64>>,
     #[serde(default = "d_horizon")]
     horizon_days: i64,
     #[serde(default = "d_paths")]
@@ -146,6 +175,8 @@ struct SimInput {
     seed: u64,
     #[serde(default = "d_df")]
     student_t_df: f64,
+    #[serde(default)]
+    gamma: f64,
     #[serde(default)]
     market_ids: Vec<String>,
     #[serde(default)]
@@ -162,10 +193,12 @@ impl SimInput {
             event_probs: self.event_probs.iter().map(|p| p.clamp(0.0, 1.0)).collect(),
             event_deltas: self.event_deltas.clone(),
             event_corr: self.event_corr.clamp(0.0, 0.999),
+            event_corr_vec: self.event_corr_vec.as_ref().map(|v| v.iter().map(|r| r.clamp(0.0, 0.999)).collect()),
             horizon_days: self.horizon_days.clamp(1, sim::MAX_HORIZON_DAYS),
             paths: self.paths.clamp(sim::MIN_PATHS as i64, 2_000_000),
             seed: self.seed,
             student_t_df: self.student_t_df,
+            gamma: self.gamma,
         }
     }
 }
@@ -179,6 +212,10 @@ struct EventIn {
     prob_market: f64,
     prob: f64,
     years_to_resolution: f64,
+    #[serde(default = "d_one")]
+    info_c: f64,
+    #[serde(default)]
+    corr_loading: Option<f64>,
     #[serde(default)]
     flip: bool,
     deltas: Vec<f64>,
@@ -204,6 +241,8 @@ struct ModelIn {
     seed: u64,
     #[serde(default = "d_df")]
     student_t_df: f64,
+    #[serde(default)]
+    gamma: f64,
 }
 
 #[derive(Deserialize, Default)]
@@ -211,6 +250,7 @@ struct WhatIfIn {
     horizon_days: Option<i64>,
     paths: Option<i64>,
     seed: Option<u64>,
+    gamma: Option<f64>,
     #[serde(default)]
     prob_overrides: HashMap<String, f64>,
 }
@@ -254,6 +294,11 @@ struct Simulation<'a> {
     prob_loss_10pct: f64,
     prob_gain: f64,
     event_contributions: Vec<Contribution>,
+    certainty_equivalent: Option<f64>,
+    prob_drawdown_20: Option<f64>,
+    drawdown_p95: Option<f64>,
+    drawdown_median: Option<f64>,
+    prob_recover: f64,
     engine: &'static str,
     elapsed_ms: f64,
 }
@@ -268,6 +313,11 @@ struct Raw<'a> {
     prob_loss_10pct: f64,
     prob_gain: f64,
     event_cvar_share: &'a [f64],
+    certainty_equivalent: Option<f64>,
+    prob_drawdown_20: Option<f64>,
+    drawdown_p95: Option<f64>,
+    drawdown_median: Option<f64>,
+    prob_recover: f64,
     start_value: f64,
     elapsed_ms: f64,
     engine: &'static str,
@@ -276,6 +326,11 @@ struct Raw<'a> {
 fn round(x: f64, digits: i32) -> f64 {
     let f = 10f64.powi(digits);
     (x * f).round() / f
+}
+
+/// NaN (metric off or undefined) -> null; otherwise rounded to `digits` (None = unrounded).
+fn opt(x: f64, digits: Option<i32>) -> Option<f64> {
+    if x.is_nan() { None } else { Some(digits.map_or(x, |d| round(x, d))) }
 }
 
 fn err(e: impl std::fmt::Display) -> JsError {
@@ -311,6 +366,11 @@ fn to_simulation(out: &Output, inp: &Inputs, ids: &[String], questions: &[String
         prob_loss_10pct: round(out.prob_loss_10pct, 4),
         prob_gain: round(out.prob_gain, 4),
         event_contributions: contrib,
+        certainty_equivalent: opt(out.certainty_equivalent, Some(2)),
+        prob_drawdown_20: opt(out.prob_drawdown_20, Some(4)),
+        drawdown_p95: opt(out.drawdown_p95, Some(4)),
+        drawdown_median: opt(out.drawdown_median, Some(4)),
+        prob_recover: round(out.prob_recover, 4),
         engine: "wasm",
         elapsed_ms: round(out.elapsed_ms, 2),
     };
@@ -327,6 +387,11 @@ fn raw(out: &Output) -> Result<JsValue, JsError> {
         prob_loss_10pct: out.prob_loss_10pct,
         prob_gain: out.prob_gain,
         event_cvar_share: &out.event_cvar_share,
+        certainty_equivalent: opt(out.certainty_equivalent, None),
+        prob_drawdown_20: opt(out.prob_drawdown_20, None),
+        drawdown_p95: opt(out.drawdown_p95, None),
+        drawdown_median: opt(out.drawdown_median, None),
+        prob_recover: out.prob_recover,
         start_value: out.start_value,
         elapsed_ms: out.elapsed_ms,
         engine: "wasm",
@@ -355,12 +420,12 @@ pub fn simulate_raw(#[wasm_bindgen(unchecked_param_type = "SimInput")] input: Js
 }
 
 /// Typed-array entry point (no JSON conversion of the matrices): `cov` is N*N and `event_deltas` K*N, row-major.
-/// Inputs are passed to the engine as given (no clamping); returns the raw output.
+/// Inputs are passed to the engine as given (no clamping); returns the raw output. `gamma` is optional (default 0).
 #[wasm_bindgen(js_name = simulateTyped, unchecked_return_type = "RawSimulation")]
 #[allow(clippy::too_many_arguments)]
 pub fn simulate_typed(values: Vec<f64>, mu: Vec<f64>, cov: Vec<f64>, event_probs: Vec<f64>, event_deltas: Vec<f64>,
                       event_corr: f64, horizon_days: i32, paths: u32, seed: f64,
-                      student_t_df: f64) -> Result<JsValue, JsError> {
+                      student_t_df: f64, gamma: Option<f64>) -> Result<JsValue, JsError> {
     let n = values.len();
     let k = event_probs.len();
     if cov.len() != n * n {
@@ -381,10 +446,12 @@ pub fn simulate_typed(values: Vec<f64>, mu: Vec<f64>, cov: Vec<f64>, event_probs
         event_probs,
         event_deltas: rows(&event_deltas),
         event_corr,
+        event_corr_vec: None,
         horizon_days: horizon_days as i64,
         paths: paths as i64,
         seed: seed as u64,
         student_t_df,
+        gamma: gamma.unwrap_or(0.0),
     };
     raw(&sim::simulate(&inp).map_err(err)?)
 }
@@ -409,6 +476,8 @@ fn model_inputs(model: JsValue, what_if: Option<JsValue>) -> Result<(SimInput, I
                 prob_market: e.prob_market,
                 prob: e.prob,
                 years_to_resolution: e.years_to_resolution,
+                info_c: e.info_c,
+                corr_loading: e.corr_loading,
                 flip: e.flip,
                 deltas: e.deltas.clone(),
             })
@@ -416,9 +485,10 @@ fn model_inputs(model: JsValue, what_if: Option<JsValue>) -> Result<(SimInput, I
     };
     let overrides: Vec<Option<f64>> = m.events.iter().map(|e| w.prob_overrides.get(&e.market_id).copied()).collect();
     let horizon = w.horizon_days.unwrap_or(m.horizon_days);
-    let inp = whatif::build_inputs(&spec, horizon, &overrides, w.paths.unwrap_or(m.paths), w.seed.unwrap_or(m.seed),
-                                   m.student_t_df)
+    let mut inp = whatif::build_inputs(&spec, horizon, &overrides, w.paths.unwrap_or(m.paths),
+                                       w.seed.unwrap_or(m.seed), m.student_t_df)
         .map_err(err)?;
+    inp.gamma = w.gamma.unwrap_or(m.gamma);
     let si = SimInput {
         values: inp.values.clone(),
         mu: inp.mu.clone(),
@@ -426,10 +496,12 @@ fn model_inputs(model: JsValue, what_if: Option<JsValue>) -> Result<(SimInput, I
         event_probs: inp.event_probs.clone(),
         event_deltas: inp.event_deltas.clone(),
         event_corr: inp.event_corr,
+        event_corr_vec: inp.event_corr_vec.clone(),
         horizon_days: inp.horizon_days,
         paths: inp.paths,
         seed: inp.seed,
         student_t_df: inp.student_t_df,
+        gamma: inp.gamma,
         market_ids: m.events.iter().map(|e| e.market_id.clone()).collect(),
         questions: m.events.iter().map(|e| e.question.clone()).collect(),
     };

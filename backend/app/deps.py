@@ -71,6 +71,19 @@ class Container:
     def precompute(self) -> Any:
         return _load("app.services.precompute:Precomputer")(self)
 
+    # platform v3
+    @cached_property
+    def plan(self) -> I.PlanService:
+        return _load("app.services.plan:PlanServiceImpl")(self)
+
+    @cached_property
+    def autopilot(self) -> I.AutopilotService:
+        return _load("app.services.autopilot:AutopilotServiceImpl")(self)
+
+    @cached_property
+    def foryou(self) -> Any:
+        return _load("app.services.profile:ForYouService")(self)
+
 
 _container: Container | None = None
 

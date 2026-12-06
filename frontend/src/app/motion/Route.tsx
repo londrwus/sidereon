@@ -6,8 +6,10 @@ import { useReducedMotion } from 'motion/react'
 import { cn } from '@/lib/utils'
 import { EASE_CSS } from './tokens'
 
-export function RouteTransition({ children, className }: { children: ReactNode; className?: string }) {
-  const { pathname } = useLocation()
+/** `routeKey` (default: the pathname) decides what counts as a new screen: sheets with their own path pass the base. */
+export function RouteTransition({ children, className, routeKey }: { children: ReactNode; className?: string; routeKey?: string }) {
+  const location = useLocation()
+  const pathname = routeKey ?? location.pathname
   const ref = useRef<HTMLDivElement>(null)
   const prev = useRef(pathname)
   const reduce = useReducedMotion()
