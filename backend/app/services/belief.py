@@ -340,7 +340,8 @@ class BeliefServiceImpl:
         key = "belief:parse:v1:" + hashlib.sha1(text.encode()).hexdigest()[:20]
 
         async def call():
-            return await llm_json(llm, _PARSE_SYSTEM, text, 300)
+            fast = getattr(llm, "complete_json_fast", None)  # extraction: no thinking (~1 s instead of 3-10 s)
+            return await fast(_PARSE_SYSTEM, text, 300) if callable(fast) else await llm_json(llm, _PARSE_SYSTEM, text, 300)
 
         try:
             res = await asyncio.wait_for(cached(key, LLM_TTL, call), timeout=8.0)

@@ -76,7 +76,7 @@ export function Hero() {
 
       <div className="relative flex flex-col items-center px-5 pt-[clamp(56px,6.7vw,96px)] pb-[clamp(40px,3.9vw,56px)] text-center">
         <a
-          href="#solana"
+          href="#hedge"
           className="lp-sx-fade lp-focus inline-flex items-center gap-2.5 rounded-full border border-white/15 bg-[#121110]/55 py-1 pr-4 pl-1 text-[13px] font-medium text-[#f7f3ec] transition-colors hover:border-white/30"
         >
           <span className="flex size-7 items-center justify-center rounded-full bg-black ring-1 ring-white/10">

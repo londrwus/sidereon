@@ -109,7 +109,7 @@ Don't pitch it as a trading terminal, a perp venue or a new market design: judge
 | Real user & problem? | Maya can’t track news; markets already price her risks. | Persona, onboarding in < 1 min |
 | Working end-to-end demo? | Live Polymarket + Kalshi data → real portfolio → real simulation → real unsigned Solana txs → signed in wallet. | Live screen recording |
 | Why Solana? | Cheap, instant hedges where outcome tokens and equity perps coexist; wallet-as-login; receipts. | Hedge ticket → Phantom signature → explorer |
-| Execution quality? | Rust engine, typed contract, caching, tests, premium design, MCP. | Speed counters (“10,000 futures in 38ms”) |
+| Execution quality? | Rust engine, typed contract, caching, tests, premium design, MCP. | Speed counters (“20,000 futures in ~4 ms”, “Ran just now in 7.9 ms” in the browser) |
 
 ## Judge personas (we review the product through each)
 - **Solana Foundation PM** — “Would normal people use this? Is Solana essential, not decorative?”
@@ -127,7 +127,7 @@ Don't pitch it as a trading terminal, a perp venue or a new market design: judge
 ## 3-minute demo script (video)
 1. (0:00) Landing hero → “Know what’s coming for your portfolio.” Click *Open app*.
 2. (0:15) Connect Phantom (or demo Maya). Holdings appear, incl. **NVDAx with an “on Solana” tag**: her stocks already live on Solana.
-3. (0:30) “Events that move you”: chip export limits 31% → NVDA −11.4%. Futures histogram: 10,000 paths in ~40ms.
+3. (0:30) “Events that move you”: chip export limits 31% → NVDA −11.4%. Futures histogram: 20,000 paths in ~4 ms (8.6 ms in the browser).
 4. (0:50) Open the event → drag probability 31% → 80% → bad tail grows live.
 5. (1:10) Protect: coverage meter “0 of 3 protected” → ticket with three options (outcome token, Phoenix short, **sell part of NVDAx**) → *Sign with Phantom* → explorer link → meter turns “1 of 3”.
 6. (1:45) **Share as Blink** → the dial.to card a friend could sign from a post; **Sign on phone** → Solana Pay QR scanned in Phantom mobile.

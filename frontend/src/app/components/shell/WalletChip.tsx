@@ -1,5 +1,5 @@
 // Platform v4 header wallet chip (Pen lxcHa "Wallet"): wallet logo + short address when connected, icon only when not.
-// Same behaviour as WalletButton (lazy runtime, Solflare-first prompt, copy / explorer / alerts / change / disconnect).
+// Same behaviour as WalletButton (lazy runtime, no-wallet prompt, copy / explorer / alerts / change / disconnect).
 import { useState } from 'react'
 import { ArrowSquareOutIcon, BellRingingIcon, CopyIcon, SignOutIcon, WalletIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
@@ -11,11 +11,12 @@ import { requestWalletRuntime, useWallet, useWalletModal } from '@/lib/wallet'
 import { cn } from '@/lib/utils'
 import { Orbit } from '../../motion/Loader'
 import { useSolflareAlerts } from '../SolflareAlerts'
-import { useConnectWallet } from '../WalletButton'
+import { useConnectWallet, useDisconnectWallet } from '../WalletButton'
 import { headerIconBtn } from './BellPopover'
 
 export function WalletChip({ className }: { className?: string }) {
-  const { publicKey, connected, connecting, disconnect, wallet } = useWallet()
+  const { publicKey, connected, connecting, wallet } = useWallet()
+  const disconnect = useDisconnectWallet()
   const { setVisible } = useWalletModal()
   const connectWallet = useConnectWallet()
   const openAlerts = useSolflareAlerts((s) => s.setOpen)
@@ -85,7 +86,7 @@ export function WalletChip({ className }: { className?: string }) {
           <WalletIcon /> Change wallet
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onSelect={() => void disconnect()}>
+        <DropdownMenuItem variant="destructive" onSelect={disconnect}>
           <SignOutIcon /> Disconnect
         </DropdownMenuItem>
       </DropdownMenuContent>

@@ -30,6 +30,7 @@ import { Card, Eyebrow, Signed, useMd } from '../components/portfolio/parts'
 import { useMonitorChanges } from '../store/monitor'
 import { expectedOf, timelineEvents, useForecast, type Horizons } from '../hooks/useForecast'
 import { usePortfolioKey, useWhatIf } from '../hooks/useWhatIf'
+import { useBetTimeline, withBets } from '../hooks/useBetTimeline'
 import { personaName, usePortfolio } from '../store/portfolio'
 import { ForYouCard } from '../components/ForYou'
 import { protectFirst, useForYouData } from '../store/foryou'
@@ -94,7 +95,9 @@ const NEXT_WORD: Record<Horizon, string> = { '7D': 'Next 7 days', '30D': 'Next 3
 const IN_WORD: Record<Horizon, string> = { '7D': 'in 7 days', '30D': 'in 30 days', '60D': 'in 60 days', '90D': 'in 90 days', '1Y': 'in a year' }
 
 const fmtUsd = (v: number) => usd(v)
-const fmtCompact = (v: number) => (Math.abs(v) >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : `$${(v / 1e3).toFixed(1)}k`)
+// small books read in dollars (a $10 wallet's bad case is "$7.92", not "$0.0k")
+const fmtCompact = (v: number) =>
+  Math.abs(v) >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : Math.abs(v) >= 1e3 ? `$${(v / 1e3).toFixed(1)}k` : usd(v, { cents: Math.abs(v) < 100 })
 const fmtLossCompact = (v: number) => `−${fmtCompact(Math.abs(v))}`
 const oneIn = (p: number) => (p > 0.005 ? `1 in ${Math.max(2, Math.round(1 / p))}` : 'rare')
 /** A 20% dip: "1 in 25" while rare, a plain % once it is common. */
@@ -298,7 +301,8 @@ function NetWorth({ p }: { p: P }) {
   const last = f.base[f.base.length - 1] ?? null
   // every upcoming event: the cone keeps the biggest ones spread across its width (not just the soonest, which on 1Y
   // all land in the first weeks and stack into one pin) and parks the ones decided after the horizon at its edge
-  const pins = useMemo(() => timelineEvents(events, Infinity).filter((e) => e.days_away != null && e.days_away >= 0), [events])
+  const bets = useBetTimeline()
+  const pins = useMemo(() => withBets(timelineEvents(events, Infinity), bets).filter((e) => e.days_away != null && e.days_away >= 0), [events, bets])
   const first = monthHistory[0]?.value_usd
   const monthCh = first != null ? p.total_value_usd - first : null
   const todayPct = p.change_24h_pct / 100
@@ -637,14 +641,16 @@ export default function Today() {
   const { changes, status: changesStatus } = useMonitorChanges(90)
   const foryou = useForYouData()
   const changed = <WhatChanged changes={changes} loading={changesStatus === 'loading' || changesStatus === 'idle'} />
-  const timeline = useMemo(() => timelineEvents(events, 5), [events])
+  const bets = useBetTimeline()
+  const allEvents = useMemo(() => withBets(timelineEvents(events, Infinity), bets), [events, bets])
+  const timeline = useMemo(() => allEvents.slice(0, 5), [allEvents])
   // the coming-up row plays its entrance on the first visit, or when it replaces its skeleton
   const firstComing = useFirstVisit('today-coming')
   const [comingAnim] = useState(() => firstComing || !events.length)
   const coverage = useCoverage()
   const verdict = useMemo(
-    () => deriveVerdict({ events: timelineEvents(events, Infinity), coverage, totalUsd: p?.total_value_usd ?? 0, planAct: plan?.verdict === 'act' }),
-    [events, coverage, p?.total_value_usd, plan?.verdict],
+    () => deriveVerdict({ events: allEvents, coverage, totalUsd: p?.total_value_usd ?? 0, planAct: plan?.verdict === 'act' }),
+    [allEvents, coverage, p?.total_value_usd, plan?.verdict],
   )
 
   // /app#plan (notifications, "Review the plan"): scroll to the plan row once it is there

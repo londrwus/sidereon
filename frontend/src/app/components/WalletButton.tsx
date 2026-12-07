@@ -6,14 +6,15 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { shortAddress } from '@/lib/format'
 import { explorerAddress } from '@/lib/solana-lite'
 import { requestWalletRuntime, useWallet, useWalletModal, whenWalletReady } from '@/lib/wallet'
+import { DEEPLINK_WALLETS, disconnectViaDeeplink, needsDeeplink, type DeeplinkWallet } from '@/lib/walletDeeplink'
 import { cn } from '@/lib/utils'
 import { Orbit } from '../motion/Loader'
 import { useSolflareAlerts } from './SolflareAlerts'
-import { useSolflareReturn } from './useSolflareReturn'
+import { useDeeplinkReturn } from './useDeeplinkReturn'
 
 /**
- * Opens the wallet picker when a wallet is installed; otherwise the Solflare-first prompt (web wallet, MetaMask Snap,
- * the Solflare app on phones, install links). Solflare's adapter is always "Loadable", so it does not count here.
+ * Opens the wallet picker when a wallet is installed; otherwise the no-wallet prompt (Phantom or Solflare app on phones,
+ * Solflare's web wallet or MetaMask Snap on desktop, install links). Loadable adapters do not count as installed here.
  */
 export function useConnectWallet() {
   const setNoWallet = useUi((s) => s.setNoWallet)
@@ -29,12 +30,23 @@ export function useConnectWallet() {
     })
 }
 
+/** Disconnects; a phone linked through deeplinks also ends the session inside the wallet app (a round trip). */
+export function useDisconnectWallet() {
+  const { disconnect, wallet } = useWallet()
+  return () => {
+    const linked = (Object.keys(DEEPLINK_WALLETS) as DeeplinkWallet[]).find((k) => DEEPLINK_WALLETS[k].name === wallet?.adapter.name)
+    if (linked && needsDeeplink()) disconnectViaDeeplink(linked)
+    void disconnect()
+  }
+}
+
 export function WalletButton({ className, compact }: { className?: string; compact?: boolean }) {
-  const { publicKey, connected, connecting, disconnect, wallet } = useWallet()
+  const { publicKey, connected, connecting, wallet } = useWallet()
   const { setVisible } = useWalletModal()
   const connectWallet = useConnectWallet()
+  const disconnect = useDisconnectWallet()
   const openAlerts = useSolflareAlerts((s) => s.setOpen)
-  useSolflareReturn()
+  useDeeplinkReturn()
   // While the lazy wallet runtime loads after the first click, the icon becomes the orbit loader.
   const [opening, setOpening] = useState(false)
   const open = () => {
@@ -88,7 +100,7 @@ export function WalletButton({ className, compact }: { className?: string; compa
           <WalletIcon /> Change wallet
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onSelect={() => void disconnect()}>
+        <DropdownMenuItem variant="destructive" onSelect={disconnect}>
           <SignOutIcon /> Disconnect
         </DropdownMenuItem>
       </DropdownMenuContent>

@@ -7,7 +7,8 @@ import { Slider } from '@/components/ui/slider'
 import { api } from '@/lib/api'
 import { compactUsd, num, pct, prob, shortAddress, usd, VENUE_LABEL } from '@/lib/format'
 import { explorerTx } from '@/lib/solana-lite'
-import { useWallet } from '@/lib/wallet'
+import { useWallet, walletSends } from '@/lib/wallet'
+import { setDeeplinkContext } from '@/lib/walletDeeplink'
 import type { Connection, Transaction, VersionedTransaction } from '@solana/web3.js'
 import { FULL_PATHS } from '@/lib/engine'
 import type { EventRisk, HedgeQuote, Market, PricePoint } from '@/lib/types'
@@ -44,9 +45,9 @@ function similarity(a: string, b: string) {
 
 /** Same flow as the hedge ticket: sign with the wallet, send raw, confirm in the background. */
 function useSignAndSend() {
-  const { signTransaction, sendTransaction } = useWallet()
+  const { signTransaction, sendTransaction, wallet } = useWallet()
   return async (tx: Transaction | VersionedTransaction, conn: Connection) => {
-    if (signTransaction) {
+    if (signTransaction && !walletSends(wallet?.adapter, conn.rpcEndpoint)) {
       const signed = await signTransaction(tx)
       const sig = await conn.sendRawTransaction(signed.serialize(), { skipPreflight: false, maxRetries: 3 })
       void conn.confirmTransaction(sig, 'confirmed').catch(() => undefined)
@@ -481,6 +482,12 @@ function Ticket({ market: m, risk, pick, onSide }: { market: Market; risk: Event
         // web3.js loads only when a trade is actually signed, never with the screen.
         const { decodeTransaction, mainnetConnection } = await import('@/lib/solana')
         const decoded = decodeTransaction(tx.transaction_b64)
+        // a phone signing in the wallet app finishes this on the page the wallet returns to (useDeeplinkReturn)
+        setDeeplinkContext(
+          tab === 'protect' && quote
+            ? { kind: 'hedge', market_id: m.id, question: m.question, side: quote.side, instrument: 'outcome', shares: quote.shares, cost_usd: quote.cost_usd, protected_loss_usd: quote.protected_loss_usd }
+            : { kind: 'tx', label: `Bought ${execSide.toUpperCase()}` },
+        )
         const sig =
           tx.venue === 'world'
             ? await (await import('@/lib/world')).signAndSubmitWorld(decoded, signTransaction)
@@ -497,6 +504,7 @@ function Ticket({ market: m, risk, pick, onSide }: { market: Market; risk: Event
       const msg = e instanceof Error ? e.message : 'Signing failed.'
       toast.error(/reject|cancel|denied/i.test(msg) ? 'You cancelled the signature.' : msg)
     } finally {
+      setDeeplinkContext(null)
       setSigning(false)
     }
   }

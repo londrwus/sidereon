@@ -56,13 +56,20 @@ export function deriveVerdict({
     .filter((e) => e.impact_usd < 0 && e.days_away != null && e.days_away >= 0 && e.materiality?.tier !== 'quiet')
     .sort((a, b) => (a.days_away ?? 0) - (b.days_away ?? 0))
   const big = (e: TimelineEvent) => e.materiality?.tier === 'act' || Math.abs(e.impact_usd) >= 0.03 * Math.max(1, totalUsd)
-  const urgent = risks.find((e) => (e.days_away ?? 99) <= 7 && big(e))
+  // a held bet resolving is a call the user made, not a risk to protect: it makes the day worth a look, never "act"
+  const urgent = risks.find((e) => !e.bet && (e.days_away ?? 99) <= 7 && big(e))
   if (urgent && coverage < 0.3) return { state: 'act', line: `${urgent.title} is decided ${inDays(urgent.days_away ?? 0)}` }
   const month = risks.filter((e) => (e.days_away ?? 99) <= 30)
-  if (month.length === 1) return { state: 'look', line: `${month[0].title} ${inDays(month[0].days_away ?? 0)}` }
+  if (month.length === 1) {
+    const e = month[0]
+    return { state: 'look', line: e.bet ? `Your ${e.title} bet is decided ${inDays(e.days_away ?? 0)}` : `${e.title} ${inDays(e.days_away ?? 0)}` }
+  }
   if (month.length > 1) {
-    const small = !month.some(big)
-    return { state: 'look', line: `Next 30 days: ${plural(month.length, 'risk')}${small ? ', all small' : ''}` }
+    const bets = month.filter((e) => e.bet).length
+    const other = month.length - bets
+    if (!other) return { state: 'look', line: `Next 30 days: ${plural(bets, 'bet')} decided` }
+    const small = !month.some((e) => !e.bet && big(e))
+    return { state: 'look', line: `Next 30 days: ${plural(other, 'risk')}${small ? ', all small' : ''}${bets ? `, ${plural(bets, 'bet')}` : ''}` }
   }
   if (planAct) return { state: 'look', line: 'Your plan has a deal worth a look' }
   return { state: 'steady', line: risks.length ? `Nothing big in the next 30 days` : 'Nothing big on the horizon' }

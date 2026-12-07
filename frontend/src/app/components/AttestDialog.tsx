@@ -9,7 +9,7 @@ import { api } from '@/lib/api'
 import { shortAddress, usd } from '@/lib/format'
 import { downloadReceipt, receiptsApi, verifyPath, verifyUrl, type Cluster, type ReceiptItem } from '@/lib/receipts'
 import { buildMemoTx, devnetConnection, explorerTx, mainnetConnection, solBalance } from '@/lib/solana'
-import { setSolflareContext } from '@/lib/solflareDeeplink'
+import { setDeeplinkContext } from '@/lib/walletDeeplink'
 import type { Attestation } from '@/lib/types'
 import { useRisk } from '../store/risk'
 import { useUi } from '../store/ui'
@@ -112,8 +112,8 @@ export function AttestDialog() {
       const conn = connection()
       const tx = await buildMemoTx(conn, publicKey, att.memo)
       const sum = att.summary as { total_value_usd?: number; var95_usd?: number }
-      // a phone signing in the Solflare app finishes this on the page Solflare returns to (useSolflareReturn)
-      setSolflareContext({ kind: 'receipt', hash: att.snapshot_hash, var95_usd: sum?.var95_usd ?? null, value_usd: sum?.total_value_usd ?? null, cluster })
+      // a phone signing in the Phantom or Solflare app finishes this on the page the wallet returns to (useDeeplinkReturn)
+      setDeeplinkContext({ kind: 'receipt', hash: att.snapshot_hash, var95_usd: sum?.var95_usd ?? null, value_usd: sum?.total_value_usd ?? null, cluster })
       const s = await signAndSend(tx, conn)
       setSig(s)
       void receiptsApi.attach(att.snapshot_hash, s).catch(() => undefined)
@@ -123,7 +123,7 @@ export function AttestDialog() {
       const msg = e instanceof Error ? e.message : 'Could not send the transaction.'
       toast.error(/reject|cancel|denied/i.test(msg) ? 'You cancelled the signature.' : /insufficient|debit|0x1|no record of a prior credit/i.test(msg) ? mainnet ? 'Your wallet needs a little SOL for the fee.' : 'Your devnet wallet needs a little SOL for the fee.' : msg)
     } finally {
-      setSolflareContext(null)
+      setDeeplinkContext(null)
       setBusy(false)
     }
   }

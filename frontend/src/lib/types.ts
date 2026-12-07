@@ -503,6 +503,8 @@ export interface TimelineEvent {
   severity: Severity
   /** v3:intel how much the event matters for this portfolio */
   materiality?: Materiality | null
+  /** a held bet on this market (the side held): impact_usd is the stake the other outcome loses */
+  bet?: 'yes' | 'no'
 }
 
 /** The numbers every before/after compares, for one horizon. bad_case_usd = p5 value - start value (negative). */

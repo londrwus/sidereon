@@ -9,7 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { prefetchRoute } from '../../routes'
 import { useUi } from '../../store/ui'
 import { NavInk } from '../../motion/Route'
-import { useSolflareReturn } from '../useSolflareReturn'
+import { useDeeplinkReturn } from '../useDeeplinkReturn'
 import { AvatarMenu } from './AvatarMenu'
 import { BellPopover, headerIconBtn } from './BellPopover'
 import { DataSourceBadge } from './DataSourceBadge'
@@ -34,8 +34,8 @@ function SearchButton() {
 
 export function Header() {
   const { pathname } = useLocation()
-  // Finishes a Solflare deeplink round trip on whatever page Solflare returned to (mounted on every size).
-  useSolflareReturn()
+  // Finishes a Phantom or Solflare deeplink round trip on whatever page the wallet returned to (mounted on every size).
+  useDeeplinkReturn()
   return (
     <header className="sticky top-0 z-40 border-b border-[#2A2724] bg-[#0E0D0C]">
       <div className="mx-auto flex h-14 w-full max-w-[1440px] items-center gap-8 px-4 sm:px-6 lg:px-8">

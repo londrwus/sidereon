@@ -8,7 +8,7 @@ import { toast } from 'sonner'
 import { create } from 'zustand'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { solflareApi, type SolflareStatus } from '@/lib/solflare'
-import { browseUrl, needsDeeplink } from '@/lib/solflareDeeplink'
+import { browseUrl, needsDeeplink, setDeeplinkContext } from '@/lib/walletDeeplink'
 import { useWallet } from '@/lib/wallet'
 import { cn } from '@/lib/utils'
 import { Orbit } from '../motion'
@@ -124,6 +124,8 @@ export function SolflareAlertsDialog() {
     if (!key || !status) return
     if (!signMessage) return toast.error(`${wallet?.adapter.name ?? 'This wallet'} cannot sign messages.`)
     setBusy('on')
+    // a phone signing in the wallet app finishes the opt-in on the page the wallet returns to (useDeeplinkReturn)
+    setDeeplinkContext({ kind: 'alerts' })
     try {
       const sig = await signMessage(new TextEncoder().encode(status.message))
       put(await solflareApi.optIn(key, status.message, bs58.encode(sig)))
@@ -132,6 +134,7 @@ export function SolflareAlertsDialog() {
       const msg = e instanceof Error ? e.message : ''
       toast.error(/reject|cancel|denied/i.test(msg) ? 'You cancelled the signature.' : msg || 'Could not turn alerts on.')
     } finally {
+      setDeeplinkContext(null)
       setBusy(null)
     }
   }, [key, status, signMessage, wallet, put])
@@ -190,7 +193,7 @@ export function SolflareAlertsDialog() {
                   <>
                     Open Solflare on this site and accept Sidereon’s notifications. Solflare asks you to sign; nothing is sent on-chain.
                     {mobile && (
-                      <a href={browseUrl()} className="mt-2 flex w-fit items-center gap-1.5 text-gold-light hover:underline">
+                      <a href={browseUrl('solflare')} className="mt-2 flex w-fit items-center gap-1.5 text-gold-light hover:underline">
                         Open in Solflare <ArrowUpRightIcon className="size-3" />
                       </a>
                     )}

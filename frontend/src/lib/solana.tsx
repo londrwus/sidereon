@@ -2,7 +2,7 @@ import { Buffer } from 'buffer'
 import { useMemo, type ReactNode } from 'react'
 import { ConnectionProvider, WalletProvider } from '@solana/wallet-adapter-react'
 import { WalletModalProvider } from '@solana/wallet-adapter-react-ui'
-import { WalletAdapterNetwork, type WalletError } from '@solana/wallet-adapter-base'
+import { WalletAdapterNetwork, type Adapter, type WalletError } from '@solana/wallet-adapter-base'
 import { SolflareWalletAdapter } from '@solana/wallet-adapter-solflare'
 import {
   Connection,
@@ -13,8 +13,8 @@ import {
   clusterApiUrl,
   LAMPORTS_PER_SOL,
 } from '@solana/web3.js'
-import { needsDeeplink } from './solflareDeeplink'
-import { SolflareDeeplinkAdapter } from './solflareMobileAdapter'
+import { needsDeeplink } from './walletDeeplink'
+import { PhantomDeeplinkAdapter, SolflareDeeplinkAdapter } from './deeplinkWalletAdapter'
 import './wallet-modal.css'
 
 const g = globalThis as unknown as { Buffer?: typeof Buffer }
@@ -92,13 +92,15 @@ export async function solBalance(conn: Connection, pk: PublicKey): Promise<numbe
   return (await conn.getBalance(pk, 'confirmed')) / LAMPORTS_PER_SOL
 }
 
+const DOWNLOAD: Record<string, string> = { Phantom: 'https://phantom.com/download', Solflare: 'https://solflare.com/download' }
+
 export function SolanaProvider({ children }: { children: ReactNode }) {
   // Wallet Standard wallets (Phantom, Solflare, Backpack, ...) register themselves and win over a same-named adapter.
   // Solflare's adapter adds what the extension cannot: its web wallet and the MetaMask Snap when no extension is there.
-  // A phone browser with no wallet reaches the Solflare app through deeplinks instead.
-  const wallets = useMemo(() => [needsDeeplink() ? new SolflareDeeplinkAdapter() : new SolflareWalletAdapter()], [])
-  const onError = (e: WalletError) => {
-    if (e?.name === 'WalletNotReadyError') window.open('https://solflare.com/download', '_blank', 'noopener')
+  // A phone browser with no wallet reaches the Phantom or Solflare app through deeplinks instead.
+  const wallets = useMemo(() => (needsDeeplink() ? [new PhantomDeeplinkAdapter(), new SolflareDeeplinkAdapter()] : [new SolflareWalletAdapter()]), [])
+  const onError = (e: WalletError, adapter?: Adapter) => {
+    if (e?.name === 'WalletNotReadyError') window.open(DOWNLOAD[adapter?.name ?? ''] ?? DOWNLOAD.Solflare, '_blank', 'noopener')
     console.warn('[wallet]', e?.name, e?.message)
   }
   return (

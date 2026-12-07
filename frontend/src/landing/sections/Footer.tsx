@@ -28,7 +28,7 @@ const COLS: { h: string; links: L[] }[] = [
     h: 'Company',
     links: [
       { label: 'About', anchor: 'product' },
-      { label: 'Security', anchor: 'solana' },
+      { label: 'Security', anchor: 'hedge' },
       { label: 'Contact', href: 'mailto:hello@sidereon.app' },
     ],
   },

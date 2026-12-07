@@ -17,7 +17,10 @@ const DOT: Record<MonitorChanges['tier'], string> = { act: 'bg-[#D9775C]', watch
 
 function DriverThumb({ d }: { d: ChangeDriver }) {
   const market = useRisk((s) => (d.market_id ? s.events.find((e) => e.market.id === d.market_id)?.market : undefined))
-  const holding = usePortfolio((s) => (d.symbol ? s.portfolio?.holdings.find((h) => h.symbol === d.symbol) : undefined))
+  // a held bet's price move carries its market: find that position, not the first "YES"
+  const holding = usePortfolio((s) =>
+    d.symbol ? s.portfolio?.holdings.find((h) => h.symbol === d.symbol && (d.kind !== 'price' || !d.market_id || h.market_id === d.market_id)) : undefined,
+  )
   if (d.kind === 'odds' && d.market_id)
     return <MarketThumb market={market ?? { id: d.market_id, image: null, category: null }} size={22} className="rounded-full" />
   if (d.symbol) return <AssetLogo symbol={d.symbol} logoUrl={holding?.logo_url} assetClass={holding?.asset_class} size={22} />
@@ -28,13 +31,15 @@ function DriverThumb({ d }: { d: ChangeDriver }) {
   )
 }
 
+const smallUsd = (v: number) => (Math.abs(v) < 100 ? usd(v, { cents: true }) : compactUsd(v))
+
 function chipBody(d: ChangeDriver) {
   return (
     <>
       <DriverThumb d={d} />
       <span className="max-w-[200px] truncate text-[12.5px] text-[#D8D4CC]">{d.label}</span>
       <span className={cn('font-mono text-[11.5px] tabular', d.effect_usd > 0 ? 'text-up' : d.effect_usd < 0 ? 'text-down' : 'text-text-dim')}>
-        {usd(Math.round(d.effect_usd), { sign: true })}
+        {Math.abs(d.effect_usd) < 10 ? usd(d.effect_usd, { sign: true, cents: true }) : usd(Math.round(d.effect_usd), { sign: true })}
       </span>
     </>
   )
@@ -124,9 +129,9 @@ export const WhatChanged = memo(function WhatChanged({ changes, loading, classNa
         <div className="-mx-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-1 [scrollbar-width:none]">
           {changes.drivers.slice(0, 3).map((d, i) =>
             d.why ? (
-              <WhyChip key={`${d.kind}:${d.market_id ?? d.symbol ?? i}`} d={d} />
+              <WhyChip key={`${d.kind}:${d.market_id ?? d.symbol}:${i}`} d={d} />
             ) : (
-              <span key={`${d.kind}:${d.market_id ?? d.symbol ?? i}`} className={CHIP}>
+              <span key={`${d.kind}:${d.market_id ?? d.symbol}:${i}`} className={CHIP}>
                 {chipBody(d)}
               </span>
             ),
@@ -134,10 +139,11 @@ export const WhatChanged = memo(function WhatChanged({ changes, loading, classNa
         </div>
       )}
       <div className="ml-auto hidden shrink-0 items-baseline gap-2 font-mono text-[11.5px] tabular xl:flex">
-        <span className="text-[10px] tracking-[0.08em] text-text-dim uppercase">Bad case</span>
-        <span className="text-[#8C8880]">{compactUsd(before)}</span>
+        {/* the 1-in-20 value in 90 days (not the loss the net-worth card shows) */}
+        <span className="text-[10px] tracking-[0.08em] text-text-dim uppercase">Bad-case value</span>
+        <span className="text-[#8C8880]">{smallUsd(before)}</span>
         <span className="text-[#6B6862]">→</span>
-        <span className={better ? 'text-up' : 'text-down'}>{compactUsd(after)}</span>
+        <span className={better ? 'text-up' : 'text-down'}>{smallUsd(after)}</span>
       </div>
     </section>
   )

@@ -273,6 +273,21 @@ the PortfolioService prices, resolves logos and stores the drafts as `Holding`s.
 - Wallet: @solana/wallet-adapter-react (Wallet Standard). PIN @solana/web3.js@1 (3.x breaks the adapter).
 - Drift/Drift BET are dead (2026). DFlow needs a key. Kalshi blocks browser Origin -> backend only.
 
+### Phantom and Solflare (frontend/src/lib/walletDeeplink.ts, deeplinkWalletAdapter.ts)
+- Desktop / in-wallet browsers: Wallet Standard registers Phantom, Solflare, Backpack (no duplicate adapters). Connect
+  dialog order: Phantom, Solflare, Backpack. Solflare's adapter adds its web wallet / MetaMask Snap.
+- Injected Phantom sends hedges itself (`solana:signAndSendTransaction`, so its simulation and guard see the send);
+  World (Lander co-sign) and the Phoenix register keep `signTransaction`. Not on localhost (chain mapping).
+- Phone browser with no wallet: `PhantomDeeplinkAdapter` and `SolflareDeeplinkAdapter` share one protocol
+  (docs.phantom.com/phantom-deeplinks): `https://phantom.com/ul/v1/{connect,signTransaction,signMessage,disconnect}`
+  (Solflare: `https://solflare.com/ul/v1/...`), x25519 key exchange + tweetnacl box, base58 payload/nonce, session.
+  The page leaves for the app; `useDeeplinkReturn` finishes on the redirect (account added, receipt stamped, hedge
+  recorded, alerts opt-in, or tx submitted to the RPC named in the request). `signAndSendTransaction` is deprecated by
+  Phantom and not used; `signAllTransactions` is not wired (no batch flow). Disconnect from the wallet menu also ends
+  the session in the app (one round trip); switching wallets only forgets it locally.
+- Browse: `https://phantom.com/ul/browse/<url>?ref=<origin>` opens a page in Phantom's in-app browser (no-wallet
+  dialog on phones; "Open in Phantom" link and QR for a shared Blink in ShareProtection).
+
 ## Latency: first paint, pooled HTTP, instant what-ifs
 - **Pooled HTTP** (`app/core/http.py`): every outbound call uses `get_client(name)`, one long-lived `httpx.AsyncClient`
   per provider/host (HTTP/1.1, keep-alive 90 s, 64 connections, connect timeout 5 s, per-request timeouts), all sharing

@@ -7,9 +7,9 @@ import { ArrowUpRightIcon, TrendUpIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import type { Connection, Transaction, VersionedTransaction } from '@solana/web3.js'
 import { api, stakeTx } from '@/lib/api'
-import { compactUsd, shortAddress, shortDate, usd } from '@/lib/format'
+import { compactUsd, shortAddress, shortDate, usd, usdAmount } from '@/lib/format'
 import type { BookPosition, FocusKey, ForYou as ForYouData, IdleMoney, PredictionBook, RiskStyle, UpsideIdea } from '@/lib/types'
-import { useWallet } from '@/lib/wallet'
+import { useWallet, walletSends } from '@/lib/wallet'
 import { cn } from '@/lib/utils'
 import { shortQuestion } from '../derive'
 import { useConnectWallet } from './WalletButton'
@@ -24,10 +24,10 @@ const pctInt = (p: number) => `${Math.round(p * 100)}%`
 
 /** Wallet signs the unsigned transaction, then it is sent and re-broadcast until confirmed (same flow as HedgeTicket). */
 function useSignAndSend() {
-  const { signTransaction, sendTransaction } = useWallet()
+  const { signTransaction, sendTransaction, wallet } = useWallet()
   return async (tx: Transaction | VersionedTransaction, conn: Connection) => {
     const { sendAndConfirm, waitConfirmed } = await import('@/lib/solana')
-    if (signTransaction) return sendAndConfirm(conn, (await signTransaction(tx)).serialize())
+    if (signTransaction && !walletSends(wallet?.adapter, conn.rpcEndpoint)) return sendAndConfirm(conn, (await signTransaction(tx)).serialize())
     return waitConfirmed(conn, await sendTransaction(tx, conn))
   }
 }
@@ -274,9 +274,9 @@ function BookRow({ x }: { x: BookPosition }) {
 
 function Book({ book }: { book: PredictionBook }) {
   const stats: [string, string, string][] = [
-    ['Value', usd(book.value_usd), 'text-text-light'],
-    ['Max payout', usd(book.max_payout_usd), 'text-up'],
-    ['Expected', usd(book.expected_usd), 'text-text-light'],
+    ['Value', usdAmount(book.value_usd), 'text-text-light'],
+    ['Max payout', usdAmount(book.max_payout_usd), 'text-up'],
+    ['Expected', usdAmount(book.expected_usd), 'text-text-light'],
     ['Settling in 7 days', book.settling_7d ? `${book.settling_7d} · ${compactUsd(book.settling_7d_usd)}` : 'None', 'text-text-light'],
   ]
   return (

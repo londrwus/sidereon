@@ -166,6 +166,8 @@ def k_usd(x: float) -> str:
         return f"{sign}${v / 1_000_000:.1f}M"
     if v >= 1000:
         return f"{sign}${v / 1000:.1f}k"
+    if v < 10:  # a small wallet's moves: "$0.04", not "$0"
+        return f"{sign}${v:.2f}"
     return f"{sign}${v:,.0f}"
 
 

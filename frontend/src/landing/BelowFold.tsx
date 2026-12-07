@@ -1,10 +1,9 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { Scanner } from './sections/Scanner'
-import { BookHeatmap } from './sections/BookHeatmap'
-import { Belief } from './sections/Belief'
-import { SolanaBento } from './sections/SolanaBento'
-import { AiNative } from './sections/AiNative'
-import { ForTeams } from './sections/ForTeams'
+import { Connect } from './sections/Connect'
+import { Future } from './sections/Future'
+import { Insurance } from './sections/Insurance'
+import { Autopilot } from './sections/Autopilot'
+import { Mcp } from './sections/Mcp'
 import { FinalCta } from './sections/FinalCta'
 import { Footer } from './sections/Footer'
 
@@ -25,26 +24,22 @@ function Lazy({ m, d, children }: { m: number; d: number; children: ReactNode })
 export function BelowFoldMain() {
   return (
     <>
-      {/* full-bleed bands */}
-      <Lazy m={1480} d={1200}>
-        <Scanner />
+      {/* How it works: connect -> what could pull it down */}
+      <Lazy m={1610} d={915}>
+        <Connect />
       </Lazy>
-      <Lazy m={1260} d={1140}>
-        <BookHeatmap />
+      <Lazy m={1550} d={1006}>
+        <Future />
       </Lazy>
-      {/* framed sections */}
       <div>
-        <Lazy m={1200} d={870}>
-          <Belief />
+        <Lazy m={2520} d={1810}>
+          <Insurance />
         </Lazy>
-        <Lazy m={1550} d={990}>
-          <SolanaBento />
+        <Lazy m={2050} d={1005}>
+          <Autopilot />
         </Lazy>
-        <Lazy m={1410} d={1080}>
-          <AiNative />
-        </Lazy>
-        <Lazy m={820} d={320}>
-          <ForTeams />
+        <Lazy m={1500} d={1050}>
+          <Mcp />
         </Lazy>
         <Lazy m={600} d={760}>
           <FinalCta />

@@ -88,6 +88,28 @@ def test_small_moves_stay_quiet_and_price_days_are_watch(monkeypatch):
     assert "NVDA down 6.0%" in out2.headline and len(out2.headline) <= 90
 
 
+def test_a_held_bet_moving_is_a_price_move(monkeypatch):
+    """A held prediction share that fell 50% today moves yesterday's value and is named as the bet, not "YES"."""
+    from app.domain.models import Holding, Portfolio
+    from test_intel_support import demo_portfolio
+
+    base = demo_portfolio()
+    bet = Holding(id="pm:106", account_id="acc1", symbol="YES", name="Will Taylor Swift release a new album?",
+                  asset_class="prediction", quantity=1000.0, price_usd=0.4, value_usd=400.0, weight=0.0,
+                  source="polymarket", market_id="polymarket:106", change_24h_pct=-50.0)
+    c = FakeContainer(portfolio=Portfolio(accounts=[], holdings=[*base.holdings, bet],
+                                          total_value_usd=base.total_value_usd + 400.0))
+    moved(c, monkeypatch, {"polymarket:106": -40.0})
+    bet.change_24h_pct = -50.0
+    out = run(monitor_service(c).changes("s"))
+    assert out.yesterday.value_usd == pytest.approx(100_800, abs=0.05)
+    assert out.forecast.value_usd == pytest.approx(100_400, abs=0.05)
+    d = next(d for d in out.drivers if d.kind == "price")
+    assert d.label == "Taylor Swift release Yes bet down 50.0%" and d.effect_expected_usd < 0
+    assert d.market_id == "polymarket:106" and d.symbol == "YES"
+    assert out.yesterday.expected_usd > out.forecast.expected_usd
+
+
 def test_crossing_a_watch_level_is_act(monkeypatch):
     c = FakeContainer()
     moved(c, monkeypatch, {"polymarket:102": 6.0})  # 24% -> 30%

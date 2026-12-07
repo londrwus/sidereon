@@ -8,11 +8,11 @@ import { EASE, scrollToId } from '../components/utils'
 
 /** Each link scrolls to the first of its candidate section ids that exists on the page. */
 const LINKS = [
-  { label: 'Product', ids: ['product', 'scanner'] },
-  { label: 'How it works', ids: ['scanner', 'portfolio'] },
-  { label: 'Hedge', ids: ['solana', 'hedge'] },
-  { label: 'For teams', ids: ['teams'] },
-  { label: 'Docs', ids: ['developers', 'ai'] },
+  { label: 'Product', ids: ['product', 'how'] },
+  { label: 'How it works', ids: ['how', 'future'] },
+  { label: 'Hedge', ids: ['hedge'] },
+  { label: 'Portfolio', ids: ['autopilot'] },
+  { label: 'Docs', ids: ['developers'] },
 ]
 
 const target = (ids: string[]) => ids.find((id) => document.getElementById(id)) ?? ids[0]

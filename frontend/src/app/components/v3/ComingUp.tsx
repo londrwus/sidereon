@@ -37,7 +37,7 @@ export const ComingUpNode = memo(function ComingUpNode({ e, className, style }: 
   useFlash(probRef, e.prob)
   const soon = e.days_away != null && e.days_away <= 30
   const m = e.materiality
-  const note = tierNote(m, e.prob)
+  const note = e.bet ? `Your bet · ${e.bet === 'yes' ? 'Yes' : 'No'}` : tierNote(m, e.prob)
   return (
     <Link to={explorePath(e.market_id)} style={style} className={cn('group m-press flex min-w-0 flex-col gap-2.5', quietClass(m), className)}>
       <span className="flex items-center justify-between gap-2">
@@ -61,7 +61,7 @@ export const ComingUpNode = memo(function ComingUpNode({ e, className, style }: 
         {Math.abs(e.impact_usd) >= 1 && <ImpactChip usd={e.impact_usd} />}
       </span>
       {note && (
-        <span className={cn('-mt-1 truncate font-mono text-[9.5px] tracking-[0.06em] uppercase', m?.tier === 'watch' ? 'text-[#C9AE84]' : 'text-text-dim')}>{note}</span>
+        <span className={cn('-mt-1 truncate font-mono text-[9.5px] tracking-[0.06em] uppercase', m?.tier === 'watch' || e.bet ? 'text-[#C9AE84]' : 'text-text-dim')}>{note}</span>
       )}
     </Link>
   )

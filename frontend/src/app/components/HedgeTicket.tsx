@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowRightIcon, ArrowUpRightIcon, InfoIcon, XIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
-import { useWallet } from '@/lib/wallet'
+import { useWallet, walletSends } from '@/lib/wallet'
+import { setDeeplinkContext } from '@/lib/walletDeeplink'
 import type { Connection, Transaction, VersionedTransaction } from '@solana/web3.js'
 import { Popup, PopupContent, PopupDescription, PopupTitle } from '@/components/ui/popup'
 import { Slider } from '@/components/ui/slider'
@@ -28,10 +29,10 @@ import { afterPhoenixOrder, PhoenixSetup, PhoenixTermsRows } from './PhoenixSetu
 const qty = (x: number) => (Math.abs(x) >= 100 ? Math.round(x).toLocaleString() : Number(x.toPrecision(4)).toString())
 
 export function useSignAndSend() {
-  const { signTransaction, sendTransaction } = useWallet()
+  const { signTransaction, sendTransaction, wallet } = useWallet()
   return async (tx: Transaction | VersionedTransaction, conn: Connection) => {
     const { sendAndConfirm, waitConfirmed } = await import('@/lib/solana')
-    if (signTransaction) {
+    if (signTransaction && !walletSends(wallet?.adapter, conn.rpcEndpoint)) {
       const signed = await signTransaction(tx)
       return sendAndConfirm(conn, signed.serialize())
     }
@@ -83,6 +84,9 @@ export function useExecuteHedge() {
       if (tx.transaction_b64) {
         const { decodeTransaction, mainnetConnection } = await import('@/lib/solana')
         const decoded = decodeTransaction(tx.transaction_b64)
+        // a phone signing in the wallet app records the hedge on the page the wallet returns to (useDeeplinkReturn)
+        const { market_id, question, side, instrument, shares, cost_usd, protected_loss_usd } = quote
+        setDeeplinkContext({ kind: 'hedge', market_id, question, side, instrument, shares, cost_usd, protected_loss_usd })
         const sig = tx.venue === 'world' ? await (await import('@/lib/world')).signAndSubmitWorld(decoded, signTransaction) : await signAndSend(decoded, mainnetConnection())
         record(quote, sig)
         refreshCoverage(publicKey.toBase58())
@@ -98,6 +102,7 @@ export function useExecuteHedge() {
       toast.error(/reject|cancel|denied/i.test(msg) ? 'You cancelled the signature.' : msg)
       return null
     } finally {
+      setDeeplinkContext(null)
       setSigning(false)
     }
   }

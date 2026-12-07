@@ -309,11 +309,13 @@ class MonitorServiceImpl:
         from app.services.risk import SIM_EVENTS, SIM_PATHS, SIM_SEED
 
         risk = self.c.risk
-        prev_vals = await self._prev_values(session, a.holdings)
+        bets = list(getattr(a, "bets", []) or [])
+        # held prediction shares move with their own market: a bet's 24 h price change is a price move like a stock's
+        prev_vals = await self._prev_values(session, [*a.holdings, *bets])
         sim_events = [e for e in a.events if not e.mechanical][:SIM_EVENTS]
         prev_odds = {e.market.id: pp for e in sim_events if (pp := _prev_prob(e.market)) is not None}
         prev_risks = self._snapshot_risks(a)
-        moved_h = [h for h in a.holdings if h.id in prev_vals and abs(prev_vals[h.id] - h.value_usd) >= 0.01]
+        moved_h = [h for h in [*a.holdings, *bets] if h.id in prev_vals and abs(prev_vals[h.id] - h.value_usd) >= 0.01]
         moved_e = [e for e in sim_events if e.market.id in prev_odds]
         t_df = risk.t_df(HORIZON)
         kw = quant.engine_kwargs(risk.engine)
@@ -330,7 +332,20 @@ class MonitorServiceImpl:
                     events.append(dataclasses.replace(
                         e, market=e.market.model_copy(update={"prob_yes": pp[0], "prob_adj": pp[1]})))
             risks = a.risks if vol_today or prev_risks is None else {**a.risks, **prev_risks}
-            return dataclasses.replace(a, holdings=holdings, events=events, risks=risks)
+            old_bets = [b for b in bets if b.id in prev_vals and b.id not in prices]
+            if not old_bets:
+                return dataclasses.replace(a, holdings=holdings, events=events, risks=risks)
+            bet_events = dict(getattr(a, "bet_events", {}) or {})
+            for b in old_bets:  # the bet and the odds of the market it resolves on, as they were 24 h ago
+                ev = bet_events.get(b.market_id or "")
+                pp = _prev_prob(ev.market) if ev is not None else None
+                if pp is not None:
+                    bet_events[b.market_id] = dataclasses.replace(
+                        ev, market=ev.market.model_copy(update={"prob_yes": pp[0], "prob_adj": pp[1]}))
+            old = {b.id for b in old_bets}
+            moved_bets = [b.model_copy(update={"value_usd": prev_vals[b.id]}) if b.id in old else b for b in bets]
+            return dataclasses.replace(a, holdings=holdings, events=events, risks=risks, bets=moved_bets,
+                                       bet_events=bet_events)
 
         def run(s: Any) -> tuple[float, dict]:
             inp = risk.sim_inputs(s, HORIZON)
@@ -410,8 +425,15 @@ class MonitorServiceImpl:
                prev_odds: dict[str, tuple[float, float]]) -> MonitorDriver:
         if kind == "price":
             r = ref.value_usd / prev_vals[ref.id] - 1.0
-            label = f"{ref.symbol} {'up' if r >= 0 else 'down'} {abs(r) * 100:.1f}%"
+            name = ref.symbol
+            if getattr(ref, "asset_class", None) == "prediction" and getattr(ref, "name", None):
+                subject = _words(short_event(ref.name, 32), 4)
+                while " " in subject and subject.rsplit(" ", 1)[1].lower() in _TAIL:
+                    subject = subject.rsplit(" ", 1)[0]
+                name = f"{subject} {ref.symbol.title()} bet"
+            label = f"{name} {'up' if r >= 0 else 'down'} {abs(r) * 100:.1f}%"
             return MonitorDriver(kind="price", label=_words(label, 8), symbol=ref.symbol,
+                                 market_id=getattr(ref, "market_id", None) or None,  # a held bet: its market
                                  effect_usd=round(bad, 2), effect_expected_usd=round(exp, 2))
         m = ref.market
         p0 = prev_odds[m.id][0]
@@ -447,7 +469,7 @@ class MonitorServiceImpl:
     @staticmethod
     def _headline(quiet: bool, tier: str, act_id: str | None, total_bad: float, drivers: list[MonitorDriver]) -> str:
         if tier == "act" and act_id:
-            d = next((x for x in drivers if x.market_id == act_id), None)
+            d = next((x for x in drivers if x.kind == "odds" and x.market_id == act_id), None)
             if d is not None:
                 line = f"Worth a look: {d.label}."
                 return line if len(line) <= 90 else f"Worth a look: {_words(d.label, 5)}."

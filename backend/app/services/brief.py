@@ -6,6 +6,7 @@ Without materiality every event counts as 'watch' with no watch level."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from typing import Any
@@ -20,6 +21,7 @@ from app.services.market_quality import odds_label
 log = logging.getLogger(__name__)
 
 TTL_SECONDS = 600
+LLM_WAIT = 12.0
 
 SYSTEM = """You write Sidereon's daily brief: a short, calm, plain-English note telling one person which real-world \
 events (priced by prediction markets) could move their portfolio. Use only the data given. Every bullet that mentions \
@@ -196,11 +198,17 @@ class BriefServiceImpl:
             llm = self.container.llm
             if not portfolio.holdings or not risks or not llm.available:
                 return fallback.model_dump()
-            data = await llm.complete_json(
-                SYSTEM,
-                orjson.dumps(_context(portfolio, risks, mats)).decode(),
-                max_tokens=900,
-            )
+            # a summary of given facts: no deep reasoning needed (xhigh took 22-38 s, past the app's 30 s timeout)
+            fast = getattr(llm, "complete_json_fast", None)
+            ask = fast if callable(fast) else llm.complete_json
+            try:
+                data = await asyncio.wait_for(
+                    ask(SYSTEM, orjson.dumps(_context(portfolio, risks, mats)).decode(), max_tokens=900),
+                    timeout=LLM_WAIT,
+                )
+            except TimeoutError:
+                log.info("brief: LLM over %.0f s, rules brief this time", LLM_WAIT)
+                return None  # not cached: the next request tries the LLM again
             if not isinstance(data, dict):
                 return fallback.model_dump()
             headline = str(data.get("headline") or "").strip()
@@ -213,4 +221,8 @@ class BriefServiceImpl:
                 headline=headline[:140], bullets=bullets[:6], generated_by="llm"
             ).model_dump()
 
-        return Brief.model_validate(await cached(key, TTL_SECONDS, build))
+        hit = await cached(key, TTL_SECONDS, build)
+        if hit is None:  # the LLM was slow: the rules brief now, uncached
+            risks = await self._risks(session)
+            return rules_brief(portfolio, risks, materiality_map(portfolio, risks))
+        return Brief.model_validate(hit)

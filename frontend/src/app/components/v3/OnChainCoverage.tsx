@@ -3,7 +3,7 @@
 // (covered dollars of the loss, or a Protect button that opens the protection ticket). Data: GET /api/coverage.
 import { useEffect } from 'react'
 import { ArrowClockwiseIcon, ArrowRightIcon, CheckCircleIcon } from '@phosphor-icons/react'
-import { usd, shortAddress } from '@/lib/format'
+import { usdAmount, shortAddress } from '@/lib/format'
 import type { CoverageResponse, CoveredRisk, ProtectionPosition } from '@/lib/coverage'
 import { useWallet } from '@/lib/wallet'
 import { cn } from '@/lib/utils'
@@ -15,7 +15,7 @@ import { MarketThumb } from '../v2/MarketThumb'
 import { useCoverage } from '../../store/coverage'
 import { useUi } from '../../store/ui'
 
-const money = (v: number) => usd(v)
+const money = (v: number) => usdAmount(v)
 const VENUE_NAME = { jupiter: 'Jupiter', phoenix: 'Phoenix' } as const
 
 function SolanaMark({ className }: { className?: string }) {
@@ -86,7 +86,7 @@ function RiskRow({ r, i }: { r: CoveredRisk; i: number }) {
             <GrowBar value={r.share} i={i} className={cn('absolute inset-0 rounded-full', done ? 'bg-[#E3C79A]' : 'bg-[#8A6A44]')} />
           </div>
           <span className="truncate font-mono text-[11px] text-[#8C8880]">
-            {r.covered_usd > 0 ? `${usd(r.covered_usd)} of ${usd(r.loss_usd)}` : `${usd(r.loss_usd)} at risk`}
+            {r.covered_usd > 0 ? `${usdAmount(r.covered_usd)} of ${usdAmount(r.loss_usd)}` : `${usdAmount(r.loss_usd)} at risk`}
           </span>
           {r.venues.map((v) => (
             <img key={v} src={venueLogo(v) ?? ''} alt={VENUE_NAME[v]} title={`Via ${VENUE_NAME[v]}`} width={14} height={14} className="size-3.5 rounded-full" />
@@ -111,7 +111,7 @@ function PositionChip({ p }: { p: ProtectionPosition }) {
     <span className={cn('flex max-w-[260px] items-center gap-2 rounded-full border border-[#2A2724] py-1 pr-3 pl-1', !p.covers.length && 'opacity-60')}>
       <img src={venueLogo(p.venue) ?? ''} alt="" width={20} height={20} className="size-5 rounded-full" />
       <span className="truncate text-[12px] text-text-light">{p.venue === 'jupiter' ? `${p.side.toUpperCase()} · ${p.label}` : p.label}</span>
-      <span className="shrink-0 font-mono text-[11px] text-[#8C8880]">{usd(p.value_usd)}</span>
+      <span className="shrink-0 font-mono text-[11px] text-[#8C8880]">{usdAmount(p.value_usd)}</span>
     </span>
   )
 }
@@ -122,6 +122,8 @@ function Body({ data }: { data: CoverageResponse }) {
   const before = data.bad_case_before_usd
   const after = data.bad_case_after_usd
   const linked = data.positions.filter((p) => p.covers.length)
+  // positions can add risk too (a leveraged perp): then the bad case gets worse, and the card says so
+  const worse = before != null && after != null && after < before - 0.005 * Math.abs(before)
   return (
     <div className="flex flex-col gap-5">
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:gap-8">
@@ -143,13 +145,13 @@ function Body({ data }: { data: CoverageResponse }) {
               <div className="flex items-baseline gap-2.5 font-display text-[30px] leading-none whitespace-nowrap">
                 <Tween className="text-down" value={before} format={money} duration={0.5} memoryKey="oc-bad-before" />
                 <ArrowRightIcon className="size-5 self-center text-gold-light/80" />
-                <Tween className="text-gold-light" value={after} format={money} duration={0.5} delay={0.06} memoryKey="oc-bad-after" />
+                <Tween className={worse ? 'text-down' : 'text-gold-light'} value={after} format={money} duration={0.5} delay={0.06} memoryKey="oc-bad-after" />
               </div>
-              <Label className="mt-2">Bad case with your positions</Label>
+              <Label className="mt-2">{worse ? 'Bad case · your positions add risk' : 'Bad case with your positions'}</Label>
             </>
           ) : (
             <>
-              <div className="font-display text-[30px] leading-none text-text-light">{usd(data.at_risk_usd)}</div>
+              <div className="font-display text-[30px] leading-none text-text-light">{usdAmount(data.at_risk_usd)}</div>
               <Label className="mt-2">{data.positions.length ? 'Not covered by your positions' : 'Open · nothing on-chain yet'}</Label>
             </>
           )}

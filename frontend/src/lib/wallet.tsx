@@ -67,6 +67,15 @@ export function whenWalletReady(): Promise<WalletBridge> {
   })
 }
 
+/**
+ * Phantom signs and broadcasts itself (Wallet Standard signAndSendTransaction), so its simulation and transaction
+ * guard see the send. Not on localhost, where the wallet cannot map the RPC relay to a chain.
+ */
+export function walletSends(adapter: { name: string } | null | undefined, endpoint: string): boolean {
+  const features = (adapter as { wallet?: { features?: Record<string, unknown> } } | null | undefined)?.wallet?.features
+  return adapter?.name === 'Phantom' && !!features?.['solana:signAndSendTransaction'] && !/\blocalhost\b|\b127\.0\.0\.1\b/.test(endpoint)
+}
+
 /** Drop-in for the adapter's useWallet() in shell components. */
 export const useWallet = () => useWalletBridge((s) => s.wallet)
 /** Drop-in for the adapter's useWalletModal() in shell components. */

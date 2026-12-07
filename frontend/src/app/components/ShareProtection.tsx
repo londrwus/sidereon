@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { DeviceMobileIcon, InfoIcon, ShareNetworkIcon } from '@phosphor-icons/react'
+import { ArrowUpRightIcon, DeviceMobileIcon, InfoIcon, ShareNetworkIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { encode } from 'uqr'
 import { api } from '@/lib/api'
 import { usd } from '@/lib/format'
 import type { ShareLinks } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { browseUrl } from '@/lib/walletDeeplink'
 
 /** One SVG path for the whole code: cheap to render, crisp at any size. */
 export function QrCode({ text, className, label = 'Solana Pay QR code' }: { text: string; className?: string; label?: string }) {
@@ -28,10 +29,15 @@ export function QrCode({ text, className, label = 'Solana Pay QR code' }: { text
   )
 }
 
+/** Phantom's browse deeplink: opens the Blink page inside Phantom's in-app browser, where the wallet signs it. */
+const phantomUrl = (blinkUrl: string) => browseUrl('phantom', blinkUrl)
+
 /** "Share as Blink" + "Sign on phone" for an outcome protection that Jupiter can fill. */
 export function ShareProtection({ marketId, side, amountUsd, question }: { marketId: string; side: 'yes' | 'no'; amountUsd: number; question?: string }) {
   const [links, setLinks] = useState<ShareLinks | null>(null)
   const [qrOpen, setQrOpen] = useState(false)
+  // Solana Pay asks any wallet to sign; the Phantom code opens the Blink inside Phantom's in-app browser.
+  const [qrKind, setQrKind] = useState<'pay' | 'phantom'>('pay')
   const amount = Math.max(5, Math.round(amountUsd))
 
   useEffect(() => {
@@ -87,14 +93,36 @@ export function ShareProtection({ marketId, side, amountUsd, question }: { marke
             className="overflow-hidden"
           >
             <div className="flex items-center gap-4 border-t border-[#262626] p-4">
-              <a href={links.solana_pay_url} className="shrink-0 overflow-hidden rounded-[8px]" aria-label="Open in a Solana wallet">
-                <QrCode text={links.solana_pay_url} className="size-[132px]" />
+              <a href={qrKind === 'pay' ? links.solana_pay_url : phantomUrl(links.blink_url)} className="shrink-0 overflow-hidden rounded-[8px]" aria-label={qrKind === 'pay' ? 'Open in a Solana wallet' : 'Open in Phantom'}>
+                <QrCode
+                  text={qrKind === 'pay' ? links.solana_pay_url : phantomUrl(links.blink_url)}
+                  label={qrKind === 'pay' ? 'Solana Pay QR code' : 'QR code that opens this Blink in Phantom'}
+                  className="size-[132px]"
+                />
               </a>
               <div className="min-w-0 space-y-1.5">
-                <p className="text-[15px] text-text-light">Scan with Phantom or Solflare</p>
+                <div className="flex w-fit rounded-md border border-[#2A2724] p-0.5 font-mono text-[10px] tracking-[0.06em] uppercase" role="group" aria-label="QR code type">
+                  {(['pay', 'phantom'] as const).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={qrKind === k}
+                      onClick={() => setQrKind(k)}
+                      className={cn('rounded px-2 py-1 transition-colors', qrKind === k ? 'bg-[#2A2724] text-text-light' : 'text-[#8C8880] hover:text-text-light')}
+                    >
+                      {k === 'pay' ? 'Solana Pay' : 'Phantom'}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[15px] text-text-light">{qrKind === 'pay' ? 'Scan with Phantom or Solflare' : 'Scan with your phone camera'}</p>
                 <p className="font-mono text-[10.5px] tracking-[0.06em] text-[#A9A49B] uppercase">
-                  {usd(links.amount_usd)} of {links.side.toUpperCase()} · Solana Pay
+                  {usd(links.amount_usd)} of {links.side.toUpperCase()} · {qrKind === 'pay' ? 'Solana Pay' : 'Blink in Phantom'}
                 </p>
+                <a href={phantomUrl(links.blink_url)} className="flex w-fit items-center gap-1.5 text-[12px] text-gold-light hover:underline">
+                  <img src="/assets/venues/phantom.webp" alt="" className="size-4 rounded" />
+                  Open in Phantom
+                  <ArrowUpRightIcon className="size-3" />
+                </a>
                 {question && <p className="line-clamp-2 text-[12px] text-text-dim">{question}</p>}
                 {!links.public && (
                   <p className="flex items-start gap-1.5 text-[11.5px] text-text-dim">
