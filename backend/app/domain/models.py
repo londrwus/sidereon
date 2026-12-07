@@ -439,7 +439,7 @@ class PlanResponse(BaseModel):
     gamma: float | None = None  # relative risk aversion behind the ranking (the same for everyone)
     stack: list[PlanStackPoint] = Field(default_factory=list)  # cumulative points: the start, then after each step
     verdict: Literal["act", "fine"] = "fine"  # 'act' when any step clears the bar
-    headline: str = ""  # "Nothing urgent. Your plan is in good shape." | "3 small steps, $1.2k better bad case"
+    headline: str = ""  # "Your mix beats every deal today." | "3 deals: $1.2k better bad case"
     expected_gain_usd: float | None = None  # change in the expected end value of all steps together
 
 
@@ -690,3 +690,72 @@ class StakeRequest(BaseModel):
     holding_id: str
     wallet: str
     amount: float | None = None
+
+
+# ----------------------------------------------------------------------------------------- best mix (services/best_mix)
+class BestMixMetrics(BaseModel):
+    """One year ahead, as changes from today's value (USD): the forecast's numbers for a given mix."""
+    expected_usd: float
+    good_case_usd: float  # 1 in 20 good year (95th percentile)
+    bad_case_usd: float  # 1 in 20 bad year (5th percentile)
+    prob_loss: float  # chance of ending the year below today's value
+    certainty_equivalent_usd: float | None = None  # the sure change this risky year is worth at the investor's gamma
+    worst_avg_usd: float | None = None  # average of the worst 5% of years (minus CVaR95)
+
+
+class BestMixHolding(BaseModel):
+    symbol: str
+    name: str
+    asset_class: str
+    logo_url: str | None = None
+    current_usd: float
+    target_usd: float
+    current_weight: float
+    target_weight: float
+    fixed: bool = False
+    fixed_reason: str | None = None
+
+
+class BestMixTrade(BaseModel):
+    symbol: str
+    side: Literal["buy", "sell"]
+    usd: float
+    from_weight: float
+    to_weight: float
+    why: str
+    account_label: str | None = None
+
+
+class BestMixStep(BaseModel):
+    rank: int
+    sell: str
+    buy: str
+    usd: float
+    why: str
+    gain_usd: float  # expected 1y gain this move adds (model expected returns, net of costs), on top of earlier ones
+    cumulative: BestMixMetrics  # the year with this move and every earlier one done
+
+
+class BestMix(BaseModel):
+    status: Literal["ok", "close", "none"]
+    headline: str
+    explanation: str
+    horizon_days: int = 365
+    total_usd: float
+    gamma: float
+    style: str
+    before: BestMixMetrics | None = None
+    after: BestMixMetrics | None = None
+    expected_gain_usd: float = 0.0  # expected 1y gain of the round, net of estimated trading costs
+    ce_gain_usd: float = 0.0
+    turnover_usd: float = 0.0
+    turnover_share: float = 0.0
+    turnover_cap_share: float = 0.0
+    turnover_note: str = ""
+    captured_share: float | None = None  # share of the full way's gain this round gets
+    cost_usd: float = 0.0
+    holdings: list[BestMixHolding] = Field(default_factory=list)
+    trades: list[BestMixTrade] = Field(default_factory=list)
+    steps: list[BestMixStep] = Field(default_factory=list)
+    method: str = ""
+    notes: list[str] = Field(default_factory=list)

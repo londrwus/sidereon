@@ -48,7 +48,7 @@ def test_finish_weights_each_event_horizon_once():
 def test_edge_rule_side_and_stake_match_belief_kelly():
     R = {"p": np.array([0.10, 0.50, 0.80]), "y": np.array([0.0, 1.0, 1.0]), "event": np.array(["a", "b", "c"])}
     q = np.array([0.05, 0.50, 0.86])  # NO edge on the longshot, none at 50/50, YES edge on the favourite
-    side, c, stake, pnl, flat = C.edge_bets(R, q, np.ones(3, bool), k=0.01, half_spread=0.005)
+    side, c, stake, pnl, _flat = C.edge_bets(R, q, np.ones(3, bool), k=0.01, half_spread=0.005)
     assert side.tolist() == [-1, 0, 1]
     for i, (fair, ask) in enumerate([(0.95, 0.905), (None, None), (0.86, 0.805)]):
         if fair is None:

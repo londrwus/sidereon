@@ -353,7 +353,7 @@ def headline(profile: PortfolioProfile, upside: list[UpsideIdea], book: Predicti
         return f"Bad case in 90 days: −{k_usd(bad)}"
     if good is not None and bad is not None:
         return f"90 days: +{k_usd(good)} good case, −{k_usd(bad)} bad case"
-    return "Nothing urgent for you today"
+    return "Your best deals today"
 
 
 # ----------------------------------------------------------------------------------------------- service

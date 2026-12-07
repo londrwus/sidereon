@@ -7,6 +7,7 @@ from fastapi import APIRouter, Body, Depends, Query
 from app.deps import Container, get_container, get_session
 from app.domain.models import (
     AllocationSuggestion,
+    BestMix,
     EventRisk,
     Simulation,
     SimulationRequest,
@@ -36,6 +37,16 @@ async def simulate(session: SessionDep, c: ContainerDep, req: Annotated[Simulati
 @router.get("/risk/allocation", response_model=list[AllocationSuggestion])
 async def allocation(session: SessionDep, c: ContainerDep):
     return await c.risk.allocation(session)
+
+
+@router.get("/risk/best-mix", response_model=BestMix)
+async def best_mix(session: SessionDep, c: ContainerDep):
+    """The weights of the ordinary long holdings that give this investor's size the best risk-adjusted year (CRRA
+    certainty equivalent at quant.risk_gamma), as a short list of trades with before/after at one year. Perps,
+    prediction shares and dust stay fixed. Informational: nothing trades."""
+    from app.services.best_mix import best_mix as compute
+
+    return await compute(c.risk, session)
 
 
 @router.get("/risk/model", response_model=RiskModel)

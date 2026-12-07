@@ -48,7 +48,7 @@ def test_jupiter_position_maps_to_a_linked_prediction_holding():
     d = position_draft(row)
     shares = float(row["contractsDecimal"])
     assert d.symbol == "YES" and d.asset_class == "prediction" and d.quantity == pytest.approx(shares)
-    assert d.market_id == "polymarket:691340" and d.price_key is None  # stays at the Jupiter sell price
+    assert d.market_id == "polymarket:691340" and d.price_key == "jpm:POLY-691340:yes"  # live Jupiter sell price
     assert d.price_usd == pytest.approx(int(row["sellPriceUsd"]) / 1e6)  # what the shares sell for now
     cost = (int(row["totalCostUsd"]) + int(row["feesPaidUsd"])) / 1e6
     assert d.entry_price * d.quantity == pytest.approx(cost)  # cost basis includes fees
@@ -60,7 +60,7 @@ def test_jupiter_settled_positions_win_their_payout_or_drop():
     row = positions()["data"][0]
     won = {**copy.deepcopy(row), "claimable": True, "sellPriceUsd": "0"}
     d = position_draft(won)
-    assert d.price_usd * d.quantity == pytest.approx(int(row["payoutUsd"]) / 1e6) and d.price_key is None
+    assert d.price_usd * d.quantity == pytest.approx(int(row["payoutUsd"]) / 1e6) and d.price_key is None  # settled
     lost = {**copy.deepcopy(row), "sellPriceUsd": "0", "markPriceUsd": "0"}
     assert position_draft(lost) is None
     assert index_market_id("KALSHI-KXFED-26DEC") == "kalshi:KXFED-26DEC" and index_market_id("X") is None
@@ -202,3 +202,85 @@ def test_small_wallet_keeps_known_coins_under_a_dollar():
     assert set(by) == {"SOL", "USDC", "JUPUSD"}  # $0.74, $0.60 and $0.02 of real coins; the $0.30 junk token stays out
     assert by["JUPUSD"].asset_class == "stablecoin" and by["SOL"].quantity == pytest.approx(0.011886285)
     assert drafts.note == "1 dust hidden"
+
+
+# ------------------------------------------------------------------------------------------------ live prices
+def test_jupiter_bets_reprice_live_at_the_sell_price(monkeypatch):
+    from app.providers.markets import polymarket
+    from app.providers.portfolio.jupiter_predictions import JupiterBetPrices
+
+    class NoWait:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(polymarket, "jupiter_throttle", NoWait())
+    calls: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(req.url.path)
+        return httpx.Response(200, json={"pricing": {"sellYesPriceUsd": 171000, "sellNoPriceUsd": 811000}})
+
+    prices = JupiterBetPrices(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    got = asyncio.run(prices.quotes(["POLY-691340:yes", "POLY-691340:no", "bad"]))
+    assert got["POLY-691340:yes"].price_usd == pytest.approx(0.171)
+    assert got["POLY-691340:no"].price_usd == pytest.approx(0.811)
+    assert "bad" not in got and calls == ["/prediction/v1/markets/POLY-691340"]  # one call per market
+    assert position_draft(positions()["data"][0]).price_key == "jpm:POLY-691340:yes"
+
+
+def test_prediction_shares_prefer_the_live_venue_quote():
+    from app.providers.prices.markets import MarketSharePrices
+
+    def market(p):
+        from datetime import UTC, datetime
+
+        from app.domain.models import Market, Outcome
+
+        return Market(id="polymarket:1", venue="polymarket", question="q", url="u", category="tech", prob_yes=p,
+                      prob_adj=p, confidence=0.5, outcomes=[Outcome(name="Yes", price=p), Outcome(name="No", price=1 - p)],
+                      updated_at=datetime.now(UTC))
+
+    async def live(market_id):
+        return market(0.40) if market_id == "polymarket:1" else None
+
+    book = MarketSharePrices(lambda mid: market(0.30) if mid == "polymarket:1" else None, live)
+    q = asyncio.run(book.quotes(["polymarket:1:0", "polymarket:1:1", "polymarket:2:0"]))
+    assert q["polymarket:1:0"].price_usd == pytest.approx(0.40) and q["polymarket:1:1"].price_usd == pytest.approx(0.60)
+    assert "polymarket:2:0" not in q
+    offline = MarketSharePrices(lambda mid: market(0.30))  # no live lookup: the index price
+    assert asyncio.run(offline.quotes(["polymarket:1:0"]))["polymarket:1:0"].price_usd == pytest.approx(0.30)
+
+
+def test_stale_live_accounts_resync_in_the_background():
+    from datetime import UTC, datetime, timedelta
+
+    from app.services.portfolio import PortfolioServiceImpl
+
+    svc = PortfolioServiceImpl.__new__(PortfolioServiceImpl)
+    svc._auto_syncing, svc._logo_tasks = set(), set()
+    synced: list[str] = []
+
+    async def sync_row(acc):
+        synced.append(acc.id)
+
+    async def link(acc):
+        return None
+
+    svc._sync_row, svc._link_phoenix = sync_row, link
+    old = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
+    fresh = datetime.now(UTC).isoformat()
+    accs = [AccountRow(id="w_old", session="s", provider="solana", label="w", address=WALLET, last_synced=old),
+            AccountRow(id="w_new", session="s", provider="solana", label="w", address=WALLET, last_synced=fresh),
+            AccountRow(id="csv", session="s", provider="csv", label="c", last_synced=old),
+            AccountRow(id="demo", session="s", provider="solana", label="d", is_demo=True, last_synced=old)]
+
+    async def run():
+        svc._auto_sync(accs)
+        svc._auto_sync(accs)  # a second read while the first resync runs does not start another
+        await asyncio.gather(*list(svc._logo_tasks))
+
+    asyncio.run(run())
+    assert synced == ["w_old"] and not svc._auto_syncing

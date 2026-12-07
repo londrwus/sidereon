@@ -154,7 +154,7 @@ async def img(u: str = Query(..., max_length=2048), w: int = Query(256, ge=1, le
         raise HTTPException(status_code=400, detail="host not allowed", headers=ERR_HEADERS)
     try:
         body = await resized(u, bucket(w))
-    except Exception as exc:  # noqa: BLE001 - bad upstream, undecodable or oversized image: the client falls back
+    except Exception as exc:
         log.info("img %s failed: %s", u[:120], exc)
         raise HTTPException(status_code=502, detail="image unavailable", headers=ERR_HEADERS) from exc
     return Response(content=body, media_type="image/webp", headers=OK_HEADERS)

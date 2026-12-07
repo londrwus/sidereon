@@ -153,8 +153,8 @@ def test_stop_loss_bounds_the_short_and_the_bad_case():
 
 
 def test_numpy_twin_applies_exits_like_the_engine():
-    kw = dict(values=[-3.5, 5.25], mu=[0.0, 0.0], cov=[[0.36, 0.0], [0.0, 0.0]], event_probs=[0.3],
-              event_deltas=[[0.4, 0.0]], event_corr=0.25, horizon_days=365, paths=100_000, seed=11, student_t_df=4.0)
+    kw = {"values": [-3.5, 5.25], "mu": [0.0, 0.0], "cov": [[0.36, 0.0], [0.0, 0.0]], "event_probs": [0.3],
+              "event_deltas": [[0.4, 0.0]], "event_corr": 0.25, "horizon_days": 365, "paths": 100_000, "seed": 11, "student_t_df": 4.0}
     ratio = EXIT / PRICE
     rust = SimulationEngine().run(**kw, exit_ratio=[ratio, 0.0])
     twin = NumpySimulator().simulate(*kw.values(), exit_ratio=[ratio, 0.0])

@@ -15,27 +15,30 @@ export interface KnownAsset {
   change24h: number
 }
 
+// Real prices on 2026-12-06 (CoinGecko; Yahoo, VWRL.L in USD). Crypto refreshes live on load (livePrices.ts).
 export const KNOWN_ASSETS: Record<string, KnownAsset> = {
-  BTC: { name: 'Bitcoin', asset_class: 'crypto', price: 96000, vol: 0.42, factor: 'crypto', change24h: 0.021 },
-  ETH: { name: 'Ethereum', asset_class: 'crypto', price: 3400, vol: 0.7, factor: 'crypto', change24h: 0.018 },
-  SOL: { name: 'Solana', asset_class: 'crypto', price: 215, vol: 0.62, factor: 'crypto', change24h: 0.034 },
-  JUP: { name: 'Jupiter', asset_class: 'crypto', price: 1.12, vol: 1.0, factor: 'crypto', change24h: 0.041 },
-  BONK: { name: 'Bonk', asset_class: 'crypto', price: 0.000031, vol: 1.3, factor: 'crypto', change24h: 0.06 },
-  USDC: { name: 'USD Coin', asset_class: 'stablecoin', price: 1, vol: 0.01, factor: 'cash', change24h: 0 },
-  USDT: { name: 'Tether', asset_class: 'stablecoin', price: 1, vol: 0.01, factor: 'cash', change24h: 0 },
-  NVDA: { name: 'Nvidia', asset_class: 'equity', price: 138, vol: 0.42, factor: 'equity', change24h: 0.012 },
-  TSLA: { name: 'Tesla', asset_class: 'equity', price: 241, vol: 0.5, factor: 'equity', change24h: -0.008 },
-  AAPL: { name: 'Apple', asset_class: 'equity', price: 228, vol: 0.27, factor: 'equity', change24h: 0.004 },
-  MSFT: { name: 'Microsoft', asset_class: 'equity', price: 432, vol: 0.26, factor: 'equity', change24h: 0.006 },
-  AMZN: { name: 'Amazon', asset_class: 'equity', price: 205, vol: 0.32, factor: 'equity', change24h: 0.009 },
-  GOOGL: { name: 'Alphabet', asset_class: 'equity', price: 176, vol: 0.3, factor: 'equity', change24h: 0.003 },
-  AMD: { name: 'AMD', asset_class: 'equity', price: 142, vol: 0.52, factor: 'equity', change24h: 0.015 },
-  COIN: { name: 'Coinbase', asset_class: 'equity', price: 270, vol: 0.75, factor: 'crypto', change24h: 0.028 },
-  VWRL: { name: 'FTSE All-World', asset_class: 'etf', price: 120, vol: 0.16, factor: 'equity', change24h: 0.009 },
-  SPY: { name: 'S&P 500 ETF', asset_class: 'etf', price: 590, vol: 0.17, factor: 'equity', change24h: 0.007 },
-  QQQ: { name: 'Nasdaq-100 ETF', asset_class: 'etf', price: 505, vol: 0.22, factor: 'equity', change24h: 0.01 },
-  TLT: { name: '20+ Year Treasury ETF', asset_class: 'etf', price: 92, vol: 0.15, factor: 'cash', change24h: -0.002 },
-  GLD: { name: 'Gold ETF', asset_class: 'etf', price: 245, vol: 0.14, factor: 'cash', change24h: 0.003 },
+  BTC: { name: 'Bitcoin', asset_class: 'crypto', price: 46534, vol: 0.42, factor: 'crypto', change24h: 0.0498 },
+  ETH: { name: 'Ethereum', asset_class: 'crypto', price: 1443.27, vol: 0.7, factor: 'crypto', change24h: 0.0715 },
+  SOL: { name: 'Solana', asset_class: 'crypto', price: 61.95, vol: 0.62, factor: 'crypto', change24h: 0.0914 },
+  JUP: { name: 'Jupiter', asset_class: 'crypto', price: 0.2141, vol: 1.0, factor: 'crypto', change24h: 0.1449 },
+  BONK: { name: 'Bonk', asset_class: 'crypto', price: 1.89e-06, vol: 1.3, factor: 'crypto', change24h: 0.0782 },
+  USDC: { name: 'USD Coin', asset_class: 'stablecoin', price: 1, vol: 0.01, factor: 'cash', change24h: 0.0 },
+  USDT: { name: 'Tether', asset_class: 'stablecoin', price: 1, vol: 0.01, factor: 'cash', change24h: 0.0 },
+  NVDA: { name: 'Nvidia', asset_class: 'equity', price: 138.81, vol: 0.42, factor: 'equity', change24h: -0.0781 },
+  TSLA: { name: 'Tesla', asset_class: 'equity', price: 410.65, vol: 0.5, factor: 'equity', change24h: -0.0332 },
+  AAPL: { name: 'Apple', asset_class: 'equity', price: 345.87, vol: 0.27, factor: 'equity', change24h: -0.0028 },
+  MSFT: { name: 'Microsoft', asset_class: 'equity', price: 450.0, vol: 0.26, factor: 'equity', change24h: -0.0366 },
+  AMZN: { name: 'Amazon', asset_class: 'equity', price: 254.52, vol: 0.32, factor: 'equity', change24h: -0.0165 },
+  GOOGL: { name: 'Alphabet', asset_class: 'equity', price: 285.39, vol: 0.3, factor: 'equity', change24h: -0.0217 },
+  AMD: { name: 'AMD', asset_class: 'equity', price: 451.14, vol: 0.52, factor: 'equity', change24h: -0.0801 },
+  COIN: { name: 'Coinbase', asset_class: 'equity', price: 91.32, vol: 0.75, factor: 'crypto', change24h: -0.0622 },
+  VWRL: { name: 'FTSE All-World', asset_class: 'etf', price: 176.62, vol: 0.16, factor: 'equity', change24h: -0.0119 },
+  SPY: { name: 'S&P 500 ETF', asset_class: 'etf', price: 728.08, vol: 0.17, factor: 'equity', change24h: -0.015 },
+  QQQ: { name: 'Nasdaq-100 ETF', asset_class: 'etf', price: 654.41, vol: 0.22, factor: 'equity', change24h: -0.0264 },
+  TLT: { name: '20+ Year Treasury ETF', asset_class: 'etf', price: 80.51, vol: 0.15, factor: 'cash', change24h: 0.008 },
+  GLD: { name: 'Gold ETF', asset_class: 'etf', price: 346.91, vol: 0.14, factor: 'cash', change24h: 0.0119 },
+  JPM: { name: 'JPMorgan Chase', asset_class: 'equity', price: 317.85, vol: 0.25, factor: 'equity', change24h: -0.0095 },
+  NVDAX: { name: 'NVIDIA xStock', asset_class: 'equity', price: 138.81, vol: 0.42, factor: 'equity', change24h: -0.0781 },
   CASH: { name: 'Cash', asset_class: 'cash', price: 1, vol: 0, factor: 'cash', change24h: 0 },
 }
 
@@ -53,14 +56,15 @@ export function assetInfo(symbol: string): KnownAsset {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Maya's demo portfolio ($128,486.07 across a Phantom wallet, Solflare, Trading 212 and IBKR)
+// Maya's demo portfolio (a Phantom wallet, Solflare, Trading 212 and IBKR): the same holdings as the backend demo
+// (backend/app/providers/portfolio/demo.py), valued at real prices, so offline and live demos agree
 
 export const MAYA_WALLET = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU'
 const MAYA_SOLFLARE = '9fQ2mN4pW8rT3vYb6KdL1sHc5JxE7aGuZqR2oPiV9fQ2'
 
 interface Seed {
   symbol: string
-  value: number
+  qty: number // units held: the value follows the (live) price
   account: string
 }
 
@@ -72,12 +76,15 @@ const MAYA_ACCOUNTS: { id: string; provider: Provider; label: string; address?: 
 ]
 
 const MAYA_SEEDS: Seed[] = [
-  { symbol: 'BTC', value: 41220, account: 'acc_phantom' },
-  { symbol: 'VWRL', value: 34800, account: 'acc_ibkr' },
-  { symbol: 'SOL', value: 18930, account: 'acc_solflare' },
-  { symbol: 'NVDA', value: 12400, account: 'acc_t212' },
-  { symbol: 'USDC', value: 11496.07, account: 'acc_phantom' },
-  { symbol: 'TSLA', value: 9640, account: 'acc_t212' },
+  { symbol: 'BTC', qty: 0.43, account: 'acc_phantom' },
+  { symbol: 'JUP', qty: 2000, account: 'acc_phantom' },
+  { symbol: 'NVDAX', qty: 15, account: 'acc_phantom' },
+  { symbol: 'SOL', qty: 100, account: 'acc_solflare' },
+  { symbol: 'USDC', qty: 11500, account: 'acc_solflare' },
+  { symbol: 'NVDA', qty: 70, account: 'acc_t212' },
+  { symbol: 'TSLA', qty: 25, account: 'acc_t212' },
+  { symbol: 'VWRL', qty: 300, account: 'acc_ibkr' },
+  { symbol: 'CASH', qty: 12400, account: 'acc_ibkr' },
 ]
 
 export function makeHolding(symbol: string, quantity: number, account: { id: string; provider: Provider }, price?: number): Holding {
@@ -136,8 +143,7 @@ export function mayaState(): { accounts: Account[]; holdings: Holding[] } {
   }))
   const holdings = MAYA_SEEDS.map((s) => {
     const acc = MAYA_ACCOUNTS.find((a) => a.id === s.account)!
-    const info = assetInfo(s.symbol)
-    return makeHolding(s.symbol, s.value / info.price, acc)
+    return makeHolding(s.symbol, s.qty, acc)
   })
   return { accounts, holdings }
 }
@@ -147,29 +153,33 @@ type SeedAccount = { id: string; provider: Provider; label: string; address?: st
 
 const PERSONA_SEEDS: Record<Exclude<PersonaKey, 'maya'>, { accounts: SeedAccount[]; seeds: Seed[] }> = {
   starter: {
-    accounts: [{ id: 'acc_phantom', provider: 'solana', label: 'Phantom', address: MAYA_WALLET }],
-    seeds: [
-      { symbol: 'SOL', value: 640, account: 'acc_phantom' },
-      { symbol: 'JUP', value: 310, account: 'acc_phantom' },
-      { symbol: 'USDC', value: 250, account: 'acc_phantom' },
-    ],
-  },
-  stocks: {
     accounts: [
-      { id: 'acc_ibkr', provider: 'ibkr', label: 'IBKR' },
+      { id: 'acc_phantom', provider: 'solana', label: 'Phantom', address: MAYA_WALLET },
       { id: 'acc_t212', provider: 'trading212', label: 'Trading 212' },
     ],
     seeds: [
-      { symbol: 'VWRL', value: 42000, account: 'acc_ibkr' },
-      { symbol: 'SPY', value: 24000, account: 'acc_ibkr' },
-      { symbol: 'NVDA', value: 14000, account: 'acc_t212' },
-      { symbol: 'TSLA', value: 8000, account: 'acc_t212' },
-      { symbol: 'CASH', value: 12000, account: 'acc_ibkr' },
+      { symbol: 'SOL', qty: 6, account: 'acc_phantom' },
+      { symbol: 'JUP', qty: 800, account: 'acc_phantom' },
+      { symbol: 'NVDAX', qty: 2, account: 'acc_phantom' },
+      { symbol: 'USDC', qty: 120, account: 'acc_phantom' },
+      { symbol: 'TSLA', qty: 0.5, account: 'acc_t212' },
+    ],
+  },
+  stocks: {
+    accounts: [{ id: 'acc_ibkr', provider: 'ibkr', label: 'IBKR' }],
+    seeds: [
+      { symbol: 'VWRL', qty: 200, account: 'acc_ibkr' },
+      { symbol: 'AAPL', qty: 60, account: 'acc_ibkr' },
+      { symbol: 'MSFT', qty: 30, account: 'acc_ibkr' },
+      { symbol: 'NVDA', qty: 80, account: 'acc_ibkr' },
+      { symbol: 'JPM', qty: 40, account: 'acc_ibkr' },
+      { symbol: 'TLT', qty: 100, account: 'acc_ibkr' },
+      { symbol: 'CASH', qty: 8000, account: 'acc_ibkr' },
     ],
   },
   predictions: {
     accounts: [{ id: 'acc_poly', provider: 'polymarket', label: 'Polymarket' }],
-    seeds: [{ symbol: 'USDC', value: 900, account: 'acc_poly' }],
+    seeds: [{ symbol: 'USDC', qty: 400, account: 'acc_poly' }],
   },
 }
 
@@ -185,7 +195,7 @@ export function personaState(persona: PersonaKey = 'maya'): { accounts: Account[
   if (persona === 'maya') return mayaState()
   const def = PERSONA_SEEDS[persona]
   const accounts: Account[] = def.accounts.map((a) => ({ ...a, address: a.address ?? null, status: 'ok', error: null, last_synced: NOW(), holdings_count: 0, value_usd: 0 }))
-  const holdings = def.seeds.map((s) => makeHolding(s.symbol, s.value / assetInfo(s.symbol).price, def.accounts.find((a) => a.id === s.account)!))
+  const holdings = def.seeds.map((s) => makeHolding(s.symbol, s.qty, def.accounts.find((a) => a.id === s.account)!))
   if (persona === 'predictions') {
     for (const [id, side, qty] of KAI_POSITIONS) {
       const d = EVENT_DEFS.find((e) => e.id === id)

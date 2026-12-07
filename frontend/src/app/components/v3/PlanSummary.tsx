@@ -1,9 +1,9 @@
-// Platform v3 (shell+today): Sidereon's plan in one card (Pen XuXcl Row A right, nuYfK). Gold coins, the plan's gain
-// on the bad case as a big green number, bad case now vs with the plan as bars, cost / -10% chance / upside kept, one
+// Platform v3 (shell+today): Sidereon's plan in one card (Pen XuXcl Row A right, nuYfK). Gold coins, the best deals
+// for the portfolio led by what they are worth (bad case and average) as a big green number, bad case now vs with the plan as bars, cost / -10% chance / upside kept, one
 // row per step and the view's accent CTA. Labels and numbers only.
 import type { CSSProperties, ReactNode } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
-import { CheckCircleIcon } from '@phosphor-icons/react'
+import { useNavigate } from 'react-router-dom'
 import { usd } from '@/lib/format'
 import type { PlanResponse, PlanStep } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -15,6 +15,15 @@ import { Skeleton } from '../v2/Skeleton'
 const fmtGain = (v: number) => `+${usd(Math.max(0, v))}`
 const fmtLoss = (v: number) => usd(-Math.abs(v))
 const pctInt = (v: number) => `${Math.round(v * 100)}%`
+export const isGainStep = (s: PlanStep) => s.kind === 'bet' || s.kind === 'add' || s.kind === 'gain'
+
+/** The steps a card shows (at most n): the top ones, with the best gain deal (a bet, an add) always among them. */
+export function pickDeals(steps: PlanStep[], n = 3): PlanStep[] {
+  const top = steps.slice(0, n)
+  if (top.some(isGainStep)) return top
+  const bet = steps.slice(n).filter(isGainStep).sort((a, b) => (b.expected_gain_usd ?? 0) - (a.expected_gain_usd ?? 0))[0]
+  return bet && top.length >= n ? [...top.slice(0, n - 1), bet] : bet ? [...top, bet] : top
+}
 
 const BG = 'radial-gradient(90% 70% at 85% 0%, rgba(198,154,91,0.20), rgba(22,21,20,0) 62%), linear-gradient(180deg, #1B1814, #161514)'
 
@@ -89,7 +98,7 @@ export function PlanStack({ steps, marginals, className }: { steps: PlanStep[]; 
   return (
     <div className={cn('flex flex-col gap-2', className)}>
       <div className="flex items-baseline justify-between font-mono text-[10px] tracking-[0.08em] text-text-dim uppercase">
-        <span>Small steps add up</span>
+        <span>The deals add up</span>
         <span className="text-[12px] tracking-normal text-up tabular">{fmtGain(total)}</span>
       </div>
       <div className="flex h-2.5 gap-[3px] overflow-hidden rounded-full bg-[#2A2724]" role="img" aria-label={`The plan adds ${fmtGain(total)} to the bad case in ${steps.length} steps`}>
@@ -135,6 +144,7 @@ export interface PlanSummaryProps {
 
 export function PlanSummary({ plan, steps, loading, onReview, onStep, ctaLabel = 'Review the plan', className }: PlanSummaryProps) {
   const reduce = useReducedMotion()
+  const navigate = useNavigate()
   const first = useFirstVisit('v3-plan-coins') && !reduce
   const shell = cn('relative flex flex-col overflow-hidden rounded-xl border border-[#3A3229] p-6', className)
 
@@ -152,12 +162,14 @@ export function PlanSummary({ plan, steps, loading, onReview, onStep, ctaLabel =
 
   const scale = Math.max(1, Math.abs(plan.baseline.bad_case_usd))
   const empty = steps.length === 0
-  // a plan of gain steps only (bets, adds) leaves the bad case where it is: its headline number is what it adds on average
-  const upside = !empty && plan.gain_usd <= 0 && (plan.expected_gain_usd ?? 0) > 0
-  const gain = empty ? 0 : upside ? (plan.expected_gain_usd ?? 0) : plan.gain_usd
-  // 'fine' (most days): nothing urgent, the steps are optional small improvements
-  const calm = empty || plan.verdict === 'fine'
+  const bad = empty ? 0 : Math.max(0, plan.gain_usd)
+  const avg = empty ? 0 : Math.max(0, plan.expected_gain_usd ?? 0)
+  // lead with what the deals are worth: the bad case they lift, else what they add on average (bets, adds)
+  const upside = !empty && bad < 0.5 && avg > 0
+  const gain = upside ? avg : bad
   const marginals = empty ? [] : stackMarginals(plan, steps)
+  const shown = pickDeals(steps)
+  const n = steps.length
 
   return (
     <section className={shell} style={{ background: BG }}>
@@ -171,24 +183,29 @@ export function PlanSummary({ plan, steps, loading, onReview, onStep, ctaLabel =
         animate={{ opacity: 1, x: 0, rotate: 0 }}
         transition={{ duration: DUR.data, delay: 0.25, ease: EASE }}
         decoding="async"
-        className={cn('pointer-events-none absolute h-auto select-none', calm && !empty ? 'top-12 -right-10 w-[150px] sm:w-[160px]' : 'top-6 -right-8 w-[170px] sm:-top-2 sm:-right-10 sm:w-[250px]')}
+        className="pointer-events-none absolute top-6 -right-8 h-auto w-[170px] select-none sm:-top-2 sm:-right-10 sm:w-[250px]"
       />
-      <div className={cn('relative flex flex-col gap-2', calm && !empty && 'max-w-[66%]')}>
+      <div className="relative flex max-w-[66%] flex-col gap-2">
         <span className="font-mono text-[10px] tracking-[0.08em] text-gold-light uppercase">
-          Sidereon’s plan{empty ? '' : ` · ${steps.length}${calm ? ' small' : ''} step${steps.length === 1 ? '' : 's'}`}
+          Sidereon’s plan{empty ? '' : ` · ${n} best deal${n === 1 ? '' : 's'}`}
         </span>
-        {calm ? (
-          <span className="flex items-center gap-2.5 py-1">
-            <CheckCircleIcon weight="fill" className="size-8 text-up" />
-            <span className="font-display text-[30px] whitespace-nowrap leading-none text-text-light">Nothing urgent</span>
-          </span>
+        {empty ? (
+          <span className="py-1 font-display text-[28px] leading-tight text-text-light">Your mix beats every deal today</span>
         ) : (
           <Ticker value={gain} format={fmtGain} memoryKey="v3-plan-gain" className="font-display text-[40px] leading-none text-up tabular" />
         )}
         <span className="mt-1 font-mono text-[10px] tracking-[0.08em] text-text-dim uppercase">
-          {empty ? 'Your bad case is covered' : calm ? `Optional · ${fmtGain(gain)} ${upside ? 'more on average' : 'better bad case'}` : upside ? 'More on average' : 'Better bad case'}
+          {empty
+            ? 'We check new bets and prices all day'
+            : upside
+              ? 'More on average'
+              : avg >= 1
+                ? `Better bad case · ${fmtGain(avg)} on average`
+                : 'Better bad case'}
         </span>
-        {!calm && plan.headline && <span className="max-w-[62%] text-[13px] leading-snug text-[#D6D1C9]">{plan.headline}</span>}
+        {plan.verdict === 'act' && plan.headline && !/^\d+ (small steps?|deals?)\b/i.test(plan.headline) && (
+          <span className="text-[13px] leading-snug text-[#D6D1C9]">{plan.headline}</span>
+        )}
       </div>
 
       {!empty && <PlanStack steps={steps.slice(0, 4)} marginals={marginals.slice(0, 4)} className="relative mt-6" />}
@@ -213,24 +230,30 @@ export function PlanSummary({ plan, steps, loading, onReview, onStep, ctaLabel =
           </div>
 
           <ul className="relative mt-5 flex flex-col">
-            {steps.slice(0, 3).map((s, i) => (
-              <li key={s.id} className="m-enter" style={{ ['--i' as string]: i, ['--m-delay' as string]: '260ms' } as CSSProperties}>
-                <button onClick={() => (onStep ? onStep(s) : onReview())} title={s.why ?? undefined} className="m-press flex w-full items-center gap-3 py-2 text-left">
-                  <span className="h-4 w-[3px] shrink-0 rounded-full" style={{ background: STACK_TONES[i % STACK_TONES.length] }} aria-hidden />
-                  <StepThumb step={s} />
-                  <span className="min-w-0 flex-1 truncate text-[13.5px] text-[#D6D1C9]">{stepLabel(s)}</span>
-                  <span className="font-mono text-[12px] text-text-dim tabular">{usd(s.cost_usd)}</span>
-                  <span className="rounded bg-up/12 px-1.5 py-0.5 font-mono text-[11px] text-up tabular">+{usd(Math.max(0, marginals[i] ?? s.gain_usd))}</span>
-                </button>
-              </li>
-            ))}
+            {shown.map((s, i) => {
+              const k = steps.indexOf(s)
+              const avgGain = isGainStep(s) ? Math.max(0, s.expected_gain_usd ?? 0) : 0
+              return (
+                <li key={s.id} className="m-enter" style={{ ['--i' as string]: i, ['--m-delay' as string]: '260ms' } as CSSProperties}>
+                  <button onClick={() => (onStep ? onStep(s) : onReview())} title={s.why ?? undefined} className="m-press flex w-full items-center gap-3 py-2 text-left">
+                    <span className="h-4 w-[3px] shrink-0 rounded-full" style={{ background: STACK_TONES[k % STACK_TONES.length] }} aria-hidden />
+                    <StepThumb step={s} />
+                    <span className="min-w-0 flex-1 truncate text-[13.5px] text-[#D6D1C9]">{stepLabel(s)}</span>
+                    <span className="font-mono text-[12px] text-text-dim tabular">{usd(s.cost_usd)}</span>
+                    <span className="rounded bg-up/12 px-1.5 py-0.5 font-mono text-[11px] text-up tabular">
+                      {avgGain > 0 ? `+${usd(avgGain)} avg` : `+${usd(Math.max(0, marginals[k] ?? s.gain_usd))}`}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
           </ul>
         </>
       )}
 
       <div className="relative mt-auto pt-5">
-        <button onClick={onReview} className={cn('btn btn-lg w-full', calm ? 'btn-secondary' : 'btn-accent')}>
-          {empty ? 'See your future' : calm ? 'See the small steps' : ctaLabel}
+        <button onClick={empty ? () => navigate('/app/explore') : onReview} className="btn btn-lg btn-accent w-full">
+          {empty ? 'Find better bets' : plan.verdict === 'act' && ctaLabel !== 'Review the plan' ? ctaLabel : `See the ${n} deal${n === 1 ? '' : 's'}`}
         </button>
       </div>
     </section>

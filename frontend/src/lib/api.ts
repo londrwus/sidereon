@@ -634,3 +634,10 @@ export const getProfile = () => run('foryou', () => http<PortfolioProfile>('GET'
 /** POST /api/foryou/stake: an unsigned SOL -> JupSOL swap for the wallet to sign (null + note when it cannot be built). */
 export const stakeTx = (req: StakeRequest) =>
   run('foryou', () => http<StakeTx>('POST', '/foryou/stake', { body: req, timeout: 30000 }), (m) => m.stakeTx(req))
+
+// ------------------------------------------------------------------------------------------- best mix
+
+type BestMix = import('./types').BestMix
+
+/** GET /api/risk/best-mix: current vs best-for-gain weights (same bad case), the trades and the year before/after. */
+export const getBestMix = () => run('bestmix', () => http<BestMix>('GET', '/risk/best-mix', { timeout: 30000 }), (m) => m.bestMix())

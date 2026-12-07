@@ -11,6 +11,7 @@ import {
   makeHolding,
   personaState,
 } from './fixtures'
+import { refreshLivePrices, reprice } from './livePrices'
 import { simulateLocal } from './sim'
 import { MIRROR_KEY, mirrorLivePortfolio } from './mirror'
 import type {
@@ -89,7 +90,8 @@ export { mirrorLivePortfolio }
 
 function state(): State {
   const own = load()
-  if (own.accounts.length) return own
+  // demo holdings keep their quantities; values follow today's prices (the mirror below is real data: as stored)
+  if (own.accounts.length) return { ...own, holdings: reprice(own.holdings) }
   try {
     const raw = localStorage.getItem(MIRROR)
     if (raw) return JSON.parse(raw) as State
@@ -116,13 +118,13 @@ export function resetOffline() {
 // --------------------------------------------------------------------------------------------- portfolio/accounts
 
 export async function getPortfolio(): Promise<Portfolio> {
-  await delay(120)
+  await Promise.all([delay(120), refreshLivePrices()])
   const s = state()
   return buildPortfolio(s.accounts, s.holdings)
 }
 
 export async function loadDemo(persona: DemoPersona = 'maya'): Promise<Portfolio> {
-  await delay(450)
+  await Promise.all([delay(450), refreshLivePrices()])
   const s = personaState(persona)
   save(s)
   return buildPortfolio(s.accounts, s.holdings)
@@ -1234,6 +1236,83 @@ function rebalanceStep(holdings: Holding[], accounts: Account[], base: Simulatio
   }
 }
 
+// The backend's NO-drift rule (services/opportunities.py): NO on mid-priced event markets 3 weeks to 4 months out,
+// planned at half the out-of-sample edge (+7% per $1), at most 2% of the portfolio, 2% of liquidity, half the cash.
+const DRIFT_EDGE = 0.07
+const DRIFT_PRICE = [0.35, 0.65] as const
+const DRIFT_DAYS = [21, 120] as const
+const DRIFT_SKIP = new Set(['crypto', 'sports'])
+
+/** Value bets for the offline plan: the drift deals the backend's plan would test. */
+function betSteps(holdings: Holding[], base: Simulation, rank: number): PlanStep[] {
+  const total = base.start_value_usd
+  let cash = holdings.filter((h) => h.asset_class === 'cash' || h.asset_class === 'stablecoin').reduce((t, h) => t + h.value_usd, 0) * 0.5
+  const before = metricsOf(base)
+  const out: PlanStep[] = []
+  const picks = FIXTURE_MARKETS.filter((m) => {
+    const days = m.end_date ? (Date.parse(m.end_date) - Date.now()) / 86_400_000 : -1
+    return (
+      (m.venue === 'polymarket' || m.venue === 'kalshi') &&
+      days >= DRIFT_DAYS[0] && days <= DRIFT_DAYS[1] &&
+      m.prob_yes >= DRIFT_PRICE[0] && m.prob_yes <= DRIFT_PRICE[1] &&
+      (m.liquidity_usd ?? 0) >= 10_000 && (m.spread ?? 1) <= 0.04 &&
+      !DRIFT_SKIP.has((m.category ?? '').toLowerCase())
+    )
+  }).sort((a, b) => (b.liquidity_usd ?? 0) - (a.liquidity_usd ?? 0))
+  for (const m of picks.slice(0, 2)) {
+    const ask = Math.min(0.99, 1 - m.prob_yes + (m.spread ?? 0) / 2)
+    const fair = Math.min(0.99, ask * (1 + DRIFT_EDGE))
+    const stake = Math.min(0.02 * total, 0.02 * (m.liquidity_usd ?? 0), cash)
+    if (stake < 5) break
+    const shares = Math.floor((stake / ask) * 100) / 100
+    const cost = Math.round(shares * ask * 100) / 100
+    cash -= cost
+    const expected = shares * fair - cost
+    // it is a bet: when it loses, the cost is gone, so the bad case takes part of it
+    const worse = cost * (1 - fair) * 0.6
+    const after: PlanMetrics = {
+      p50_usd: before.p50_usd + expected,
+      p5_usd: before.p5_usd - worse,
+      bad_case_usd: before.bad_case_usd - worse,
+      prob_loss_10pct: before.prob_loss_10pct,
+    }
+    const short = defShort(m.id)
+    out.push({
+      id: `bet:${m.id}:no`,
+      rank: rank + out.length,
+      kind: 'bet',
+      title: `NO on ${short}`,
+      caption: `${Math.round(fair * 100)}% FAIR · ${Math.round(ask * 100)}C PRICE`,
+      image: m.image ?? null,
+      category: m.category ?? null,
+      prob: m.prob_yes,
+      market_id: m.id,
+      symbol: null,
+      symbols: [],
+      before,
+      after,
+      gain_usd: after.bad_case_usd - before.bad_case_usd,
+      cost_usd: cost,
+      payout_usd: shares,
+      quote: {
+        instrument: 'outcome', market_id: m.id, question: m.question, side: 'no', venue: m.venue, shares, price: ask,
+        cost_usd: cost, payout_usd: shares, protected_loss_usd: 0, coverage: 0,
+        unhedged: { yes_usd: 0, no_usd: 0 }, hedged: { yes_usd: -cost, no_usd: shares - cost },
+        executable_on_solana: !!m.solana?.tradable,
+        note: `Buy ${shares.toFixed(0)} NO shares at ${Math.round(ask * 100)}c: pays ${kUsd(shares)} if it does not happen.`,
+      },
+      trade: null,
+      venue: m.venue,
+      cta: 'Review',
+      why: `Adds about $${Math.round(expected).toLocaleString('en-US')} on average`,
+      theta: null,
+      expected_cost_usd: -expected,
+      expected_gain_usd: expected,
+    })
+  }
+  return out
+}
+
 export async function plan(q: { horizon_days?: number; coverage?: number } = {}): Promise<PlanResponse> {
   await delay(180)
   const horizon = q.horizon_days ?? 90
@@ -1253,12 +1332,14 @@ export async function plan(q: { horizon_days?: number; coverage?: number } = {})
   const rb = s.holdings.length ? rebalanceStep(s.holdings, s.accounts, base, horizon, steps.length + 1) : null
   if (rb && rb.gain_usd > 0) steps.push(rb)
   steps.sort((a, b) => b.gain_usd - a.gain_usd).forEach((st, i) => (st.rank = i + 1))
+  steps.push(...betSteps(s.holdings, base, steps.length + 1))
+  const expectedGain = steps.reduce((t, st) => t + (st.expected_gain_usd ?? 0), 0)
   // the steps overlap in the bad tail: together they gain a bit less than the sum
   const gain = steps.reduce((t, st) => t + st.gain_usd, 0) * 0.9
   const cost = steps.reduce((t, st) => t + st.cost_usd, 0)
   const payout = steps.reduce((t, st) => t + (st.payout_usd ?? 0), 0)
   const with_plan: PlanMetrics = {
-    p50_usd: baseline.p50_usd - cost * 0.5,
+    p50_usd: baseline.p50_usd - cost * 0.5 + expectedGain,
     p5_usd: baseline.p5_usd + gain,
     bad_case_usd: baseline.bad_case_usd + gain,
     prob_loss_10pct: Math.min(baseline.prob_loss_10pct, ...steps.map((st) => st.after.prob_loss_10pct)) * (steps.length > 1 ? 0.8 : 1),
@@ -1278,9 +1359,14 @@ export async function plan(q: { horizon_days?: number; coverage?: number } = {})
     st.stack_bad_case_usd = cumBad
     stack.push({ step_id: st.id, label: st.title, cumulative_ce_gain_usd: cumCe, cumulative_bad_case_usd: cumBad })
   }
-  const urgent = steps.find((st) => st.market_id && ev.find((e) => e.market.id === st.market_id)?.materiality?.tier === 'act')
+  const urgent = steps.find((st) => st.kind === 'protect' && st.market_id && ev.find((e) => e.market.id === st.market_id)?.materiality?.tier === 'act')
   const verdict: 'act' | 'fine' = urgent ? 'act' : 'fine'
-  const headline = urgent ? `${urgent.title} is worth a look` : steps.length ? `Nothing urgent · ${steps.length} small steps` : 'Nothing urgent'
+  const n = steps.length
+  const headline = urgent
+    ? `${urgent.title} is the best deal today`
+    : n
+      ? `${n} deal${n === 1 ? '' : 's'}: +${kUsd(Math.max(0, gain))} bad case${expectedGain >= 1 ? `, +$${Math.round(expectedGain).toLocaleString('en-US')} on average` : ''}`
+      : 'Your mix beats every deal today'
   const top3 = worst.slice(0, 3).reduce((t, e) => t + Math.abs(Math.min(e.portfolio_impact_yes_usd, e.portfolio_impact_no_usd)), 0)
   const protectedLoss = steps.reduce((t, st) => t + (st.quote?.protected_loss_usd ?? 0), 0)
   const upside = base.percentiles.p95 - base.start_value_usd
@@ -1300,6 +1386,7 @@ export async function plan(q: { horizon_days?: number; coverage?: number } = {})
     verdict,
     headline,
     stack,
+    expected_gain_usd: expectedGain,
   }
 }
 
@@ -1630,7 +1717,7 @@ export async function monitorChanges(q: { horizon_days?: number } = {}): Promise
     forecast: now,
     yesterday: before,
     drivers: drivers.slice(0, 3),
-    headline: tier === 'act' ? `One thing to look at · ${moved}` : `Nothing urgent · ${moved}`,
+    headline: tier === 'act' ? `One thing to look at · ${moved}` : `${moved.charAt(0).toUpperCase()}${moved.slice(1)} since yesterday`,
     tier,
   }
 }
@@ -1833,4 +1920,263 @@ export async function stakeTx(req: StakeRequest): Promise<StakeTx> {
   await delay(300)
   void req
   return { transaction_b64: null, note: 'Offline demo: no staking order was built. With the backend running, Jupiter returns a swap to JupSOL for your wallet to sign.' }
+}
+
+// ------------------------------------------------------------------------------------------- best mix (offline)
+// GET /risk/best-mix offline: the same answer shape from the demo state. A mean-variance stand-in for the backend's
+// mean-CVaR LP: the most expected gain with the portfolio's variance capped at today's (same caps: half a holding at
+// most, per-holding ceilings, turnover half the way within 10-25%), read on the local simulation at one year.
+
+type BestMixT = import('./types').BestMix
+type BestMixMetricsT = import('./types').BestMixMetrics
+type BestMixStepT = import('./types').BestMixStep
+type BestMixTradeT = import('./types').BestMixTrade
+type BestMixHoldingT = import('./types').BestMixHolding
+
+const BM_COST: Record<string, number> = { crypto: 0.003, equity: 0.001, etf: 0.001, stablecoin: 0, cash: 0 }
+const BM_CHUNK = 0.005
+
+const bmGamma = (w: number) => (w > 0 ? Math.round(Math.min(5.5, Math.max(1.5, 2 + Math.log10(w / 1000))) * 1000) / 1000 : 4)
+const bmStyle = (g: number) => (g < 2.75 ? 'growth' : g < 4.25 ? 'balanced' : 'protect')
+const bmUsd = (v: number) => compactK(Math.abs(v))
+const bmSigned = (v: number) => (v >= 0 ? '+' : '−') + bmUsd(v)
+const bmPct = (v: number) => `${Math.round(v * 100)}%`
+
+function bmCe(sim: Simulation, gamma: number): number {
+  const bins = sim.histogram.filter((b) => b.count > 0)
+  const top = Math.max(1e-6, ...bins.map((b) => b.hi))
+  let n = 0
+  let acc = 0
+  for (const b of bins) {
+    const v = Math.max((b.lo + b.hi) / 2, 1e-6) / top
+    acc += b.count * v ** (1 - gamma)
+    n += b.count
+  }
+  return n ? top * (acc / n) ** (1 / (1 - gamma)) : sim.start_value_usd
+}
+
+function bmMetrics(sim: Simulation, gamma: number, expected?: number): BestMixMetricsT {
+  const s = sim.start_value_usd
+  return {
+    expected_usd: expected ?? sim.expected_usd - s,
+    good_case_usd: sim.percentiles.p95 - s,
+    bad_case_usd: sim.percentiles.p5 - s,
+    prob_loss: Math.max(0, 1 - sim.prob_gain),
+    certainty_equivalent_usd: bmCe(sim, gamma) - s,
+    worst_avg_usd: -sim.cvar95_usd,
+  }
+}
+
+export async function bestMix(): Promise<BestMixT> {
+  await delay(220)
+  const holdings = state().holdings
+  const total = holdings.reduce((s, h) => s + h.value_usd, 0)
+  const gamma = bmGamma(total)
+  const style = bmStyle(gamma)
+  const base = {
+    horizon_days: 365,
+    total_usd: total,
+    gamma,
+    style,
+    expected_gain_usd: 0,
+    ce_gain_usd: 0,
+    turnover_usd: 0,
+    turnover_share: 0,
+    turnover_cap_share: 0,
+    turnover_note: '',
+    cost_usd: 0,
+    trades: [],
+    steps: [],
+    notes: [] as string[],
+    method: 'Offline demo: the most expected gain over a year with the portfolio’s swings capped at today’s level (a stand-in for the bad-case-capped optimiser).',
+  }
+  if (!holdings.length || total <= 0)
+    return { ...base, status: 'none', headline: 'Nothing to rebalance yet', explanation: 'Add holdings to see the mix with the most expected gain for your bad case.', holdings: [] }
+
+  // movable symbols (ordinary long holdings above 0.5% of the portfolio); the rest stay as they are
+  const bySym = new Map<string, Holding[]>()
+  for (const h of holdings) bySym.set(h.symbol, [...(bySym.get(h.symbol) ?? []), h])
+  const syms = [...bySym.keys()]
+  const value = (s: string) => bySym.get(s)!.reduce((a, h) => a + h.value_usd, 0)
+  const fixedWhy = (s: string): string | null => {
+    const hs = bySym.get(s)!
+    if (hs.some((h) => h.source === 'phoenix')) return 'perp position or its margin'
+    if (hs.some((h) => h.asset_class === 'prediction' || h.asset_class === 'other')) return 'not an ordinary holding'
+    if (value(s) < Math.max(0.005 * total, 5)) return 'too small to matter'
+    return null
+  }
+  const mov = syms.filter((s) => !fixedWhy(s))
+  const x0 = mov.map((s) => value(s) / total)
+  const info = mov.map((s) => assetInfo(s))
+  const risky = info.map((a) => a.factor !== 'cash')
+  const n = mov.length
+  const single = Math.min(0.35, Math.max(0.15, 2 / Math.max(n, 1)))
+  const lo = x0.map((w) => w / 2)
+  const hi = x0.map((w, k) => Math.max(w, risky[k] ? single : 0.6))
+  const cost = info.map((a) => BM_COST[a.asset_class] ?? 0.003)
+  // the local simulation's own drifts: 7% for risky holdings, 4% for cash
+  const m = info.map((a) => (a.factor === 'cash' ? 0.04 : 0.07))
+  const rho = info.map((a) => (a.factor === 'cash' ? 0 : a.factor === 'crypto' ? 0.8 : 0.75))
+  const cov = info.map((a, i) => info.map((b, j) => (i === j ? a.vol * a.vol : a.vol * b.vol * rho[i] * rho[j] * (a.factor === b.factor ? 1 : 0.45))))
+  const variance = (x: number[]) => x.reduce((s, xi, i) => s + xi * cov[i].reduce((t, c, j) => t + c * x[j], 0), 0)
+  const v0 = variance(x0) + 1e-12
+
+  // greedy half-percent moves: the most expected gain that keeps the variance at today's level; when none fits, a
+  // move that frees variance without giving up expected return (so the room-freeing moves come first)
+  const walk = (cap: number) => {
+    const x = [...x0]
+    const moves: [number, number][] = []
+    for (let it = 0; it < 200 && (moves.length + 1) * BM_CHUNK <= cap + 1e-9; it++) {
+      let fit: [number, number, number] | null = null
+      let room: [number, number, number] | null = null
+      for (let i = 0; i < n; i++) {
+        if (x[i] - BM_CHUNK < lo[i] - 1e-12) continue
+        for (let j = 0; j < n; j++) {
+          if (i === j || x[j] + BM_CHUNK > hi[j] + 1e-12) continue
+          const gain = BM_CHUNK * (m[j] - m[i] - cost[i] - cost[j])
+          x[i] -= BM_CHUNK
+          x[j] += BM_CHUNK
+          const v = variance(x)
+          x[i] += BM_CHUNK
+          x[j] -= BM_CHUNK
+          if (v <= v0 && gain > 0 && (!fit || gain > fit[2])) fit = [i, j, gain]
+          if (v < variance(x) - 1e-12 && m[j] >= m[i] && (!room || v < room[2])) room = [i, j, v]
+        }
+      }
+      const pick = fit ?? room
+      if (!pick) break
+      x[pick[0]] -= BM_CHUNK
+      x[pick[1]] += BM_CHUNK
+      moves.push([pick[0], pick[1]])
+    }
+    // drop trailing room-freeing moves that nothing used
+    while (moves.length && m[moves[moves.length - 1][1]] <= m[moves[moves.length - 1][0]]) moves.pop()
+    return moves
+  }
+  const gainOf = (x: number[]) => x.reduce((s, w, k) => s + (w - x0[k]) * m[k] - Math.abs(w - x0[k]) * cost[k], 0) * total
+  const fullMoves = walk(1)
+  const fullWay = fullMoves.length * BM_CHUNK
+  const fullX = [...x0]
+  for (const [i, j] of fullMoves) {
+    fullX[i] -= BM_CHUNK
+    fullX[j] += BM_CHUNK
+  }
+  const cap = Math.min(fullWay, Math.max(0.1, fullWay / 2), 0.25)
+  const pairs = new Map<string, { i: number; j: number; w: number }>()
+  for (const [i, j] of walk(cap)) {
+    const k = `${i}>${j}`
+    const p = pairs.get(k) ?? { i, j, w: 0 }
+    p.w += BM_CHUNK
+    pairs.set(k, p)
+  }
+  const planned = [...pairs.values()].filter((p) => p.w * total >= Math.max(0.01 * total, 5) / 2)
+
+  const apply = (x: number[]): Holding[] =>
+    holdings.map((h) => {
+      const k = mov.indexOf(h.symbol)
+      if (k < 0) return h
+      const f = x[k] / x0[k]
+      return { ...h, quantity: h.quantity * f, value_usd: h.value_usd * f }
+    })
+  const sim = (hs: Holding[]) => simulateLocal(hs, buildEventRisks(hs), { horizon_days: 365, paths: 6000 })
+  const before = bmMetrics(sim(holdings), gamma)
+  const tol = 0.001 * total
+  // back off the whole round until the simulation agrees the bad case is no worse than today's
+  let kept: { i: number; j: number; w: number }[] = []
+  for (const share of [1, 0.75, 0.5]) {
+    const x = [...x0]
+    for (const p of planned) {
+      x[p.i] -= share * p.w
+      x[p.j] += share * p.w
+    }
+    const s = bmMetrics(sim(apply(x)), gamma)
+    if (s.bad_case_usd >= before.bad_case_usd - tol && (s.worst_avg_usd ?? 0) >= (before.worst_avg_usd ?? 0) - tol) {
+      kept = planned.map((p) => ({ ...p, w: share * p.w }))
+      break
+    }
+  }
+  const x = [...x0]
+  const steps: BestMixStepT[] = []
+  let prev = 0
+  for (const p of kept) {
+    x[p.i] -= p.w
+    x[p.j] += p.w
+    const gain = gainOf(x)
+    const cumulative = bmMetrics(sim(apply(x)), gamma, before.expected_usd + gain)
+    const why = !risky[p.i]
+      ? `Puts idle money to work: ${mov[p.j]} is expected to earn about ${bmPct(m[p.j])} a year against ${bmPct(m[p.i])}, and the other moves keep the bad case where it is.`
+      : `${mov[p.j]} swings less (${bmPct(info[p.j].vol)} against ${bmPct(info[p.i].vol)} a year) for the same expected return, which makes room for the higher-return moves.`
+    steps.push({ rank: steps.length + 1, sell: mov[p.i], buy: mov[p.j], usd: p.w * total, why, gain_usd: gain - prev, cumulative })
+    prev = gain
+  }
+  const after = steps.length ? steps[steps.length - 1].cumulative : before
+  const gain = prev
+  const turnover = x.reduce((s, w, k) => s + Math.max(0, w - x0[k]), 0)
+  const spent = x.reduce((s, w, k) => s + Math.abs(w - x0[k]) * cost[k], 0) * total
+  const rows: BestMixHoldingT[] = syms
+    .map((s) => {
+      const k = mov.indexOf(s)
+      const h = bySym.get(s)![0]
+      const cur = value(s)
+      const tgt = k < 0 ? cur : x[k] * total
+      return { symbol: s, name: h.name, asset_class: h.asset_class, logo_url: h.logo_url, current_usd: cur, target_usd: tgt, current_weight: cur / total, target_weight: tgt / total, fixed: k < 0, fixed_reason: fixedWhy(s) }
+    })
+    .sort((a, b) => b.current_usd - a.current_usd)
+  const reasons = [...new Set(syms.map(fixedWhy).filter((w): w is string => !!w))]
+  const notes = reasons.map((w) => `Kept as they are (${w}): ${syms.filter((s) => fixedWhy(s) === w).join(', ')}.`)
+  const bar = Math.max(0.001 * total, 10)
+  if (!steps.length || gain < bar)
+    return {
+      ...base,
+      status: 'close',
+      headline: 'Your mix is already close to the best one for gain',
+      explanation: `The best change we find adds about ${bmUsd(Math.max(gain, 0))} a year in expected value without a worse bad case, under the ${bmUsd(bar)} that would make the trades worth doing.`,
+      before,
+      after: before,
+      holdings: rows.map((r) => ({ ...r, target_usd: r.current_usd, target_weight: r.current_weight })),
+      notes,
+    }
+  const trades: BestMixTradeT[] = mov
+    .map((s, k) => ({ s, k, d: x[k] - x0[k] }))
+    .filter((t) => Math.abs(t.d) * total >= 0.5)
+    .map(({ s, k, d }) => ({
+      symbol: s,
+      side: d > 0 ? ('buy' as const) : ('sell' as const),
+      usd: Math.abs(d) * total,
+      from_weight: x0[k],
+      to_weight: x[k],
+      why:
+        d < 0
+          ? risky[k]
+            ? `Swings about ${bmPct(info[k].vol)} a year for the same expected return as steadier holdings: its risk is paid less.`
+            : `Earns about ${bmPct(m[k])} a year; part of it can earn more without a worse bad case.`
+          : `Expected about ${bmPct(m[k])} a year for ${bmPct(info[k].vol)} swings: more return for its risk than what it replaces.`,
+      account_label: null,
+    }))
+    .sort((a, b) => (a.side === b.side ? b.usd - a.usd : a.side === 'sell' ? -1 : 1))
+  const fullGain = gainOf(fullX)
+  const captured = fullGain > 0 ? Math.min(1, Math.max(0, gain / fullGain)) : null
+  return {
+    ...base,
+    status: 'ok',
+    headline: `One option: about ${bmSigned(gain)} a year expected, same bad case`,
+    explanation: `Moving ${bmUsd(turnover * total)} from holdings whose swings are poorly paid to ones where the same risk earns more adds about ${bmSigned(gain)} a year to the expected result, after about ${bmUsd(spent)} of estimated trading costs. The bad case (1 in 20) goes from ${bmSigned(before.bad_case_usd)} to ${bmSigned(after.bad_case_usd)}. Returns are model estimates.`,
+    before,
+    after,
+    expected_gain_usd: gain,
+    ce_gain_usd: (after.certainty_equivalent_usd ?? 0) - (before.certainty_equivalent_usd ?? 0),
+    turnover_usd: turnover * total,
+    turnover_share: turnover,
+    turnover_cap_share: cap,
+    captured_share: captured,
+    turnover_note:
+      cap >= fullWay - 1e-9
+        ? `The best mix is a small move away (${bmPct(fullWay)} of the portfolio), so one round may take all of it.`
+        : `The best mix is ${bmPct(fullWay)} of the portfolio away; one round is capped at ${bmPct(cap)} (half that distance, kept between 10% and 25%).`,
+    cost_usd: spent,
+    holdings: rows,
+    trades,
+    steps,
+    notes,
+  }
 }

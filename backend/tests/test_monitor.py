@@ -232,7 +232,7 @@ def test_brief_leads_with_proportion():
     q = Materiality(tier="quiet", loss_share=0.0, worst_share=0.0, note="Small for you")
     mats = {"polymarket:1": w(0.45), "polymarket:2": w(None), "polymarket:3": q, "polymarket:4": q}
     b = rules_brief(p, risks, mats)
-    assert b.headline.startswith("Nothing urgent today") and "2 events" in b.headline
+    assert b.headline.startswith("Watching 2 events") and "best deals" in b.headline
     assert b.bullets[0].startswith("Watching: US recession") and "above 45%" in b.bullets[0]
     assert sum("Small for you" in x for x in b.bullets) == 1  # never more than one quiet bullet
     mats["polymarket:1"] = Materiality(tier="act", loss_share=0.03, worst_share=0.04, note="Worth a small cover")

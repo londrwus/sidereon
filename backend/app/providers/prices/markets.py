@@ -1,18 +1,22 @@
-"""Prices of prediction-market outcome shares, read from the market index (no network).
+"""Prices of prediction-market outcome shares, read from the market index.
 
 Key: "mkt:<market id>:<outcome index>", e.g. "mkt:polymarket:7494389:1" is the NO share of that market. A share
 pays $1, so its price is the outcome probability. Markets missing from the index are simply not quoted (the stored
-price from the last sync stays).
+price from the last sync stays). With a `live` lookup (the index's `get`: the venue's quote, cached ~15 s, and markets
+fetched by id when the index lacks them) held shares track the market between index refreshes (every 5 min).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
+from collections.abc import Awaitable, Callable
 
 from app.domain.models import Market
 from app.providers.prices.base import Quote
 
 MarketLookup = Callable[[str], Market | None]
+LiveLookup = Callable[[str], Awaitable[Market | None]]
+LIVE_TIMEOUT_S = 5.0
 
 
 def outcome_price(m: Market, index: int) -> float:
@@ -38,16 +42,29 @@ def market_key(market_id: str, index: int) -> str:
 class MarketSharePrices:
     scheme = "mkt"
 
-    def __init__(self, lookup: MarketLookup) -> None:
+    def __init__(self, lookup: MarketLookup, live: LiveLookup | None = None) -> None:
         self._lookup = lookup
+        self._live = live
+
+    async def _live_markets(self, market_ids: set[str]) -> dict[str, Market]:
+        if self._live is None or not market_ids:
+            return {}
+        ids = sorted(market_ids)
+        try:
+            got = await asyncio.wait_for(asyncio.gather(*(self._live(m) for m in ids), return_exceptions=True),
+                                         LIVE_TIMEOUT_S)
+        except TimeoutError:
+            return {}
+        return {i: m for i, m in zip(ids, got) if isinstance(m, Market)}
 
     async def quotes(self, ids: list[str]) -> dict[str, Quote]:
         out: dict[str, Quote] = {}
+        live = await self._live_markets({i.rpartition(":")[0] for i in ids})
         for ident in ids:
             market_id, _, idx = ident.rpartition(":")
             try:
                 index = int(idx)
-                m = self._lookup(market_id)
+                m = live.get(market_id) or self._lookup(market_id)
             except (ValueError, LookupError, AttributeError):
                 continue
             if m is None:

@@ -89,7 +89,7 @@ def test_brief_rules_fallback():
     brief = asyncio.run(BriefServiceImpl(FakeContainer()).brief("test"))
     assert brief.generated_by == "rules"
     # proportion first: an 'act' event leads, otherwise the headline says nothing is urgent
-    assert brief.headline.startswith(("Worth a look today: ", "Nothing urgent today"))
+    assert brief.headline.startswith(("Worth a look today: ", "Watching ", "Your $"))
     assert any("Fed" in b and "Kalshi" in b for b in brief.bullets)
 
 

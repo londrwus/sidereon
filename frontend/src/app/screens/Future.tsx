@@ -17,6 +17,7 @@ import { DUR, EASE, GrowBar, iVar, Reveal, useFirstVisit } from '../motion'
 import { AssetLogo } from '../components/v2/AssetLogo'
 import { categoryArt, MarketThumb } from '../components/v2/MarketThumb'
 import { BeliefComposer, type BeliefChip } from '../components/v3/BeliefComposer'
+import { BestMixCard } from '../components/v3/BestMix'
 import { ForecastCone } from '../components/v3/ForecastCone'
 import { InThatWorld, type WorldHit } from '../components/v3/InThatWorld'
 import { quietClass, TierBadge, tierNote } from '../components/v3/Tier'
@@ -624,6 +625,8 @@ export default function Future() {
               <Futures sim={shownSim} base={fc.baseSim} active={active} source={fc.source} busy={busy} horizon={horizon} />
               <Drivers sim={shownSim} events={events} />
             </div>
+
+            <BestMixCard portfolioKey={pk} />
 
             <ExposureMap events={events} holdings={holdings ?? []} />
 

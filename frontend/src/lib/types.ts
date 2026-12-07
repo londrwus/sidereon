@@ -585,9 +585,9 @@ export interface PlanResponse {
   upside_kept: number
   steps: PlanStep[]
   generated_at: string
-  /** v3:intel 'fine' = nothing urgent (the steps are small improvements); 'act' = worth a look now */
+  /** v3:intel 'fine' = the deals are improvements; 'act' = one of them is worth a look now */
   verdict?: 'act' | 'fine' | null
-  /** <= 8 words: "Nothing urgent", "Recession cover is worth a look" */
+  /** <= 8 words: "3 deals: +$5.0k bad case", "Recession cover is the best deal today" */
   headline?: string | null
   /** today, then the plan one step at a time (cumulative) */
   stack?: PlanStackItem[] | null
@@ -693,7 +693,7 @@ export interface MonitorChanges {
   forecast: ForecastSnapshot
   yesterday: ForecastSnapshot
   drivers: ChangeDriver[]
-  /** <= 8 words: "Nothing urgent · bad case $310 better" */
+  /** <= 8 words: "Bad case $310 better since yesterday" */
   headline: string
   tier: MaterialityTier
 }
@@ -847,4 +847,82 @@ export interface StakeRequest {
 export interface StakeTx {
   transaction_b64: string | null
   note: string
+}
+
+// ------------------------------------------------------------------------------------------- best mix
+/** One year ahead, as changes from today's value (USD), on the forecast's own simulation. */
+export interface BestMixMetrics {
+  expected_usd: number
+  /** 1 in 20 good year (95th percentile) */
+  good_case_usd: number
+  /** 1 in 20 bad year (5th percentile) */
+  bad_case_usd: number
+  /** chance of ending the year below today's value */
+  prob_loss: number
+  /** the sure change this risky year is worth at the investor's risk aversion */
+  certainty_equivalent_usd?: number | null
+  /** average of the worst 5% of years (minus CVaR95) */
+  worst_avg_usd?: number | null
+}
+
+export interface BestMixHolding {
+  symbol: string
+  name: string
+  asset_class: string
+  logo_url?: string | null
+  current_usd: number
+  target_usd: number
+  current_weight: number
+  target_weight: number
+  fixed: boolean
+  fixed_reason?: string | null
+}
+
+export interface BestMixTrade {
+  symbol: string
+  side: 'buy' | 'sell'
+  usd: number
+  from_weight: number
+  to_weight: number
+  why: string
+  account_label?: string | null
+}
+
+/** A pairwise move, ranked by what it adds on top of the earlier ones. */
+export interface BestMixStep {
+  rank: number
+  sell: string
+  buy: string
+  usd: number
+  why: string
+  /** expected 1y gain this move adds on top of the earlier ones (negative: it frees room for the next one) */
+  gain_usd: number
+  cumulative: BestMixMetrics
+}
+
+/** GET /api/risk/best-mix: the mix with the most expected 1y gain at a bad case no worse than today's, as a few trades. */
+export interface BestMix {
+  status: 'ok' | 'close' | 'none'
+  headline: string
+  explanation: string
+  horizon_days: number
+  total_usd: number
+  gamma: number
+  style: string
+  before?: BestMixMetrics | null
+  after?: BestMixMetrics | null
+  /** expected 1y gain of the round, net of estimated trading costs */
+  expected_gain_usd: number
+  ce_gain_usd: number
+  turnover_usd: number
+  turnover_share: number
+  turnover_cap_share: number
+  turnover_note: string
+  captured_share?: number | null
+  cost_usd: number
+  holdings: BestMixHolding[]
+  trades: BestMixTrade[]
+  steps: BestMixStep[]
+  method: string
+  notes: string[]
 }

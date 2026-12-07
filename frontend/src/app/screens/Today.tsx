@@ -20,7 +20,7 @@ import { useExplore, useLiveCount } from '../components/v2/TickerTape'
 import { ForecastCone } from '../components/v3/ForecastCone'
 import { DecisionCard } from '../components/v3/DecisionCard'
 import { RuleRow } from '../components/v3/RuleRow'
-import { PlanSummary } from '../components/v3/PlanSummary'
+import { PlanSummary, pickDeals } from '../components/v3/PlanSummary'
 import { ComingUp } from '../components/v3/ComingUp'
 import { AccountsStack } from '../components/v3/AccountsStack'
 import { WhatChanged } from '../components/v3/WhatChanged'
@@ -400,7 +400,7 @@ function PlanRow({ steps, scaleUsd, checkedAt, autopilotOn, optional = false }: 
     <section id="plan" className="flex scroll-mt-28 flex-col gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex items-center gap-3">
-          <h2 className="font-display text-[24px] leading-none text-text-light">{optional ? 'Optional small steps' : 'Your plan'}</h2>
+          <h2 className="font-display text-[24px] leading-none text-text-light">{optional ? 'Best deals for you' : 'Your best deals'}</h2>
           <span className="inline-flex items-center gap-1.5 rounded-md bg-[#1C1B19] px-2 py-1 font-mono text-[9.5px] tracking-[0.08em] text-text-dim uppercase">
             <span className={cn('size-1.5 rounded-full', autopilotOn ? 'bg-up' : 'bg-[#5E5A54]')} />
             Checked {checkedAt} · Autopilot {autopilotOn ? 'on' : 'off'}
@@ -411,7 +411,7 @@ function PlanRow({ steps, scaleUsd, checkedAt, autopilotOn, optional = false }: 
         </Link>
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {steps.slice(0, 3).map((s, i) => (
+        {pickDeals(steps).map((s, i) => (
           <DecisionCard
             key={s.id}
             step={s}

@@ -27,6 +27,7 @@ from app.providers.portfolio.base import (
 from app.providers.portfolio.connectors import ConnectorContext
 from app.providers.portfolio.csv_import import parse_csv
 from app.providers.portfolio.demo import demo_accounts
+from app.providers.portfolio.jupiter_predictions import JupiterBetPrices
 from app.providers.portfolio.manual import drafts_from_manual
 from app.providers.portfolio.polymarket_positions import PolymarketPositionsSource
 from app.providers.portfolio.registry import build_connectors, request_values
@@ -63,6 +64,8 @@ def draft_key(d: PositionDraft) -> str:
 
 
 DAY_S = 86_400.0
+AUTO_SYNC_S = 300.0  # background resync age for keyless live sources (balances, positions)
+AUTO_SYNC_PROVIDERS = frozenset({"solana", "phoenix", "jupiter", "polymarket", "evm", "bitcoin"})
 
 
 def equity_of(h: HoldingRow) -> float:
@@ -113,11 +116,13 @@ class PortfolioServiceImpl:
         self.yahoo = YahooPrices(http)
         self.coingecko = CoinGeckoPrices(http)
         self.jupiter = JupiterPrices(http)
-        self.prices = PriceBook([self.yahoo, self.coingecko, self.jupiter, MarketSharePrices(self._indexed_market),
-                                 PhoenixPrices()])
+        self.prices = PriceBook([self.yahoo, self.coingecko, self.jupiter,
+                                 MarketSharePrices(self._indexed_market, self._live_market),
+                                 PhoenixPrices(), JupiterBetPrices(http)])
         self.resolver = SymbolResolver(self.yahoo)
         self.logos = LogoResolver(http)
         self._logo_tasks: set[asyncio.Task] = set()
+        self._auto_syncing: set[str] = set()  # account ids with a background resync in flight
         self.sources: dict[str, PortfolioSource] = {
             "solana": SolanaWalletSource(self.settings, http, self.jupiter),
             "trading212": Trading212Source(http, self.yahoo),
@@ -145,6 +150,11 @@ class PortfolioServiceImpl:
         idx = self._market_index()
         get = getattr(idx, "get_cached", None)
         return get(market_id) if get else None
+
+    async def _live_market(self, market_id: str):
+        """The market with its live venue quote (index `get`: cached ~15 s, fetched by id when not indexed)."""
+        idx = self._market_index()
+        return await idx.get(market_id) if idx is not None and getattr(idx, "indexed_count", 0) else None
 
     async def _live_markets(self) -> list:
         """Markets already in the index; never triggers an ingest (the demo must load instantly)."""
@@ -199,8 +209,35 @@ class PortfolioServiceImpl:
     async def get_portfolio(self, session: str) -> Portfolio:
         accounts = self.db.accounts.list(session)
         holdings = self.db.holdings.list(session)
+        self._auto_sync(accounts)
         await asyncio.gather(self._reprice(holdings), self._fill_logos(holdings, persist=True))
         return self._build(accounts, holdings)
+
+    def _auto_sync(self, accounts: list[AccountRow]) -> None:
+        """Live sources read keylessly (wallets, Phoenix, Jupiter, Polymarket) resync in the background once their
+        last sync is AUTO_SYNC_S old, so balances and new or closed positions show up without a manual sync; prices
+        reprice on every read anyway. Never blocks the read; one resync per account at a time."""
+        now = datetime.now(UTC)
+        for acc in accounts:
+            if acc.is_demo or acc.provider not in AUTO_SYNC_PROVIDERS or acc.id in self._auto_syncing:
+                continue
+            last = _dt(acc.last_synced)
+            if last is not None and (now - last).total_seconds() < AUTO_SYNC_S:
+                continue
+            self._auto_syncing.add(acc.id)
+
+            async def run(a: AccountRow = acc) -> None:
+                try:
+                    await self._sync_row(a)
+                    await self._link_phoenix(a)
+                except Exception:
+                    log.info("background sync of %s failed", a.id, exc_info=True)
+                finally:
+                    self._auto_syncing.discard(a.id)
+
+            task = asyncio.create_task(run())
+            self._logo_tasks.add(task)
+            task.add_done_callback(self._logo_tasks.discard)
 
     async def _xstock_refs(self, items: list[tuple[str, str | None, str | None]]) -> dict[str, float]:
         """Share price of each xStock's underlying ({'NVDA': 182.1}), used to reject thin-pool Jupiter quotes."""

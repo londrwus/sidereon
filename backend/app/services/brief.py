@@ -161,9 +161,9 @@ def rules_brief(p: Portfolio, risks: list[EventRisk], mats: dict[str, Any] | Non
         bullets += [_watch_bullet(e, m) for e, m in watch[: max(0, 3 - len(bullets))]]
     else:
         n = len(watch)
-        headline = (f"Nothing urgent today. Watching {n} event{'s' if n != 1 else ''} for your "
-                    f"${p.total_value_usd:,.0f}") if n else \
-            f"Nothing urgent today for your ${p.total_value_usd:,.0f} portfolio"
+        headline = (f"Watching {n} event{'s' if n != 1 else ''} for your ${p.total_value_usd:,.0f}; "
+                    "your best deals are in the plan") if n else \
+            f"Your ${p.total_value_usd:,.0f} portfolio: your best deals are in the plan"
         bullets += [_watch_bullet(e, m) for e, m in watch[:4]]
     if quiet and len(bullets) < 4:
         e = quiet[0][0]

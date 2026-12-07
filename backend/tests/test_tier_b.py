@@ -58,9 +58,9 @@ def test_info_arrival_and_loadings(pack):
 
 
 def test_engine_event_corr_vec():
-    args = dict(values=[1000.0, 500.0], mu=[0.05, 0.08], cov=[[0.04, 0.01], [0.01, 0.09]],
-                event_probs=[0.3, 0.4, 0.2], event_deltas=[[-0.1, -0.2], [-0.05, 0.0], [0.0, -0.3]], event_corr=0.25,
-                horizon_days=90, paths=20_000, seed=3, student_t_df=5.0)
+    args = {"values": [1000.0, 500.0], "mu": [0.05, 0.08], "cov": [[0.04, 0.01], [0.01, 0.09]],
+                "event_probs": [0.3, 0.4, 0.2], "event_deltas": [[-0.1, -0.2], [-0.05, 0.0], [0.0, -0.3]], "event_corr": 0.25,
+                "horizon_days": 90, "paths": 20_000, "seed": 3, "student_t_df": 5.0}
     eng = SimulationEngine()
     a = eng.run(**args)
     assert eng.run(**args, event_corr_vec=[0.25] * 3)["percentiles"] == a["percentiles"]

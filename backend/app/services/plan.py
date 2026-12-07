@@ -1,7 +1,7 @@
 """Sidereon's plan (GET /api/plan): a few small, stacked steps that make the portfolio's bad case better.
 
-Proportionate by design: most days nothing clears the bar and the plan says so calmly ("Nothing urgent."). When
-something does, it is a stack of small steps (quant/03 sections 3.2, 4.3, 8), each judged on top of the ones before.
+Proportionate by design: only deals that clear the bar are shown, led by what they are worth ("3 deals: $1.2k better
+bad case, $85 more on average"); with none, the plan says the mix beats every deal today. The deals are a stack of steps (quant/03 sections 3.2, 4.3, 8), each judged on top of the ones before.
 
 Every number comes from the same Monte Carlo as /risk/simulate (Rust engine, 20k paths, the model's seed) on ONE set
 of engine inputs, so all runs share their random numbers and a before/after difference is the step's own effect:
@@ -223,18 +223,18 @@ def gain_why_line(expected: float, bad_delta: float) -> str:
 
 
 def plan_headline(n_steps: int, gain_usd: float, expected_usd: float | None = None, n_gain: int = 0) -> str:
-    """'Nothing urgent. Your plan is in good shape.' | '3 small steps, $1.2k better bad case' | with gain steps
-    '2 small steps, $85 more on average' (or both: '..., $1.2k better bad case, $85 more on average')."""
+    """Leads with what the deals are worth: 'Your mix beats every deal today.' | '3 deals: $1.2k better bad case' |
+    with gain steps '2 deals: $85 more on average' (or both: '...: $1.2k better bad case, $85 more on average')."""
     if n_steps <= 0:
-        return "Nothing urgent. Your plan is in good shape."
-    head = f"{n_steps} small step{'s' if n_steps > 1 else ''}"
+        return "Your mix beats every deal today."
+    head = f"{n_steps} deal{'s' if n_steps > 1 else ''}"
     better = f"{k_usd(max(gain_usd, 0.0))} better bad case"
     if n_gain <= 0 or expected_usd is None or expected_usd < 0.5:
-        return f"{head}, {better}"
+        return f"{head}: {better}"
     more = f"{k_usd(expected_usd)} more on average"
     if n_gain >= n_steps or gain_usd < 0.5:
-        return f"{head}, {more}"
-    return f"{head}, {better}, {more}"
+        return f"{head}: {more}"
+    return f"{head}: {better}, {more}"
 
 
 # ------------------------------------------------------------------------------------------------ gain hook

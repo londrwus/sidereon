@@ -20,6 +20,7 @@ import { usePortfolio } from './store/portfolio'
 import { useRisk } from './store/risk'
 import { useUi } from './store/ui'
 import { RouteTransition } from './motion/Route'
+import { useLivePortfolio } from './hooks/useLivePortfolio'
 import { EASE_CSS } from './motion/tokens'
 import './app.css'
 import './motion/motion.css'
@@ -273,6 +274,7 @@ function Screen({ children }: { children: ReactNode }) {
 }
 
 export default function AppRoot() {
+  useLivePortfolio()
   useEffect(() => {
     const html = document.documentElement
     html.classList.add('dark')

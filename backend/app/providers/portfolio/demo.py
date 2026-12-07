@@ -1,6 +1,6 @@
 """Demo portfolios: "maya" (~$128k, mixed, the default), "starter" (Sam, ~$1.2k crypto + a few shares), "stocks"
 (Lena, ~$100k long-term stocks and ETFs) and "predictions" (Kai, a Polymarket book + USDC). Priced live through the PriceBook when possible; the static prices below are
-the offline fallback (snapshot 2026-12-04) so the demo always renders."""
+the offline fallback (real prices, snapshot 2026-12-06) so the demo always renders."""
 
 from __future__ import annotations
 
@@ -66,10 +66,10 @@ def demo_accounts(markets: list[Market] | None = None, persona: str = "maya") ->
             "solana",
             None,
             [
-                _p("BTC", 0.43, "Bitcoin", "crypto", "cg:bitcoin", 52405.0, 1.66, f"{_CG}/1/large/bitcoin.png"),
-                _p("JUP", 2000, "Jupiter", "crypto", "cg:jupiter-exchange-solana", 0.228, 6.25),
+                _p("BTC", 0.43, "Bitcoin", "crypto", "cg:bitcoin", 46534.0, 4.98, f"{_CG}/1/large/bitcoin.png"),
+                _p("JUP", 2000, "Jupiter", "crypto", "cg:jupiter-exchange-solana", 0.2141, 14.49),
                 # xStock: a tokenized NVIDIA share held on Solana (prices/xstocks.py); can be trimmed via Jupiter
-                _p("NVDAx", 15, "NVIDIA xStock", "equity", "jup:Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", 134.91),
+                _p("NVDAx", 15, "NVIDIA xStock", "equity", "jup:Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", 138.81, -7.81),
             ],
         ),
         DemoAccount(
@@ -77,7 +77,7 @@ def demo_accounts(markets: list[Market] | None = None, persona: str = "maya") ->
             "solana",
             None,
             [
-                _p("SOL", 100, "Solana", "crypto", "cg:solana", 66.25, 3.84, f"{_CG}/4128/large/solana.png"),
+                _p("SOL", 100, "Solana", "crypto", "cg:solana", 61.95, 9.14, f"{_CG}/4128/large/solana.png"),
                 _p("USDC", 11500, "USD Coin", "stablecoin", "cg:usd-coin", 1.0, 0.0),
             ],
         ),
@@ -86,8 +86,8 @@ def demo_accounts(markets: list[Market] | None = None, persona: str = "maya") ->
             "trading212",
             None,
             [
-                _p("NVDA", 70, "NVIDIA Corporation", "equity", "yahoo:NVDA", 150.57, -0.76),
-                _p("TSLA", 25, "Tesla, Inc.", "equity", "yahoo:TSLA", 424.76, 0.04),
+                _p("NVDA", 70, "NVIDIA Corporation", "equity", "yahoo:NVDA", 138.81, -7.81),
+                _p("TSLA", 25, "Tesla, Inc.", "equity", "yahoo:TSLA", 410.65, -3.32),
             ],
         ),
         DemoAccount(
@@ -95,7 +95,7 @@ def demo_accounts(markets: list[Market] | None = None, persona: str = "maya") ->
             "ibkr",
             None,
             [
-                _p("VWRL", 300, "Vanguard FTSE All-World UCITS ETF", "etf", "yahoo:VWRL.L", 178.05, -0.49),
+                _p("VWRL", 300, "Vanguard FTSE All-World UCITS ETF", "etf", "yahoo:VWRL.L", 176.62, -1.19),
                 _p("USD", 12400, "US Dollar cash", "cash", "usd:1", 1.0, 0.0),
             ],
         ),
@@ -110,13 +110,13 @@ def starter_accounts() -> list[DemoAccount]:
     """Sam (~$1.2k): a first crypto wallet, one tokenized share and a fractional Tesla share."""
     return [
         DemoAccount("Phantom", "solana", None, [
-            _p("SOL", 6, "Solana", "crypto", "cg:solana", 66.25, 3.84, f"{_CG}/4128/large/solana.png"),
-            _p("JUP", 800, "Jupiter", "crypto", "cg:jupiter-exchange-solana", 0.228, 6.25),
-            _p("NVDAx", 2, "NVIDIA xStock", "equity", "jup:Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", 134.91),
+            _p("SOL", 6, "Solana", "crypto", "cg:solana", 61.95, 9.14, f"{_CG}/4128/large/solana.png"),
+            _p("JUP", 800, "Jupiter", "crypto", "cg:jupiter-exchange-solana", 0.2141, 14.49),
+            _p("NVDAx", 2, "NVIDIA xStock", "equity", "jup:Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", 138.81, -7.81),
             _p("USDC", 120, "USD Coin", "stablecoin", "cg:usd-coin", 1.0, 0.0),
         ]),
         DemoAccount("Trading 212", "trading212", None, [
-            _p("TSLA", 0.5, "Tesla, Inc.", "equity", "yahoo:TSLA", 424.76, 0.04),
+            _p("TSLA", 0.5, "Tesla, Inc.", "equity", "yahoo:TSLA", 410.65, -3.32),
         ]),
     ]
 
@@ -125,12 +125,12 @@ def stocks_accounts() -> list[DemoAccount]:
     """Lena (~$100k): a long-term stock and ETF portfolio at one broker, no crypto."""
     return [
         DemoAccount("IBKR", "ibkr", None, [
-            _p("VWRL", 200, "Vanguard FTSE All-World UCITS ETF", "etf", "yahoo:VWRL.L", 178.05, -0.49),
-            _p("AAPL", 60, "Apple Inc.", "equity", "yahoo:AAPL", 229.0, 0.3),
-            _p("MSFT", 30, "Microsoft Corporation", "equity", "yahoo:MSFT", 423.0, 0.2),
-            _p("NVDA", 80, "NVIDIA Corporation", "equity", "yahoo:NVDA", 150.57, -0.76),
-            _p("JPM", 40, "JPMorgan Chase & Co.", "equity", "yahoo:JPM", 240.0, 0.1),
-            _p("TLT", 100, "iShares 20+ Year Treasury Bond ETF", "etf", "yahoo:TLT", 90.0, 0.0),
+            _p("VWRL", 200, "Vanguard FTSE All-World UCITS ETF", "etf", "yahoo:VWRL.L", 176.62, -1.19),
+            _p("AAPL", 60, "Apple Inc.", "equity", "yahoo:AAPL", 345.87, -0.28),
+            _p("MSFT", 30, "Microsoft Corporation", "equity", "yahoo:MSFT", 450.0, -3.66),
+            _p("NVDA", 80, "NVIDIA Corporation", "equity", "yahoo:NVDA", 138.81, -7.81),
+            _p("JPM", 40, "JPMorgan Chase & Co.", "equity", "yahoo:JPM", 317.85, -0.95),
+            _p("TLT", 100, "iShares 20+ Year Treasury Bond ETF", "etf", "yahoo:TLT", 80.51, 0.8),
             _p("USD", 8000, "US Dollar cash", "cash", "usd:1", 1.0, 0.0),
         ]),
     ]

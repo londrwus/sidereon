@@ -264,7 +264,7 @@ class FakeForYou:
         from app.services.profile import build_profile
 
         p = build_profile(await self.portfolio.get_portfolio(session))
-        return ForYou(profile=p, headline="Nothing urgent for you today", upside=[], idle=[])
+        return ForYou(profile=p, headline="Your best deals today", upside=[], idle=[])
 
 
 class FakeContainer:

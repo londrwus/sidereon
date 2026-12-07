@@ -98,7 +98,8 @@ def position_draft(row: dict) -> PositionDraft | None:
         asset_class="prediction",
         price_usd=price,
         logo_url=ev.get("imageUrl") or None,
-        price_key=None,  # what the shares sell for on Jupiter (its bid), refreshed each sync; odds mids overstate it
+        # live: what the shares sell for on Jupiter now (its bid; odds mids overstate a holding) via JupiterBetPrices
+        price_key=f"jpm:{row['marketId']}:{'yes' if yes else 'no'}" if row.get("marketId") and not row.get("claimable") else None,
         market_id=market_id,
         entry_price=cost / shares if cost > 0 else None,
         opened_at=float(opened) if isinstance(opened, int | float) and opened > 0 else None,
@@ -182,3 +183,47 @@ async def _link_wallets(service: Any, session: str, addresses: list[str], source
         linked[addr] = acc
         out.append(acc.id)
     return out
+
+
+class JupiterBetPrices:
+    """Price provider for "jpm:<Jupiter market id>:<yes|no>" keys: the price one share sells for on Jupiter now
+    (`pricing.sellYesPriceUsd` / `sellNoPriceUsd`, micro-USD). Shares the process-wide Jupiter throttle; cached 20 s."""
+
+    scheme = "jpm"
+    TTL_S = 20
+
+    def __init__(self, http: httpx.AsyncClient | None = None) -> None:
+        self._http = http
+
+    async def _pricing(self, market_id: str) -> dict:
+        from app.core.cache import cached
+        from app.providers.markets.polymarket import jupiter_throttle
+
+        async def fetch() -> dict:
+            http = self._http or httpx.AsyncClient(timeout=10.0)
+            async with jupiter_throttle:
+                r = await http.get(f"{API}/markets/{market_id}", timeout=10.0)
+            r.raise_for_status()
+            return (r.json() or {}).get("pricing") or {}
+
+        return await cached(f"jpm:pricing:{market_id}", self.TTL_S, fetch)
+
+    async def quotes(self, ids: list[str]) -> dict:
+        from app.providers.prices.base import Quote
+
+        out: dict = {}
+        by_market: dict[str, list[str]] = {}
+        for ident in ids:
+            market_id, _, side = ident.rpartition(":")
+            if market_id and side in ("yes", "no"):
+                by_market.setdefault(market_id, []).append(ident)
+        results = await asyncio.gather(*(self._pricing(m) for m in by_market), return_exceptions=True)
+        for (market_id, idents), pricing in zip(by_market.items(), results):
+            if isinstance(pricing, BaseException):
+                log.info("jupiter pricing for %s failed: %s", market_id, pricing)
+                continue
+            for ident in idents:
+                px = _usd(pricing.get("sellYesPriceUsd" if ident.endswith(":yes") else "sellNoPriceUsd"))
+                if px is not None and 0 < px <= 1:
+                    out[ident] = Quote(price_usd=px)
+        return out

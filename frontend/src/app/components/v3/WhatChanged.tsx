@@ -1,6 +1,6 @@
 // "What changed" strip (v3:intel): one calm line under the Today header. Headline + up to 3 driver chips (painting or
 // logo, short label, +/- $ effect on the forecast). An odds driver with a news reason shows it on hover or tap, with
-// its source domains. Most days it reads "Nothing urgent".
+// its source domains. Most days it is one quiet line.
 import { memo, useState } from 'react'
 import { ArrowUpRightIcon, CheckCircleIcon, PulseIcon } from '@phosphor-icons/react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'

@@ -268,10 +268,10 @@ def test_protect_style_default_plan_has_no_gain_steps():
 
 
 def test_headline_copy():
-    assert plan_headline(0, 0.0, 50.0, 0) == "Nothing urgent. Your plan is in good shape."
-    assert plan_headline(2, 1200.0) == "2 small steps, $1.2k better bad case"
-    assert plan_headline(1, -40.0, 85.0, 1) == "1 small step, $85 more on average"
-    assert plan_headline(3, 1200.0, 85.0, 1) == "3 small steps, $1.2k better bad case, $85 more on average"
+    assert plan_headline(0, 0.0, 50.0, 0) == "Your mix beats every deal today."
+    assert plan_headline(2, 1200.0) == "2 deals: $1.2k better bad case"
+    assert plan_headline(1, -40.0, 85.0, 1) == "1 deal: $85 more on average"
+    assert plan_headline(3, 1200.0, 85.0, 1) == "3 deals: $1.2k better bad case, $85 more on average"
 
 
 def test_held_prediction_shares_shrink_the_bet():

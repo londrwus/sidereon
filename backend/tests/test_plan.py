@@ -69,7 +69,7 @@ def test_plan_steps_are_ranked_and_read_on_the_same_paths():
         assert s.stack_ce_gain_usd == stack_ce[k]
         assert stack_ce[k] - stack_ce[k - 1] == pytest.approx(s.marginal_ce_gain_usd, abs=0.02)
     assert p.ce_gain_usd == pytest.approx(stack_ce[-1], abs=0.02)
-    assert p.headline.startswith(f"{len(p.steps)} small step") and p.headline.endswith("better bad case")
+    assert p.headline.startswith(f"{len(p.steps)} deal") and p.headline.endswith("better bad case")
     assert p.with_plan.bad_case_usd > p.baseline.bad_case_usd
     assert p.gain_usd == pytest.approx(p.with_plan.bad_case_usd - p.baseline.bad_case_usd, abs=0.02)
     assert p.cost_usd == pytest.approx(sum(s.cost_usd for s in p.steps), abs=0.02)
@@ -166,7 +166,7 @@ def test_empty_plan_when_nothing_clears_the_bar(monkeypatch):
 
     monkeypatch.setattr(materiality, "STEP_CE_SHARE", 1.0)  # no step can be worth the whole portfolio
     p = run(PlanContainer().plan.plan("s"))
-    assert p.steps == [] and p.verdict == "fine" and p.headline == "Nothing urgent. Your plan is in good shape."
+    assert p.steps == [] and p.verdict == "fine" and p.headline == "Your mix beats every deal today."
     assert p.with_plan == p.baseline and p.gain_usd == 0 and p.cost_usd == 0
     assert len(p.stack) == 1 and p.stack[0].step_id is None and p.stack[0].bad_case_usd == p.baseline.bad_case_usd
 
@@ -186,7 +186,7 @@ def test_plan_without_holdings_is_empty():
     c = PlanContainer(portfolio=Portfolio(accounts=[], holdings=[], total_value_usd=0))
     p = run(c.plan.plan("s"))
     assert p.steps == [] and p.gain_usd == 0 and p.cost_usd == 0 and p.baseline.bad_case_usd == 0
-    assert p.verdict == "fine" and p.headline == "Nothing urgent. Your plan is in good shape."
+    assert p.verdict == "fine" and p.headline == "Your mix beats every deal today."
 
 
 def test_plan_is_cached_per_portfolio_horizon_and_coverage(monkeypatch):
