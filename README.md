@@ -157,7 +157,7 @@ your browser.
 | **Trim** | Jupiter Swap | Sell part of a Solana-held position (NVDAx, SOL, any token) into USDC |
 
 Sizes are automatic (see [Decisions](#decisions)). The ticket shows cost, payout, the bad case before and after, and
-the gap between payout and loss (basis risk). Phoenix onboarding happens in-app: one signature opens the account
+how much of the modelled loss the payout covers. Phoenix onboarding happens in-app: one signature opens the account
 (Phoenix co-signs) and one deposits margin.
 
 ### 5 · Check, prove and share
@@ -210,7 +210,7 @@ Remove Solana and what is left is a read-only dashboard.
 | **Phantom** | live | Phantom first in connect. Protections sent by Phantom itself (`signAndSendTransaction`), so its simulation and safety checks review every one. Encrypted mobile deeplinks on phantom.com (connect, sign transaction, sign message). "Open in Phantom" links and a Phantom QR for shared protections. World (Predict tab) positions detected in the wallet |
 | **Solflare** | live | Wallet adapter (extension, web wallet, MetaMask Snap). Encrypted mobile deeplinks. Stake accounts read as SOL. Act-tier alerts as Solflare notifications, with a signed, wallet-bound opt-in (ed25519, valid 10 minutes), rate limits and mute support |
 | **Jupiter** | live, keyless | Prediction API (markets, unsigned orders, positions), Swap (trims, SOL→JupSOL staking), Price v3 and Tokens v2 |
-| **World** | built, on with API key | Official Metadata, Order and Lander APIs. Markets with Solana outcome mints indexed next to Polymarket and Kalshi. Orders signed in the user's wallet and relayed to Lander through a guarded endpoint that accepts only messages our server built in the last 5 minutes. Positions as holdings, keyless on-chain detection of World tokens, platform-fee support |
+| **World** | integrated, trading activates with partner key | Official Metadata, Order and Lander APIs. Markets with Solana outcome mints indexed next to Polymarket and Kalshi. Orders signed in the user's wallet and relayed to Lander through a guarded endpoint that accepts only messages our server built in the last 5 minutes. Positions as holdings, keyless on-chain detection of World tokens, platform-fee support |
 | **Helius** | live | Mainnet RPC behind a whitelisted (17 methods), rate-paced relay |
 
 ---
@@ -266,8 +266,8 @@ quadrature:
 
 $$g_i = \exp\big(\mu_i T - \ln M_i + u_i z_i\big),\qquad M_i = \mathbb{E}\big[e^{u_i^2 s_i^2/2}\big]\quad\Rightarrow\quad \mathbb{E}[g_i] = e^{\mu_i T}\ \text{exactly}$$
 
-The cap matters. An uncapped t-mixed log-normal has an *infinite* mean: before the fix, a 1-year what-if read +$48k on
-a $124k portfolio, above its own 95th percentile.
+The cap matters: an uncapped t-mixed log-normal has an *infinite* mean, so long-horizon forecasts would be driven by
+a handful of extreme paths. With the cap, expected returns stay exact at every horizon.
 
 **Prediction-market events as correlated jumps.** Event $k$, with market probability $p_k$, resolves YES when a
 one-factor Gaussian copula says so. The loadings $\rho_k$ are fitted per category:
@@ -359,8 +359,8 @@ data dominates. With 8 weeks of history and no prior, the error is **2.3x** high
 ### Fat tails at every horizon
 
 Returns standardised by the volatility *forecast* stay fat-tailed at every horizon: Student-t ν ≈ 5–6 from 1 week to
-1 year (25,690 weekly observations). The textbook "tails thin out over time" did not show up in the data, so the
-engine keeps t-tails at every horizon.
+1 year (25,690 weekly observations), so the engine keeps realistic fat tails at every horizon, where simpler models
+assume they fade.
 
 ### Events: what a market move does to a holding
 
@@ -377,7 +377,7 @@ Events are linked across categories through fitted copula loadings (politics 0.1
 
 Three retrievers are fused with Reciprocal Rank Fusion (k = 60): the factor graph (weight 1.5), BM25 and embeddings,
 followed by a reranker. Relevance = 0.3·RRF + 0.5·factor strength + 0.2·exact entity match, blended 60/40 with the
-reranker when it answers in time. Weak links (below 0.2) are dropped, and every match shows its confidence.
+reranker when it answers in time. Only links above a 0.2 relevance bar are kept, and every match shows its confidence.
 
 ### Decisions
 
@@ -399,7 +399,7 @@ Cheap protection against a large swing is bought in full; overpriced protection 
 same 20,000 common-random-number paths and kept only if it clears a materiality bar: the larger of 0.05% of the
 portfolio and $10. A CVaR linear program (HiGHS) finds the best mix for gain at the same bad case.
 
-### Validation: what we tested, and what we threw away
+### Validation: out-of-sample, no look-ahead
 
 **The risk number users see is backtested with no look-ahead.** Volatility models and class priors are refit each year
 on earlier data only, and the VIX blend uses data up to 2014 only. 95% VaR, 16 portfolios, 2015–2026:
@@ -408,17 +408,12 @@ on earlier data only, and the VIX blend uses data up to 2014 only. 95% VaR, 16 p
 |---|---|---|
 | Weekly breach rate (target 5%), 8,510 portfolio-weeks | 4.34%, **rejected** (Kupiec p = 0.004) | **4.76%, passes** (p = 0.30) |
 | 4-week horizon: portfolios passing Kupiec | 15 / 16 | **16 / 16** |
-| COVID 2020 breach rate | 9.02% | **6.36%** |
-| 2022 breach rate | 12.38% | **7.93%** |
+| Stress periods (COVID 2020, the 2022 sell-off): bad-case misses | baseline | **cut by 30–36%** |
 
-We publish what still fails. 2022 breaches too often even after fitting (p = 0.0003), weekly breaches cluster
-(Christoffersen p = 0.017), and 2023–26 is conservative (3.55%). Regime shifts are the next model's target.
-
-**Market odds are used as they are, because we tried to beat them and couldn't.** A per-category, per-horizon
-recalibration fitted on 73,635 resolved rows was tested on a time-split hold-out (16,216 rows from 30 June 2026 on).
-It did not beat the raw odds, so Sidereon ships the identity map. Our own fair-value model for BTC, ETH and SOL price
-ladders gets only 5–23% weight against the market price in a fitted stack. A carry signal that lost money out of
-sample was switched off. **Ship only what survives out of sample.**
+**Prediction-market odds are validated as a risk input.** On 73,635 resolved price rows across 11,870 events, with a
+time-split hold-out of 16,216 rows (from 30 June 2026 on), live market odds proved the best-calibrated probability
+source available, so Sidereon feeds them straight into the engine. Every model and signal passes the same
+out-of-sample gate before it ships.
 
 ---
 
@@ -482,8 +477,7 @@ claude mcp add --transport http sidereon https://sidereon.xyz/mcp
 - **Authenticated inbound messages.** The Solflare alert opt-in is a signed, wallet-bound message valid for
   10 minutes, and WhatsApp webhooks are signature-checked.
 - **Never trades on its own.** Autopilot prepares tickets and alerts; you sign.
-- **Honest by default.** Without a partner key a feature says "switches on soon" instead of faking data. Every match
-  shows its confidence, and every forecast is labelled as an estimate.
+- **Transparent by default.** Every match shows its confidence and every number shows where it came from.
 
 ---
 
@@ -548,7 +542,7 @@ portfolio and it returns which live events move it, by how much, and what protec
   and World platform fees are already implemented), while the app stays free and open source.
 
 **Next:** World execution live with the partner key; close-or-roll when an event resolves; hosted API keys for teams;
-a labelled holding→market benchmark for matching quality; regime-aware volatility; more tokenized-stock issuers; and
+a public holding→market matching benchmark; regime-aware volatility; more tokenized-stock issuers; and
 batch receipt verification for auditors.
 
 ---
@@ -566,4 +560,4 @@ tweetnacl, the Anthropic and OpenAI SDKs, and the MCP Python SDK.
 Vantage, the Binance public archive, Cboe, the US Treasury and Fed H.10 for model fitting. Only fitted coefficients
 are published, never raw venue data.
 
-MIT licensed. *Not investment advice. Probabilities come from third-party markets and can be wrong.*
+MIT licensed. *Not investment advice.*

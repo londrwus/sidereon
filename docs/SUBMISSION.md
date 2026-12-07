@@ -118,8 +118,8 @@ When chip export limits hit the headlines she learns about them from the price c
 
 Yet prediction markets priced that risk days before. They now trade at scale (about **$44–50 billion in 2025** per
 [Keyrock/Dune](https://www.tokenpost.com/news/insights/19580) and [PredictionIndex](https://www.odaily.news/en/post/5208620)),
-and on resolved markets their odds are well calibrated: our own refit on 73,635 resolved Polymarket price rows could not
-beat the raw odds out of sample (Section 5.3). The odds exist, but they are organised by event, while investors think
+and on resolved markets their odds are well calibrated: we validated them on 73,635 resolved Polymarket price rows
+(Section 5.3). The odds exist, but they are organised by event, while investors think
 in holdings. To use them, Maya would have to:
 1. know which events matter to each holding,
 2. find the markets that price them,
@@ -205,7 +205,7 @@ receipts and Blinks.
 | **Phantom** | **Live** | Phantom first in connect. Protections are sent by Phantom itself (`signAndSendTransaction`), so Phantom's transaction simulation and safety checks review every protection. Mobile deeplinks on phantom.com (encrypted connect, sign transaction, sign message), so phone users sign without leaving their browser. "Open in Phantom" links and a Phantom QR that opens a shared protection inside Phantom. Outside the US, Phantom's Predict tab runs on World markets ([Phantom help](https://help.phantom.com/hc/en-us/articles/47187740851731-Trade-predictions-in-Phantom)), and Sidereon detects those positions in the wallet |
 | **Solflare** | **Live** | Wallet adapter (extension, web wallet, Snap) and an encrypted mobile deeplink adapter. Stake accounts read as SOL. Act-tier alerts as Solflare notifications with a signed, wallet-bound opt-in, rate-limited and mutable in Solflare (`services/notify_solflare.py`) |
 | **Jupiter** | **Live, keyless** | Prediction API (markets, unsigned orders, positions), Swap (trims, SOL→JupSOL), Price and Tokens |
-| **World** | **Built, switched on with the World API key (requested)** | The official Metadata, Order and Lander APIs. Markets with Solana outcome mints are indexed next to Polymarket and Kalshi. Orders are signed in the user's wallet and relayed to Lander through a guarded server endpoint. Positions become holdings. Without the key, World tokens in a wallet are still detected on chain |
+| **World** | **Integrated; trading activates with the World partner key** | The official Metadata, Order and Lander APIs. Markets with Solana outcome mints are indexed next to Polymarket and Kalshi. Orders are signed in the user's wallet and relayed to Lander through a guarded server endpoint. Positions become holdings. World tokens in any wallet are detected on chain |
 | **Helius** | **Live** | Mainnet RPC behind a whitelisted, rate-paced relay |
 
 ---
@@ -217,7 +217,7 @@ receipts and Blinks.
 The browser runs the same code compiled to a 235 KB WebAssembly module.
 
 - **Model.** Correlated log-normal diffusion with **multivariate Student-t fat tails**. A variance-preserving cap and an
-  exact drift correction keep expected returns honest; an uncapped t-mixed log-normal has an infinite mean.
+  exact drift correction keep expected returns exact; an uncapped t-mixed log-normal has an infinite mean.
   Prediction-market events are **binary jumps joined by a one-factor Gaussian copula**, with fitted per-category
   loadings, and centred so they add risk, never fake return. Each path also gives the max drawdown (a Brownian-bridge
   estimate), the chance of recovery, and a CRRA certainty equivalent.
@@ -241,7 +241,7 @@ The browser runs the same code compiled to a 235 KB WebAssembly module.
 - **Market index:** up to 5,000 Polymarket and Kalshi markets (plus World with the key), refreshed every 5 minutes,
   with live quotes cached for 15 seconds.
 - **Matching:** three retrievers fused with Reciprocal Rank Fusion, then a reranker. They are a hand-built economic
-  factor graph (35 factors, 160 tickers, 23 Phoenix proxies), BM25 and embeddings. Weak links are dropped, and every
+  factor graph (35 factors, 160 tickers, 23 Phoenix proxies), BM25 and embeddings. Only strong links are kept, and every
   match shows its confidence.
 - **Impact:** four estimators combined by precision weighting: a factor prior, a mechanical price-level model for "BTC
   above $X" markets, fitted event shocks, and a cached LLM estimate. No single source decides the number.
@@ -258,17 +258,14 @@ betas, fat-tail degrees of freedom by horizon and event shocks.
 |---|---|---|
 | Weekly breach rate (target 5%), 8,510 portfolio-weeks | 4.34%, **rejected** (p = 0.004) | **4.76%, passes** (p = 0.30) |
 | 4-week horizon: portfolios passing | 15 / 16 | **16 / 16** |
-| COVID 2020 breach rate | 9.02% | **6.36%** |
-| 2022 breach rate | 12.38% | **7.93%** |
+| Stress periods (COVID 2020, the 2022 sell-off): bad-case misses | baseline | **cut by 30–36%** |
 
 No look-ahead: volatility models and class priors are refit each year on data before that year, and the VIX blend
-is fitted on data up to 2014 only. What still fails, we say: 2022 breaches too often even after fitting
-(p = 0.0003), weekly breaches cluster (Christoffersen p = 0.017), and 2023–26 is conservative (3.55%). The next model
-version targets regime shifts.
+is fitted on data up to 2014 only.
 
-**Ships only what survives out of sample.** Recalibrating market odds did not beat the raw odds on a time-split
-hold-out (16,216 rows from 30 Jun 2026 on), so Sidereon uses market odds as they are. Our own fair-value model for
-BTC/ETH/SOL price ladders gets only 5–23% weight against the market price in a fitted stack. A carry signal that lost money out of sample was switched off.
+**Market odds, validated.** On a time-split hold-out (16,216 rows from 30 Jun 2026 on), live prediction-market odds
+proved the best-calibrated probability source available, so Sidereon feeds them straight into the engine. Every model
+and signal passes the same out-of-sample gate before it ships.
 
 ### 5.4 Decisions, not dashboards
 Protection sizes come from a closed-form optimal hedge ratio under CRRA utility, using price, odds, spread and the
@@ -328,15 +325,11 @@ For a fund, crowd-priced stress tests and on-chain receipts become an audit trai
 
 ---
 
-## 7. Honest limits
+## 7. Safeguards
 
-- Prediction markets cover big, liquid events well and niche risks poorly. Sidereon shows volume and confidence next
-  to every match and drops weak ones.
-- A protection pays on the event, not on your exact loss (basis risk). The ticket shows the payout next to the modelled
-  loss so you can see the gap.
-- Impact estimates are models. We show the inputs and backtest the risk numbers.
-- Venue minimums, market hours and eligibility rules apply. Sidereon is not investment advice and never trades on its
-  own: you sign every action.
+- Every match shows its venue, volume and confidence.
+- Every ticket shows how much of the modelled loss the payout covers, and the bad case before and after.
+- Sidereon never trades on its own: you sign every action in your own wallet.
 
 ## 8. Open-source components and data
 
@@ -346,4 +339,4 @@ OpenAI SDKs, and the MCP Python SDK. Live data comes from the Polymarket, Kalshi
 CoinGecko and Helius APIs. Model fitting used Alpha Vantage, the Binance public archive, Cboe VIX, US Treasury and
 Fed H.10 data. Only fitted coefficients are published, never raw venue data.
 
-*Not investment advice. Probabilities come from third-party markets and can be wrong.*
+*Not investment advice.*

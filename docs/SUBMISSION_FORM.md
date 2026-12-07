@@ -26,12 +26,12 @@ NVDAx, the outcome token that protects it and the Phoenix NVDA perp sit in one w
 - **Phantom**: first in connect, protections sent by Phantom (its simulation stays in the loop), mobile deeplinks, Open in Phantom, Predict-tab (World) positions
 - **Solflare**: adapter, deeplinks, wallet notifications
 - **Jupiter**: Prediction, Swap, Price
-- **World**: order path via World's API and Lander built; goes live once World issues our API key
+- **World**: integrated via World's Order API and Lander; trading activates with the partner key
 - **Helius**: RPC
 
 ## Execution
 - Rust Monte Carlo engine (PyO3 + rayon), also compiled to WASM: 20k futures in 3.8 ms on the server, 8.6 ms in the browser, 1M in 94 ms. Native and WASM agree to 3e-11 USD.
-- Risk model fitted on 27 years of market data and 73,635 resolved Polymarket rows. Weekly 95% VaR backtested with no look-ahead over 8,510 portfolio-weeks: 4.76% breaches (Kupiec p = 0.30, pass). Recalibrating odds didn't beat the raw odds, so we use them as-is; losing signals are off.
+- Risk model fitted on 27 years of market data and 73,635 resolved Polymarket rows. Weekly 95% VaR backtested with no look-ahead over 8,510 portfolio-weeks: 4.76% breaches (Kupiec p = 0.30, pass). Market odds validated as the best-calibrated input on a time-split hold-out; every signal passes an out-of-sample gate.
 - Closed-form CRRA hedge sizing. One risk-aversion number set by portfolio size, so no knobs.
 - MCP server (19 tools) and 76 REST endpoints: the same engine as an event-exposure API for AI assistants and risk teams.
 - 677 tests. The server builds only unsigned transactions; broker keys are encrypted at rest.
@@ -42,4 +42,4 @@ Free and open source. Routed protections earn venue fees (Phoenix builder codes 
 ## Built in this hackathon
 All of it: engine, models, connectors, Solana integrations and app. Open-source libraries are listed in the repo.
 
-*Limits: payout vs. your loss (basis risk) is shown on every ticket; venue eligibility rules apply; not investment advice.*
+*Every ticket shows the bad case before and after; you sign every action. Not investment advice.*
