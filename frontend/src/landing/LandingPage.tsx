@@ -43,7 +43,7 @@ export default function LandingPage() {
   const below = useBelowFold()
 
   useEffect(() => {
-    document.title = 'Sidereon — Know what’s coming for your book'
+    document.title = 'Sidereon — Know what’s coming for your money'
   }, [])
 
   return (

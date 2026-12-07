@@ -102,7 +102,7 @@ export const OddsChart = memo(function OddsChart({ data, compare, label = 'Yes',
             axisLine={false}
             width={40}
           />
-          {!spark && (
+          {(
             <Tooltip
               cursor={{ stroke: '#4A4844', strokeDasharray: '3 3' }}
               isAnimationActive={false}

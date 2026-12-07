@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { ArrowRightIcon, ArrowUpRightIcon, CaretRightIcon, InfoIcon, ShieldCheckIcon } from '@phosphor-icons/react'
@@ -72,17 +72,19 @@ function H2({ children, sub, right }: { children: ReactNode; sub?: ReactNode; ri
   )
 }
 
-function Tag({ children, gold }: { children: ReactNode; gold?: boolean }) {
-  return (
-    <span
-      className={cn(
-        'inline-flex h-[22px] items-center rounded-[5px] border px-2 font-mono text-[10px] tracking-[0.08em] whitespace-nowrap uppercase',
-        gold ? 'border-[#5A4128] bg-[#2A1E12]/60 text-gold-light' : 'border-[#2E2B28] bg-[#0E0D0C]/60 text-text-dim',
-      )}
-    >
-      {children}
-    </span>
+function Tag({ children, gold, href, title }: { children: ReactNode; gold?: boolean; href?: string; title?: string }) {
+  const cls = cn(
+    'inline-flex h-[22px] items-center rounded-[5px] border px-2 font-mono text-[10px] tracking-[0.08em] whitespace-nowrap uppercase',
+    gold ? 'border-[#5A4128] bg-[#2A1E12]/60 text-gold-light' : 'border-[#2E2B28] bg-[#0E0D0C]/60 text-text-dim',
   )
+  if (href)
+    return (
+      <a href={href} target="_blank" rel="noreferrer" title={title} className={cn(cls, 'gap-1 transition-colors hover:border-[#8A6A3F] hover:text-gold-light')}>
+        {children}
+        <ArrowUpRightIcon className="size-3" />
+      </a>
+    )
+  return <span className={cls}>{children}</span>
 }
 
 /** Selected-segment pill that slides between options (shared layout on one small element). */
@@ -94,7 +96,8 @@ const fmtSignedUsd = (v: number) => usd(v, { sign: true })
 
 // ------------------------------------------------------------------------------------------- odds chart
 
-function OddsPanel({ market, twin }: { market: Market; twin: Market | null }) {
+/** `side`: the outcome the page is looking at (outcome rows, ticket, this panel's toggle); NO plots 1 - P(YES) */
+function OddsPanel({ market, twin, side, onSide }: { market: Market; twin: Market | null; side: Side; onSide: (s: Side) => void }) {
   const [range, setRange] = useState<(typeof RANGES)[number]>(RANGES[2])
   const [data, setData] = useState<PricePoint[] | null>(null)
   const [twinData, setTwinData] = useState<PricePoint[] | null>(null)
@@ -121,49 +124,72 @@ function OddsPanel({ market, twin }: { market: Market; twin: Market | null }) {
       alive = false
     }
   }, [twin, range])
-  const first = data?.[0]?.p
-  const move = data?.length && first != null ? market.prob_yes - first : null
+  const flip = side === 'no'
+  const shown = useMemo(() => (data && flip ? data.map((pt) => ({ ...pt, p: 1 - pt.p })) : data), [data, flip])
+  const twinShown = useMemo(() => (twinData && flip ? twinData.map((pt) => ({ ...pt, p: 1 - pt.p })) : twinData), [twinData, flip])
+  const now = flip ? 1 - market.prob_yes : market.prob_yes
+  const first = shown?.[0]?.p
+  const move = shown?.length && first != null ? now - first : null
   return (
     <Panel className="p-5 md:p-6">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
           <h2 className="font-display text-[24px] leading-tight text-text-light">How the odds moved</h2>
           <span className="flex items-center gap-2 font-mono text-[11px] text-text-light">
-            <span className="h-0.5 w-3.5 rounded bg-gold-light" /> {VENUE_LABEL[market.venue]} {prob(market.prob_yes)}
+            <span className={cn('h-0.5 w-3.5 rounded', flip ? 'bg-down' : 'bg-gold-light')} /> {VENUE_LABEL[market.venue]} {side.toUpperCase()} {prob(now)}
           </span>
           {twin && (
             <span className="flex items-center gap-2 font-mono text-[11px] text-text-light">
-              <span className="h-0.5 w-3.5 rounded bg-[#8C8880]" /> {VENUE_LABEL[twin.venue]} {prob(twin.prob_yes)}
+              <span className="h-0.5 w-3.5 rounded bg-[#8C8880]" /> {VENUE_LABEL[twin.venue]} {side.toUpperCase()} {prob(flip ? 1 - twin.prob_yes : twin.prob_yes)}
             </span>
           )}
         </div>
-        <div className="flex gap-0.5 rounded-lg border border-[#2A2724] bg-[#121110] p-0.5" role="tablist">
-          {RANGES.map((r) => (
-            <button
-              key={r.k}
-              role="tab"
-              aria-selected={range.k === r.k}
-              onClick={() => setRange(r)}
-              className={cn('m-press relative h-7 rounded-md px-2.5 font-mono text-[10.5px] transition-colors duration-200', range.k === r.k ? 'text-text-light' : 'text-text-dim hover:text-text-light')}
-            >
-              {range.k === r.k && <SegPill id="md-range" dep={range.k} />}
-              <span className="relative">{r.k}</span>
-            </button>
-          ))}
+        <div className="flex items-center gap-2">
+          <div className="flex gap-0.5 rounded-lg border border-[#2A2724] bg-[#121110] p-0.5" role="tablist" aria-label="Outcome">
+            {(['yes', 'no'] as const).map((s) => (
+              <button
+                key={s}
+                role="tab"
+                aria-selected={side === s}
+                onClick={() => onSide(s)}
+                className={cn(
+                  'm-press h-7 rounded-md px-2.5 font-mono text-[10.5px] transition-colors duration-200',
+                  side === s ? (s === 'yes' ? 'bg-up/12 text-up' : 'bg-down/12 text-down') : 'text-text-dim hover:text-text-light',
+                )}
+              >
+                {s.toUpperCase()}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-0.5 rounded-lg border border-[#2A2724] bg-[#121110] p-0.5" role="tablist">
+            {RANGES.map((r) => (
+              <button
+                key={r.k}
+                role="tab"
+                aria-selected={range.k === r.k}
+                onClick={() => setRange(r)}
+                className={cn('m-press relative h-7 rounded-md px-2.5 font-mono text-[10.5px] transition-colors duration-200', range.k === r.k ? 'text-text-light' : 'text-text-dim hover:text-text-light')}
+              >
+                {range.k === r.k && <SegPill id="md-range" dep={range.k} />}
+                <span className="relative">{r.k}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
       {move != null && Math.abs(move) >= 0.005 && (
         <p key={range.k} className="m-fade-in mb-2 font-mono text-[11px] text-text-dim">
-          {prob(first)} → {prob(market.prob_yes)} <span className={deltaTone(move * 100)}>({deltaLabel(move * 100)})</span> over {range.k === 'ALL' ? 'its life' : range.k}
+          {side.toUpperCase()} {prob(first)} → {prob(now)} <span className={deltaTone(move * 100)}>({deltaLabel(move * 100)})</span> over {range.k === 'ALL' ? 'its life' : range.k}
         </p>
       )}
       {/* skeleton -> chart crossfade in one grid cell, then the line draws in (again on each range switch) */}
       <Reveal ready={data !== null} skeleton={<div className="h-[240px] rounded-lg bg-white/[0.03]" />}>
-        {data !== null && (
+        {shown !== null && (
           <OddsChart
-            data={data}
-            compare={twin && twinData ? { label: VENUE_LABEL[twin.venue], data: twinData } : null}
-            label={VENUE_LABEL[market.venue]}
+            data={shown}
+            compare={twin && twinShown ? { label: VENUE_LABEL[twin.venue], data: twinShown } : null}
+            label={`${VENUE_LABEL[market.venue]} ${side.toUpperCase()}`}
+            tone={flip ? 'down' : 'gold'}
             height={240}
             replayKey={range.k}
             drawDelay={0.1}
@@ -393,9 +419,10 @@ function TicketRow({ k, v, tone }: { k: string; v: ReactNode; tone?: 'up' | 'dow
   )
 }
 
-function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventRisk | null | undefined; initialSide: Side }) {
+/** `pick`: the side chosen outside the ticket (outcome rows, mobile buy bar, ?side=); a new object per click */
+function Ticket({ market: m, risk, pick, onSide }: { market: Market; risk: EventRisk | null | undefined; pick: { side: Side; n: number; trade?: boolean }; onSide?: (s: Side) => void }) {
   const [tab, setTab] = useState<'trade' | 'protect'>('trade')
-  const [side, setSide] = useState<Side>(initialSide)
+  const [side, setSide] = useState<Side>(pick.side)
   const [amount, setAmount] = useState('250')
   const [quote, setQuote] = useState<HedgeQuote | null>(null)
   const [quoteErr, setQuoteErr] = useState<string | null>(null)
@@ -406,7 +433,11 @@ function Ticket({ market: m, risk, initialSide }: { market: Market; risk: EventR
   const connectWallet = useConnectWallet()
   const signAndSend = useSignAndSend()
   const addHedge = useRisk((s) => s.addHedge)
-  useEffect(() => setSide(initialSide), [initialSide])
+  useEffect(() => {
+    setSide(pick.side)
+    if (pick.trade) setTab('trade')
+  }, [pick])
+  useEffect(() => onSide?.(side), [side, onSide])
   useEffect(() => setResult(null), [tab, side, m.id])
 
   const usdAmt = Math.max(0, Number(amount.replace(/[^0-9.]/g, '')) || 0)
@@ -736,12 +767,17 @@ export default function MarketDetail() {
   }, [raw])
   const [params] = useSearchParams()
   const urlSide: Side = params.get('side') === 'no' ? 'no' : 'yes'
+  const [pick, setPick] = useState<{ side: Side; n: number; trade?: boolean }>({ side: urlSide, n: 0 })
+  useEffect(() => setPick((p) => ({ side: urlSide, n: p.n })), [urlSide])
+  /** the side the page shows (chart, ticket): follows the ticket's own Yes / No buttons too */
   const [side, setSide] = useState<Side>(urlSide)
-  useEffect(() => setSide(urlSide), [urlSide])
+  /** the chart's toggle: pick the side in the ticket too, without scrolling */
+  const chooseSide = useCallback((s: Side) => setPick((p) => ({ side: s, n: p.n })), [])
   const ticketRef = useRef<HTMLDivElement>(null)
-  const jumpToTicket = (s: Side) => {
-    setSide(s)
-    ticketRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+  /** select a side in the ticket and bring it into view ('nearest': no jump when the sticky desktop ticket is visible) */
+  const jumpToTicket = (s: Side, block: ScrollLogicalPosition = 'start') => {
+    setPick((p) => ({ side: s, n: p.n + 1, trade: true }))
+    ticketRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block })
   }
   const [market, setMarket] = useState<Market | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -867,7 +903,6 @@ export default function MarketDetail() {
 
   const m = market
   const ends = endsLabel(m.end_date)
-  const venues = twin ? `${VENUE_LABEL[m.venue]} + ${VENUE_LABEL[twin.venue]}` : VENUE_LABEL[m.venue]
   const conf = m.confidence >= 0.8 ? 'high' : m.confidence >= 0.5 ? 'medium' : 'low'
   const outcomeRows = siblings.length > 0 && m.mutually_exclusive ? [m, ...siblings].sort((a, b) => b.prob_yes - a.prob_yes).slice(0, 6) : null
   // screen entrance (Pen "App motion v1", row 02): header -> chart + ticket -> panels, 40 ms steps. Plays when the
@@ -900,7 +935,12 @@ export default function MarketDetail() {
           <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap gap-1.5">
               {m.category && <Tag>{m.category === 'tech' ? 'Tech & AI' : m.category}</Tag>}
-              <Tag>{venues}</Tag>
+              {/* the original market on its venue (and its twin's, when the same question trades on both) */}
+              {[m, ...(twin ? [twin] : [])].map((x) => (
+                <Tag key={x.id} href={x.url} title={`Open this market on ${VENUE_LABEL[x.venue]}`}>
+                  {VENUE_LABEL[x.venue]}
+                </Tag>
+              ))}
               {ends && <Tag>Ends {ends}</Tag>}
               {m.solana?.tradable && <Tag gold>Tradable on Solana</Tag>}
             </div>
@@ -924,7 +964,7 @@ export default function MarketDetail() {
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_420px]">
         <div className="min-w-0 space-y-5">
           <motion.div {...enter(1)}>
-            <OddsPanel market={m} twin={twin} />
+            <OddsPanel market={m} twin={twin} side={side} onSide={chooseSide} />
           </motion.div>
 
           <motion.div {...enter(2)}>
@@ -950,7 +990,22 @@ export default function MarketDetail() {
                     </>
                   )
                   const cls = 'relative flex h-11 items-center justify-between gap-3 overflow-hidden rounded-lg border border-[#2A2724] px-4'
-                  return outcomeRows && o.id !== m.id ? (
+                  if (!outcomeRows) {
+                    // a yes/no market: each row picks that side in the ticket
+                    const s: Side = o.outcome_label === 'No' ? 'no' : 'yes'
+                    return (
+                      <button
+                        key={o.id}
+                        type="button"
+                        onClick={() => jumpToTicket(s, 'nearest')}
+                        title={`Buy ${s.toUpperCase()} at ${cents(o.prob_yes)}`}
+                        className={cn(cls, 'm-tint m-press w-full text-left transition-colors hover:border-[#4A3B2A]')}
+                      >
+                        {inner}
+                      </button>
+                    )
+                  }
+                  return o.id !== m.id ? (
                     <Link key={o.id} to={marketPath(o.id)} className={cn(cls, 'm-tint m-press')}>
                       {inner}
                     </Link>
@@ -989,7 +1044,7 @@ export default function MarketDetail() {
 
         <aside className="space-y-5 lg:sticky lg:top-20">
           <motion.div {...enter(1)} ref={ticketRef} className="scroll-mt-20">
-            <Ticket market={m} risk={risk} initialSide={side} />
+            <Ticket market={m} risk={risk} pick={pick} onSide={setSide} />
           </motion.div>
           <PerpAlternative market={m} risk={risk} />
           <Related items={relatedList} />

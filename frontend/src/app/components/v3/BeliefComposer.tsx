@@ -16,6 +16,8 @@ export interface BeliefChip {
   category?: string | null
   /** the outcome that hurts the portfolio: the first tap picks it */
   bad: 'yes' | 'no'
+  /** the full market question (hover) */
+  full?: string
 }
 
 export interface BeliefComposerProps {
@@ -77,7 +79,7 @@ function BeliefComposerImpl({ chips, value, onToggle, onAsk, busy, note, placeho
               type="button"
               aria-pressed={side != null}
               onClick={() => onToggle(c.market_id, next)}
-              title={side ? `Tap: ${next ? `switch to ${next.toUpperCase()}` : 'clear'}` : `Tap: what if ${c.bad.toUpperCase()}`}
+              title={`${c.full ? `${c.full}\n` : ''}${side ? `Tap: ${next ? `switch to ${next.toUpperCase()}` : 'clear'}` : `Tap: what if ${c.bad.toUpperCase()}`}`}
               className={cn(
                 'm-enter m-press flex h-9 shrink-0 items-center gap-2 rounded-full border py-1 pr-3 pl-1 transition-colors duration-[240ms]',
                 side ? 'border-[#8A6A3F] bg-[#241D16]' : 'border-[#2A2724] bg-[#141312] hover:border-[#3A3229]',

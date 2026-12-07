@@ -63,7 +63,7 @@ async def _warm_clients() -> None:
     """Build the SDK clients and services before the first request, then keep the LLM / embedding / rerank
     connections warm so a new search or belief does not pay a TLS handshake."""
     c = get_container()
-    for name in ("llm", "embedder", "reranker", "portfolio", "portfolio_history", "belief", "precompute"):
+    for name in ("llm", "embedder", "reranker", "portfolio", "portfolio_history", "belief", "whatif", "precompute"):
         try:
             getattr(c, name)
         except Exception:

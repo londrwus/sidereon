@@ -3,7 +3,7 @@
 // upside bet, the "boost"), the prediction book, idle money. "protect" has no UI here: Today puts the plan row first.
 import { memo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { TrendUpIcon } from '@phosphor-icons/react'
+import { ArrowUpRightIcon, TrendUpIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import type { Connection, Transaction, VersionedTransaction } from '@solana/web3.js'
 import { api, stakeTx } from '@/lib/api'
@@ -181,7 +181,10 @@ const UpsideCard = memo(function UpsideCard({ idea, onBoost, busy, className }: 
       </Link>
       <div className="flex flex-1 flex-col gap-3 px-4 pt-2.5 pb-4">
         <div className="min-w-0">
-          <h4 className="truncate font-display text-[18px] leading-tight text-text-light">{idea.short || shortQuestion(idea.question, 30)}</h4>
+          <Link to={marketPath(idea.market_id)} title={idea.question} className="group flex min-w-0 items-center gap-1.5 text-text-light transition-colors hover:text-gold-light">
+            <h4 className="truncate font-display text-[18px] leading-tight">{idea.short || shortQuestion(idea.question, 30)}</h4>
+            <ArrowUpRightIcon className="size-3.5 shrink-0 text-[#6B6862] transition-colors group-hover:text-gold-light" />
+          </Link>
           {idea.end_date && <div className="mt-1 truncate font-mono text-[10px] tracking-[0.08em] text-[#8C8880] uppercase">By {shortDate(idea.end_date)}</div>}
         </div>
         <div className="flex items-center justify-between gap-3">

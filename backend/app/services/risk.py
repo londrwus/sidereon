@@ -760,6 +760,13 @@ class RiskServiceImpl:
         out.sort(key=lambda r: r.swing_usd, reverse=True)
         return await self._settle(out[:10], session, a)
 
+    async def event_risk(self, session: str, market_id: str) -> EventRisk | None:
+        """EventRisk for any market (None: it moves none of the holdings), materiality settled like the shortlist."""
+        a, ev = await self.event_for_market(session, market_id)
+        if ev is None:
+            return None
+        return (await self._settle([self.builder.to_api(ev, a.total)], session, a))[0]
+
     async def event_for_market(self, session: str, market_id: str) -> tuple[PortfolioAnalysis, EventModel | None]:
         """The EventModel for any market (shortlisted or not), for hedging and beliefs."""
         a = await self.analysis(session)

@@ -38,7 +38,7 @@ export function Header() {
   useSolflareReturn()
   return (
     <header className="sticky top-0 z-40 border-b border-[#2A2724] bg-[#0E0D0C]">
-      <div className="flex h-14 items-center gap-8 px-4 sm:px-6">
+      <div className="mx-auto flex h-14 w-full max-w-[1440px] items-center gap-8 px-4 sm:px-6 lg:px-8">
         <Link to="/app" className="flex shrink-0 items-center text-[#F4F2EE]" aria-label="Sidereon home">
           <Logo size={22} markClassName="text-gold" className="text-[16.3px]" />
         </Link>
@@ -68,7 +68,7 @@ export function Header() {
           <DataSourceBadge className="mr-1 hidden xl:inline-flex" />
           <SearchButton />
           <BellPopover />
-          <WalletChip className="hidden sm:inline-flex md:hidden lg:inline-flex" />
+          <div className="hidden sm:flex md:hidden lg:flex"><WalletChip /></div>
           <AvatarMenu />
         </div>
       </div>

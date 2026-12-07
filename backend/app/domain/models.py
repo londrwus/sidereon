@@ -312,6 +312,22 @@ class BeliefResult(BaseModel):
     narrative: str
 
 
+class WhatIfRequest(BaseModel):
+    text: str
+
+
+class WhatIfMarket(BaseModel):
+    market: Market
+    side: Literal["yes", "no"]  # the outcome that is the user's world
+    relevance: float
+
+
+class WhatIfResult(BaseModel):
+    claim: str
+    markets: list[WhatIfMarket]
+    close: bool  # False: nothing tests the belief directly, these are only the closest markets
+
+
 class Attestation(BaseModel):
     snapshot_hash: str
     memo: str

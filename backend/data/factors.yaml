@@ -558,11 +558,36 @@ factors:
     mechanism_up: escalation threatens oil supply (Hormuz), lifting oil, gold and defence and hitting risk assets
     mechanism_down: a ceasefire lowers the oil risk premium and supports risk assets
 
+  nato_russia:
+    label: NATO-Russia war
+    up_meaning: Russian military action against NATO or EU members (a clash, an attack, an invasion)
+    keywords: [nato x russia, russia x nato]
+    regex: ['\bnato\b.*\brussia', '\brussia\w*\b.*\bnato\b',
+      '\brussia\w*\b.*\b(invade|invades|invasion|attacks?|military action|strikes?)\b.*\b(nato|eu country|eu member|european union|poland|lithuania|latvia|estonia|finland|romania|baltic\w*)\b']
+    require: ['\b(invade|invades|invasion|attacks?|military|clash\w*|war|strikes?|troops|action|article 5)\b']
+    narrow:  # a clash or "military action" can resolve YES on a limited incident (airspace, drones), not a war
+      - {regex: '\b(clash\w*|military action|drones?|airspace|incident|skirmish)\b', scale: 0.6}
+    up: [invade, invasion, attack, clash, war, military, strike, troops]
+    down: [peace, ceasefire, "de-escalat", talks, agreement]
+    default_polarity: 1
+    # sized above the 2022 invasion of Ukraine (STOXX 600 about -7%, oil +30%, gold +8%, defence +15-20%): a war
+    # between NATO and a nuclear power; below China-Taiwan, which also cuts the world's chip supply
+    exposures:
+      market: -0.10
+      crypto: -0.12
+      sectors: {europe_equity: -0.20, em_equity: -0.08, industrials: -0.04, consumer_disc: -0.04, defense: 0.15,
+        energy: 0.06, oil: 0.10, gold: 0.08, bonds_long: 0.03, crypto_equity: -0.18}
+    mechanism_up: a war between Russia and NATO would hit European and global stocks and crypto, and lift defence, oil and gold
+    mechanism_down: lower NATO-Russia tension removes a tail risk for European stocks
+
   russia_ukraine:
     label: Russia-Ukraine war
     up_meaning: escalation (no ceasefire)
     keywords: [russia, ukraine, putin, zelensky, zelenskyy, kremlin, nato, crimea, donbas, kyiv]
     require: ['\b(invade|invades|invasion|attacks?|escalat\w*|nuclear|mobiliz\w*|strikes?|offensive|capture|ceasefire|cease-fire|peace|truce|war|military|clash\w*|troops|sanctions?|deal|agreement|negotiat\w*|talks|territor\w*|annex\w*|drones?|missiles?|action)\b']
+    # Russia against NATO / EU members is nato_russia (a different, larger shock), not the Ukraine front
+    exclude: ['\bnato\b.*\b(clash\w*|war|attacks?|invade|invasion|military)\b', '\b(clash\w*|war|attacks?|invade|invasion|military)\b.*\bnato\b(?! membership)(?!.*\bukraine\b)',
+      '\b(invade|invades|invasion|attacks?|military action|strikes?)\b.*\b(eu country|eu member|european union|poland|lithuania|latvia|estonia|finland|romania|baltic\w*)\b']
     up: [invade, attack, escalat, nuclear, mobiliz, strike, offensive, capture]
     down: [ceasefire, "cease-fire", peace, deal, agreement, truce, negotiat, talks, "end the war", "war end"]
     default_polarity: 1

@@ -5,11 +5,12 @@
 import { memo, startTransition, useEffect, useMemo, useRef, useState } from 'react'
 import { useMatch, useNavigate, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react'
-import { ArrowRightIcon, ArrowUpRightIcon, CheckCircleIcon, InfoIcon, SlidersHorizontalIcon, StampIcon } from '@phosphor-icons/react'
+import { ArrowRightIcon, ArrowUpRightIcon, CheckCircleIcon, InfoIcon, MagnifyingGlassIcon, SlidersHorizontalIcon, StampIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
-import { num, prob, shortAddress, usd, VENUE_LABEL } from '@/lib/format'
+import { api } from '@/lib/api'
+import { num, pct, prob, shortAddress, usd, VENUE_LABEL } from '@/lib/format'
 import { explorerTx } from '@/lib/solana-lite'
-import type { EventRisk, HedgeQuote } from '@/lib/types'
+import type { EventRisk, HedgeQuote, Market } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useExecuteHedge, type HedgeExecution } from '../components/HedgeTicket'
 import { useNarrow } from '../components/kit'
@@ -48,6 +49,28 @@ const paysBack = (q: HedgeQuote) => {
 }
 /** chance the protection pays: the event's odds on the side it is bought on */
 const payProb = (e: EventRisk, q?: HedgeQuote | null) => (q?.side === 'no' ? 1 - e.market.prob_yes : e.market.prob_yes)
+
+/** Sidereon's call on one event, from the same materiality tiers as the rest of the app: cover it, watch it or skip it. */
+function advice(e: EventRisk, q?: HedgeQuote | null): { tier: 'act' | 'watch' | 'quiet'; title: string; text: string } {
+  const m = e.materiality
+  const bad = m?.bad_side ?? (e.portfolio_impact_yes_usd <= e.portfolio_impact_no_usd ? 'yes' : 'no')
+  const p = bad === 'yes' ? e.market.prob_yes : 1 - e.market.prob_yes
+  const loss = downside(e)
+  const share = m?.worst_share ? ` (${pct(m.worst_share, { digits: 1 })} of your portfolio)` : ''
+  const hit = `If it resolves ${bad.toUpperCase()} you would lose about ${usd(loss)}${share}`
+  const offer = q ? ` This cover costs ${usd(q.cost_usd)} and ${q.instrument === 'perp' ? 'offsets' : 'pays back'} ${usd(paysBack(q))} if it happens.` : ''
+  const tier = m?.tier ?? (loss > 0 ? 'watch' : 'quiet')
+  if (tier === 'act') return { tier, title: 'Worth covering', text: `${hit}, and markets give it ${prob(p)}.${offer}` }
+  if (tier === 'watch') {
+    const when = tierNote(m, e.market.prob_yes)
+    return {
+      tier,
+      title: 'Not urgent: watch it',
+      text: `${hit}, but markets give it only ${prob(p)}.${when ? ` ${when}.` : ''} Let Autopilot watch it and get the cover ready if the odds move; buy now only for peace of mind.`,
+    }
+  }
+  return { tier, title: 'No cover needed', text: `${hit}: small for your portfolio. Covering it would cost more than it is worth to you.` }
+}
 
 // ---------------------------------------------------------------------------------------------------- overview
 
@@ -145,7 +168,7 @@ function OptionCellBody({ q }: { q: HedgeQuote }) {
   )
 }
 
-const OptionRow = memo(function OptionRow({ e, q, selected, onSelect, i }: { e: EventRisk; q?: HedgeQuote | null; selected: boolean; onSelect: (id: string) => void; i: number }) {
+const OptionRow = memo(function OptionRow({ e, q, selected, onSelect, i, mine }: { e: EventRisk; q?: HedgeQuote | null; selected: boolean; onSelect: (id: string) => void; i: number; mine?: boolean }) {
   const placed = useRisk((s) => s.hedges.find((h) => h.market_id === e.market.id))
   return (
     <div
@@ -166,6 +189,7 @@ const OptionRow = memo(function OptionRow({ e, q, selected, onSelect, i }: { e: 
             {VENUE_LABEL[e.market.venue] ?? e.market.venue} · {prob(e.market.prob_yes)}
             {e.materiality?.tier === 'watch' && <span className="hidden text-[#C9AE84] lg:inline">· {tierNote(e.materiality, e.market.prob_yes)}</span>}
             {placed && <span className="m-fade-in ml-2 text-up">· {placed.signature ? 'protected' : 'planned'}</span>}
+            {mine && !placed && <span className="ml-1 text-gold-light">· your pick</span>}
           </div>
         </div>
       </div>
@@ -251,6 +275,7 @@ const Selected = memo(function Selected({ e, q }: { e: EventRisk; q?: HedgeQuote
           <SlidersHorizontalIcon /> <span className="hidden sm:inline">Fine-tune</span>
         </button>
       </div>
+      <Advice e={e} q={q} />
       <Reveal ready={!!q} skeleton={<Skel className="h-28" />}>
         {q && <ProtectionBars {...outcomesFromQuote(q)} />}
       </Reveal>
@@ -303,6 +328,103 @@ const Selected = memo(function Selected({ e, q }: { e: EventRisk; q?: HedgeQuote
     </Card>
   )
 })
+
+function Advice({ e, q }: { e: EventRisk; q?: HedgeQuote | null }) {
+  const a = advice(e, q)
+  return (
+    <div className={cn('flex gap-3 rounded-[10px] border p-3.5', a.tier === 'act' ? 'border-[#5A4128] bg-[#1C1813]' : 'border-[#2A2724] bg-[#121110]')}>
+      <TierBadge tier={a.tier} />
+      <div className="min-w-0 space-y-1">
+        <div className="text-[14px] font-medium text-text-light">Sidereon’s advice · {a.title}</div>
+        <p className="text-[13px] leading-relaxed text-[#C9C3B8]">{a.text}</p>
+      </div>
+    </div>
+  )
+}
+
+/** Protect against any market: venue search as you type, the smarter reader (Future's what-if) on Enter. */
+function FindMarket({ onPick, checking, note }: { onPick: (m: Market) => void; checking: string | null; note: string | null }) {
+  const [q, setQ] = useState('')
+  const [hits, setHits] = useState<Market[] | null>(null)
+  const [deep, setDeep] = useState(false)
+  useEffect(() => {
+    const t = q.trim()
+    if (t.length < 2) return
+    let alive = true
+    const id = setTimeout(() => {
+      api
+        .searchMarkets(t, 6)
+        .then((r) => alive && setHits(r))
+        .catch(() => alive && setHits([]))
+    }, 220)
+    return () => {
+      alive = false
+      clearTimeout(id)
+    }
+  }, [q])
+  const smart = async () => {
+    const t = q.trim()
+    if (!t || deep) return
+    setDeep(true)
+    try {
+      const r = await api.whatif(t)
+      setHits(r.markets.map((x) => x.market))
+    } catch {
+      /* keep the plain search results */
+    } finally {
+      setDeep(false)
+    }
+  }
+  return (
+    <div className="mt-2 flex flex-col gap-2 border-t border-[#24221F] pt-4">
+      <Label>Protect against any market</Label>
+      <form
+        className="flex h-11 items-center gap-2.5 rounded-[10px] border border-[#2A2724] bg-[#121110] pr-1.5 pl-3 transition-colors focus-within:border-[#4A3B2A]"
+        onSubmit={(ev) => {
+          ev.preventDefault()
+          void smart()
+        }}
+      >
+        <MagnifyingGlassIcon className="size-4 shrink-0 text-[#8C8880]" />
+        <input
+          value={q}
+          onChange={(ev) => setQ(ev.target.value)}
+          placeholder="Search a market or describe a risk · e.g. war in Europe, Fed cut, oil"
+          aria-label="Find a market to protect against"
+          maxLength={200}
+          className="h-full min-w-0 flex-1 bg-transparent text-[13.5px] text-text-light outline-none placeholder:text-[#6B6862]"
+        />
+        <button type="submit" className="btn btn-sm btn-secondary-dark shrink-0" disabled={!q.trim() || deep}>
+          {deep && <Spinner size={12} label="Finding" className="text-current" />} Find
+        </button>
+      </form>
+      {hits && q.trim().length >= 2 && (
+        <div className="m-fade-in flex flex-col gap-1">
+          {hits.length === 0 && !deep && <p className="px-1 py-2 text-[12.5px] text-[#8C8880]">No market by that name · press Enter to describe the risk instead</p>}
+          {hits.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => onPick(m)}
+              disabled={checking != null}
+              className="m-press flex items-center gap-3 rounded-[10px] border border-transparent px-2.5 py-2 text-left transition-colors hover:border-[#2E2B27] hover:bg-[#1A1918] disabled:opacity-60"
+            >
+              <MarketThumb market={m} size={32} rounded />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13.5px] text-text-light">{m.question}</div>
+                <div className="font-mono text-[10px] tracking-[0.06em] text-[#8C8880] uppercase">
+                  {VENUE_LABEL[m.venue] ?? m.venue} · {prob(m.prob_yes)}
+                </div>
+              </div>
+              {checking === m.id ? <Spinner size={14} label="Checking your exposure" /> : <span className="shrink-0 font-mono text-[10.5px] text-gold-light">CHECK</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      {note && <p className="m-fade-in px-1 text-[12.5px] text-[#C9C3B8]">{note}</p>}
+    </div>
+  )
+}
 
 // ---------------------------------------------------------------------------------------------------- right column
 
@@ -421,6 +543,10 @@ export default function Protect() {
   const [coverage, setCoverage] = useState<Coverage>('auto')
   const [quotes, setQuotes] = useState<Record<string, Record<string, HedgeQuote | null>>>({})
   const [selected, setSelected] = useState<string | null>(preset[0] ?? null)
+  /** markets the user found and checked (newest first): shown above the ranked risks */
+  const [custom, setCustom] = useState<EventRisk[]>([])
+  const [checking, setChecking] = useState<string | null>(null)
+  const [findNote, setFindNote] = useState<string | null>(null)
   const [pricing, setPricing] = useState(false)
   const seq = useRef(0)
 
@@ -445,9 +571,28 @@ export default function Protect() {
       .slice(0, 4)
   }, [events, symbol, preset])
 
-  const ids = ranked.map((e) => e.market.id).join('|')
+  const rows = useMemo(() => [...custom, ...ranked.filter((e) => !custom.some((c) => c.market.id === e.market.id))], [custom, ranked])
+  const pick = async (m: Market) => {
+    setChecking(m.id)
+    setFindNote(null)
+    try {
+      const r = await api.riskEvent(m.id)
+      if (!r || downside(r) <= 1) {
+        setFindNote(`“${shortQuestion(m.question, 60)}” barely moves your holdings either way · no cover needed`)
+        return
+      }
+      setCustom((c) => [r, ...c.filter((x) => x.market.id !== r.market.id)].slice(0, 4))
+      setSelected(r.market.id)
+    } catch {
+      setFindNote('Could not check that market right now · try again')
+    } finally {
+      setChecking(null)
+    }
+  }
+
+  const ids = rows.map((e) => e.market.id).join('|')
   useEffect(() => {
-    if (!ranked.length) return
+    if (!rows.length) return
     const key = String(coverage)
     const my = ++seq.current
     // one state write per batch, and only when something actually changed
@@ -458,7 +603,7 @@ export default function Protect() {
       })
     const hits: Record<string, HedgeQuote> = {}
     const missing: string[] = []
-    for (const e of ranked) {
+    for (const e of rows) {
       const q = peekBestQuote(e.market.id, cover(coverage))
       if (q) hits[e.market.id] = q
       else missing.push(e.market.id)
@@ -478,7 +623,7 @@ export default function Protect() {
   // Show the previous coverage's quotes until the new ones land; cached quotes paint on the first frame.
   const cur = quotes[String(coverage)] ?? {}
   const shown = (id: string) => (id in cur ? cur[id] : (peekBestQuote(id, cover(coverage)) ?? Object.values(quotes).find((m) => m[id])?.[id]))
-  const sel = ranked.find((e) => e.market.id === selected) ?? ranked[0]
+  const sel = rows.find((e) => e.market.id === selected) ?? rows[0]
   const selQ = sel ? shown(sel.market.id) : null
   const loadingEvents = (status === 'loading' || status === 'idle') && !events.length
   const reduceMotion = useReducedMotion()
@@ -545,10 +690,10 @@ export default function Protect() {
                         <Skel key={i} className="h-16" />
                       ))}
                     </div>
-                  ) : ranked.length ? (
+                  ) : rows.length ? (
                     <div className={cn('flex flex-col gap-1 transition-opacity duration-[240ms]', pricing && 'opacity-90')}>
-                      {ranked.map((e, i) => (
-                        <OptionRow key={e.market.id} e={e} q={shown(e.market.id)} selected={sel?.market.id === e.market.id} onSelect={setSelected} i={i} />
+                      {rows.map((e, i) => (
+                        <OptionRow key={e.market.id} e={e} q={shown(e.market.id)} selected={sel?.market.id === e.market.id} onSelect={setSelected} i={i} mine={custom.some((c) => c.market.id === e.market.id)} />
                       ))}
                     </div>
                   ) : (
@@ -560,6 +705,7 @@ export default function Protect() {
                       </div>
                     </div>
                   )}
+                  {!loadingEvents && <FindMarket onPick={(m) => void pick(m)} checking={checking} note={findNote} />}
                 </Card>
                 {sel && <Selected key={sel.market.id} e={sel} q={selQ} />}
                 {sel && selQ && (

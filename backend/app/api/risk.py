@@ -24,6 +24,13 @@ async def risk_events(session: SessionDep, c: ContainerDep, limit: Annotated[int
     return await c.risk.event_risks(session, limit)
 
 
+@router.get("/risk/event", response_model=EventRisk | None)
+async def risk_event(session: SessionDep, c: ContainerDep, market_id: Annotated[str, Query(min_length=3, max_length=200)]):
+    """What any market (shortlisted or not) does to this portfolio: Protect's "find any market". null when it moves
+    none of the holdings."""
+    return await c.risk.event_risk(session, market_id)
+
+
 @router.get("/holdings/{symbol}/events", response_model=list[EventRisk])
 async def holding_events(symbol: str, session: SessionDep, c: ContainerDep):
     return await c.risk.holding_events(session, symbol)

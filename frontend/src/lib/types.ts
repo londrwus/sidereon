@@ -130,6 +130,8 @@ export interface Materiality {
   watch_level: number | null
   /** short reason, <= 8 words */
   note: string
+  /** the outcome that hurts the portfolio */
+  bad_side?: 'yes' | 'no'
 }
 
 export interface SimulationRequest {
@@ -322,6 +324,14 @@ export interface BeliefResult {
   ev_per_dollar: number
   kelly_stake_usd: number
   narrative: string
+}
+
+/** POST /api/ask/whatif (Future): the closest live markets for free text and the outcome of each that is the user's world. */
+export interface WhatIfResult {
+  claim: string
+  markets: { market: Market; side: 'yes' | 'no'; relevance: number }[]
+  /** false: nothing tests the belief directly, these are only the closest markets */
+  close: boolean
 }
 
 export interface Attestation {

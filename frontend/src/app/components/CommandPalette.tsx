@@ -120,7 +120,8 @@ export function CommandPalette() {
       // after the dialog's first paint instead of forcing style and layout inside the opening frame.
       modal={false}
       onOpenAutoFocus={focusAfterPaint}
-      title="Search Sidereon" description="Search markets, tickers and events, jump to a page or ask a question" className="m-pop origin-top border-[#2A2724] bg-[#161514] sm:max-w-xl">
+      title="Search Sidereon" description="Search markets, tickers and events, jump to a page or ask a question" className="m-pop top-[12vh] origin-top border-[#2A2724] bg-[#161514] sm:max-w-xl"
+      overlayClassName="bg-black/60 backdrop-blur-md">
       <Command className="bg-[#161514]">
         <CommandInput placeholder="Search markets, tickers, events…" value={q} onValueChange={setQ} />
         <CommandList className="max-h-[460px]">

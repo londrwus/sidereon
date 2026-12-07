@@ -4,7 +4,7 @@ import { PillLink } from '../components/primitives'
 import { HeroVisual } from './HeroVisual'
 import './sections.css'
 
-const HEADLINE = 'Know what’s coming\nfor your book.'
+const HEADLINE = 'Know what’s coming\nfor your money.'
 
 /**
  * Headline that rises word by word (0.6em, 55ms stagger). Runs as a CSS animation from the first paint, so it does not

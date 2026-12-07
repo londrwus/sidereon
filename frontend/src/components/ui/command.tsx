@@ -37,6 +37,7 @@ function CommandDialog({
   description = "Search for a command to run...",
   children,
   className,
+  overlayClassName,
   showCloseButton = false,
   modal = true,
   onOpenAutoFocus,
@@ -45,6 +46,7 @@ function CommandDialog({
   title?: string
   description?: string
   className?: string
+  overlayClassName?: string
   showCloseButton?: boolean
   onOpenAutoFocus?: (e: Event) => void
 }) {
@@ -63,7 +65,7 @@ function CommandDialog({
             aria-hidden
             data-slot="dialog-overlay"
             data-state={props.open ? "open" : "closed"}
-            className="fixed inset-0 isolate z-50 bg-black/40 duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
+            className={cn("fixed inset-0 isolate z-50 bg-black/40 duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0", overlayClassName)}
           />
         </DialogPortal>
       )}

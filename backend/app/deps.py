@@ -60,6 +60,10 @@ class Container:
         return _load("app.services.belief:BeliefServiceImpl")(self)
 
     @cached_property
+    def whatif(self) -> Any:
+        return _load("app.services.whatif:WhatIfReader")(self)
+
+    @cached_property
     def attest(self) -> I.AttestService:
         return _load("app.services.attest:AttestServiceImpl")(self)
 

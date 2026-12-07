@@ -2,12 +2,10 @@
 // (components/portfolio, shared with Today, nothing duplicated). Title + total; holdings (wide) | allocation and
 // accounts; your bets + idle money; best mix for gain. All reads are the cached stores: a revisit makes no request.
 import { useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { pct, relativeTime, usd } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { BigMoney, EmptyState, GhostButton } from '../components/kit'
 import { Skeleton } from '../components/v2/Skeleton'
-import { AccountsStack } from '../components/v3/AccountsStack'
 import { BestMixCard } from '../components/v3/BestMix'
 import { AccountsCard } from '../components/portfolio/Accounts'
 import { Allocation } from '../components/portfolio/Allocation'
@@ -25,7 +23,6 @@ export default function Portfolio() {
   const eventsStatus = useRisk((s) => s.eventsStatus)
   const loadEvents = useRisk((s) => s.loadEvents)
   const key = usePortfolioKey()
-  const navigate = useNavigate()
   const md = useMd()
   const firstVisit = useFirstVisit('portfolio-total')
 
@@ -59,21 +56,11 @@ export default function Portfolio() {
           </Eyebrow>
           <h1 className="font-display text-[30px] leading-[1.05] text-text-light md:text-[36px]">Your portfolio</h1>
         </div>
-        <div className={cn('flex items-end gap-6', !md && 'w-full justify-between')}>
-          <div className={cn('flex flex-col gap-1', md ? 'items-end' : 'items-start')}>
-            <BigMoney value={p.total_value_usd} animateIn={firstVisit} className="text-[38px] md:text-[44px]" decimalsClassName="text-[#5E5A54]" />
-            <Signed v={p.change_24h_usd} className="font-mono text-[12.5px]">
-              {usd(p.change_24h_usd, { sign: true, cents: true })} ({pct(p.change_24h_pct / 100, { sign: true, digits: 2 })}) today
-            </Signed>
-          </div>
-          {md && (
-            <div className="mb-1 flex items-center gap-4 border-l border-[#2A2724] pl-6">
-              <AccountsStack accounts={p.accounts} />
-              <button onClick={() => navigate('/app/connect')} className="btn btn-md btn-secondary m-press">
-                + Add account
-              </button>
-            </div>
-          )}
+        <div className={cn('flex flex-col gap-1', md ? 'items-end' : 'w-full items-start')}>
+          <BigMoney value={p.total_value_usd} animateIn={firstVisit} className="text-[38px] md:text-[44px]" decimalsClassName="text-[#5E5A54]" />
+          <Signed v={p.change_24h_usd} className="font-mono text-[12.5px]">
+            {usd(p.change_24h_usd, { sign: true, cents: true })} ({pct(p.change_24h_pct / 100, { sign: true, digits: 2 })}) today
+          </Signed>
         </div>
       </StaggerItem>
 

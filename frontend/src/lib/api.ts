@@ -8,6 +8,7 @@ import type {
   Attestation,
   BeliefRequest,
   BeliefResult,
+  WhatIfResult,
   Brief,
   ChatEvent,
   ChatMessage,
@@ -332,6 +333,10 @@ export const api = {
       (m) => m.history(id, current),
     ),
 
+  /** GET /api/risk/event: what any market does to the portfolio (null: it moves none of the holdings). */
+  riskEvent: (marketId: string) =>
+    run('risk', () => http<EventRisk | null>('GET', '/risk/event', { query: { market_id: marketId }, timeout: 30000 }), (m) => m.riskEvent(marketId)),
+
   riskEvents: (limit = 12) =>
     run('risk', () => http<EventRisk[]>('GET', '/risk/events', { query: { limit }, timeout: 30000 }), (m) => m.riskEvents(limit)),
 
@@ -366,6 +371,10 @@ export const api = {
 
   belief: (req: BeliefRequest) =>
     run('ask', () => http<BeliefResult>('POST', '/ask/belief', { body: req, timeout: 30000 }), (m) => m.belief(req)),
+
+  /** Future's "what if": fast (no bet sizing), always the closest markets, each with the side that is the user's world. */
+  whatif: (text: string) =>
+    run('whatif', () => http<WhatIfResult>('POST', '/ask/whatif', { body: { text }, timeout: 15000 }), (m) => m.whatif(text)),
 
   attest: (wallet?: string) => run('attest', () => http<Attestation>('POST', '/attest', { body: { wallet } }), (m) => m.attest(wallet)),
 

@@ -374,6 +374,23 @@ function eventTitle(q: string, max = 24): string {
 
 const pinOf = (m: Market) => ({ image: m.image ?? categoryArt(m.category, 'md'), category: m.category ?? null })
 
+/** One outcome of a multi-outcome event ("Largest energy source in 2030?: Oil") keeps its outcome when shortened. */
+function marketTitle(m: Pick<Market, 'question' | 'event_title' | 'outcome_label'>, max = 24): string {
+  const out = m.outcome_label?.trim()
+  if (!m.event_title || !out || /^(yes|no)$/i.test(out)) return eventTitle(m.question, max)
+  if (out.length >= max - 6) return eventTitle(out, max)
+  // "What will be the largest source…" -> "Largest source…": the room goes to the words that say what it is
+  const lead = m.event_title.replace(/^(what|which|who|how many|how much|when|where)\s+(will|is|are|was|were|does|do)\s+(be\s+)?(the\s+)?/i, '')
+  const head = lead.charAt(0).toUpperCase() + lead.slice(1)
+  return `${eventTitle(head, max + 6 - out.length - 2)}: ${out}`
+}
+
+/** The full question as the venue words it ("event: outcome" for multi-outcome markets). */
+const fullQuestion = (m: Pick<Market, 'question' | 'event_title' | 'outcome_label'>) =>
+  m.event_title && m.outcome_label && !/^(yes|no)$/i.test(m.outcome_label) && !m.question.includes(m.outcome_label)
+    ? `${m.event_title}: ${m.outcome_label}`
+    : m.question
+
 export default function Future() {
   const gate = usePortfolioGate()
   const events = useRisk((s) => s.events)
@@ -394,6 +411,8 @@ export default function Future() {
   /** the event the "In that world" card follows: the last one the user picked */
   const [focus, setFocus] = useState<string | null>(null)
   const [named, setNamed] = useState<Named | null>(null)
+  /** markets the typed "what if" was read as (best first), offered as chips with the user's side preselected */
+  const [found, setFound] = useState<{ market: Market; side: 'yes' | 'no' }[]>([])
   const [asking, setAsking] = useState(false)
   const [note, setNote] = useState<string | null>(null)
 
@@ -427,7 +446,8 @@ export default function Future() {
   const fc = useForecast({ horizons: horizonsFor(horizon), overrides: active ? scenario : undefined, marketId: extra, enabled: gate.ready })
   const start = fc.start ?? gate.portfolio?.total_value_usd ?? null
   const local = fc.source === 'wasm' || fc.source === 'browser'
-  const busy = !local && fc.pending
+  // also while a typed belief is read, or a market outside the cached model loads (its numbers are not in yet)
+  const busy = fc.pending || asking
 
   // Keep the store (risk receipt, Today's numbers) on what this screen shows.
   useEffect(() => {
@@ -439,13 +459,16 @@ export default function Future() {
   const chips = useMemo((): BeliefChip[] => {
     const top = [...pins].sort((a, b) => Math.abs(b.impact_usd) - Math.abs(a.impact_usd)).slice(0, 5)
     const list: BeliefChip[] = top.map((p) => ({ market_id: p.market_id, title: eventTitle(p.title), image: p.image, category: p.category, bad: p.side }))
+    // what the typed belief was read as: first, the user's own side preselected (a portfolio risk chip it repeats moves up)
+    const typed = found.map((f): BeliefChip => ({ market_id: f.market.id, title: marketTitle(f.market), full: fullQuestion(f.market), ...pinOf(f.market), bad: f.side }))
+    if (typed.length) return [...typed, ...list.filter((c) => !typed.some((t) => t.market_id === c.market_id))].slice(0, 8)
     if (named && !list.some((c) => c.market_id === named.market.id)) {
       const e = byId.get(named.market.id)
       const bad = e ? (e.portfolio_impact_yes_usd <= e.portfolio_impact_no_usd ? 'yes' : 'no') : (named.impact ?? -1) < 0 ? 'yes' : 'no'
-      list.unshift({ market_id: named.market.id, title: eventTitle(named.market.question), ...pinOf(named.market), bad })
+      list.unshift({ market_id: named.market.id, title: marketTitle(named.market), full: fullQuestion(named.market), ...pinOf(named.market), bad })
     }
     return list
-  }, [pins, named, byId])
+  }, [pins, named, byId, found])
 
   const toggle = useCallback(
     (id: string, next: 'yes' | 'no' | null) => {
@@ -456,29 +479,32 @@ export default function Future() {
     [setScenario],
   )
 
-  const ask = useCallback(
-    async (text: string) => {
-      setAsking(true)
-      setNote(null)
-      try {
-        const r = await api.belief({ text })
-        const top = r.markets[0]?.market
-        if (!top) {
-          setNote('No live market prices this · try other words')
-          return
-        }
-        setNamed({ market: top, impact: r.portfolio_impact_usd, hits: r.holdings_affected })
-        useRisk.setState({ scenario: { [top.id]: r.direction === 'yes' ? 1 : 0 } })
-        setFocus(top.id)
-        setNote(`Read as · ${shortQuestion(top.question, 36)} · ${r.direction.toUpperCase()} · market ${prob(top.prob_yes)}`)
-      } catch {
-        setNote('Could not read that · tap an event instead')
-      } finally {
-        setAsking(false)
+  const ask = useCallback(async (text: string) => {
+    setAsking(true)
+    setNote(null)
+    try {
+      const r = await api.whatif(text)
+      const top = r.markets[0]
+      if (!top) {
+        setNote('No live market is close to that · try naming a country, company, asset or date')
+        return
       }
-    },
-    [],
-  )
+      setFound(r.markets.slice(0, 4).map((x) => ({ market: x.market, side: x.side })))
+      if (!r.close) {
+        setNote('No market tests that directly · the closest ones are first below · tap one')
+        return
+      }
+      setNamed({ market: top.market })
+      useRisk.setState({ scenario: { [top.market.id]: top.side === 'yes' ? 1 : 0 } })
+      setFocus(top.market.id)
+      const more = r.markets.length - 1
+      setNote(`Read as · ${shortQuestion(top.market.question, 40)} · ${top.side.toUpperCase()} · market ${prob(top.market.prob_yes)}${more > 0 ? ` · ${more} more below` : ''}`)
+    } catch {
+      setNote('Could not read that · try again or tap an event')
+    } finally {
+      setAsking(false)
+    }
+  }, [])
 
   // The world the right card shows: the focused belief, any belief, or (none set) the biggest risk's bad outcome.
   const world = useMemo(() => {
@@ -487,19 +513,23 @@ export default function Future() {
     if (id) {
       const side: 'yes' | 'no' = scenario[id] >= 0.5 ? 'yes' : 'no'
       const e = byId.get(id)
-      const m = e?.market ?? (named?.market.id === id ? named.market : null)
+      const m = e?.market ?? (named?.market.id === id ? named.market : found.find((f) => f.market.id === id)?.market ?? null)
       if (!m) return null
-      return { market_id: id, title: eventTitle(m.question, 30), ...pinOf(m), side, e, chosen: true }
+      return { market_id: id, title: marketTitle(m, 30), question: fullQuestion(m), ...pinOf(m), side, e, chosen: true }
     }
     const worst = [...events].sort((a, b) => downside(b) - downside(a))[0]
     if (!worst || downside(worst) <= 0) return null
     const side: 'yes' | 'no' = worst.portfolio_impact_yes_usd <= worst.portfolio_impact_no_usd ? 'yes' : 'no'
-    return { market_id: worst.market.id, title: eventTitle(worst.market.question, 30), ...pinOf(worst.market), side, e: worst, chosen: false }
-  }, [scenario, focus, byId, named, events])
+    return { market_id: worst.market.id, title: marketTitle(worst.market, 30), question: fullQuestion(worst.market), ...pinOf(worst.market), side, e: worst, chosen: false }
+  }, [scenario, focus, byId, named, found, events])
 
   // That world at the screen's horizon (WASM, same model): its bad case, without and with the cover.
   const worldOverrides = useMemo(() => (world ? { [world.market_id]: world.side === 'yes' ? 1 : 0 } : undefined), [world])
   const ws = useWhatIf({ horizon, overrides: worldOverrides, marketId: world?.market_id, enabled: gate.ready && !!world })
+  // a market outside the cached model: the extended model is still loading (its $0 is not an answer), or it failed
+  const ownNumbers = !!world && (!!world.e || (named?.market.id === world.market_id && !!named.hits))
+  const worldLoading = asking || (!!world && !ownNumbers && (ws.pending || !ws.sim || !ws.base))
+  const worldUnknown = !worldLoading && !!world && !ownNumbers && !ws.covered
 
   const pk = usePortfolioKey()
   const worldModel = useEngine((st) => {
@@ -599,7 +629,7 @@ export default function Future() {
                 </div>
               )}
               {active && (
-                <button className="m-fade-in self-start font-mono text-[10.5px] tracking-[0.08em] text-[#8C8880] transition-colors hover:text-text-light" onClick={() => (useRisk.setState({ scenario: {} }), setFocus(null), setNote(null))}>
+                <button className="m-fade-in self-start font-mono text-[10.5px] tracking-[0.08em] text-[#8C8880] transition-colors hover:text-text-light" onClick={() => (useRisk.setState({ scenario: {} }), setFocus(null), setNote(null), setFound([]))}>
                   RESET TO TODAY’S ODDS
                 </button>
               )}
@@ -608,13 +638,15 @@ export default function Future() {
             <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_420px]">
               <ConeCard horizon={horizon} base={fc.base} what={active ? fc.what : null} start={start} events={pins} beliefTitle={beliefTitle} onEvent={onPin} />
               <InThatWorld
-                world={world}
+                world={asking ? null : world}
                 impact={impact}
                 start={start ?? 0}
                 hits={hits}
                 cover={coverNow}
                 bad={bad}
                 chosen={world?.chosen}
+                loading={worldLoading}
+                unknown={worldUnknown}
                 onProtect={world ? () => openHedge(world.market_id) : undefined}
               />
             </div>

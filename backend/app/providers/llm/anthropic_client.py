@@ -143,6 +143,30 @@ class AnthropicLLM:
             return None
         return msg
 
+    async def complete_json_fast(self, system: str, user: str, max_tokens: int = 400) -> dict | list | None:
+        """Short extraction / classification on the hot path: no thinking, low effort (~0.5-1 s instead of 5-10 s)."""
+        if self._client is None:
+            return None
+        sys = system.rstrip() + "\n\nRespond with a single valid JSON value only. No prose, no markdown fences."
+        try:
+            msg = await self._client.messages.create(
+                model=self.model,
+                max_tokens=max_tokens,
+                system=cached_system(sys),
+                thinking={"type": "disabled"},
+                output_config={"effort": "low"},
+                messages=[{"role": "user", "content": user}],
+            )
+        except anthropic.APIStatusError as exc:
+            log.warning("anthropic fast API error %s: %s", exc.status_code, exc.message)
+            return None
+        except Exception as exc:  # noqa: BLE001
+            log.warning("anthropic fast call failed: %s", exc)
+            return None
+        if msg.stop_reason == "refusal":
+            return None
+        return extract_json(text_of(msg))
+
     async def complete_text(self, system: str, user: str, max_tokens: int = 800) -> str | None:
         msg = await self._create(system, user, max_tokens)
         if msg is None:

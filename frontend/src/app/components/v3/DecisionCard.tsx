@@ -1,14 +1,15 @@
 // One plan step (Pen v3 / Decision Card n6QIzs): image strip (event painting, or a logo pair for a rebalance) with kind
 // + "30% LIKELY" chips, serif title, mono caption, a PAY -> GET box, BAD CASE now/after bars, "$3,584 SMALLER", actions.
 import { memo } from 'react'
-import { ArrowRightIcon, ArrowsLeftRightIcon, ShieldCheckIcon, SparkleIcon, TrendDownIcon, TrendUpIcon } from '@phosphor-icons/react'
+import { Link } from 'react-router-dom'
+import { ArrowRightIcon, ArrowsLeftRightIcon, ArrowUpRightIcon, ShieldCheckIcon, SparkleIcon, TrendDownIcon, TrendUpIcon } from '@phosphor-icons/react'
 import type { PlanStep } from '@/lib/types'
 import { usd } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { GrowBar } from '../../motion'
 import { reviewStep } from '../../store/ui'
 import { AssetLogo } from '../v2/AssetLogo'
-import { MarketArt } from '../v2/MarketThumb'
+import { MarketArt, marketPath } from '../v2/MarketThumb'
 
 export interface DecisionCardProps {
   step: PlanStep
@@ -65,6 +66,8 @@ export const DecisionCard = memo(function DecisionCard({ step, onReview, onDismi
   const smaller = step.gain_usd >= 0
   const into = step.trade?.into ?? step.symbols[1] ?? 'USDC'
   const from = step.trade?.symbol ?? step.symbol ?? step.symbols[0] ?? ''
+  // a market step opens its market page from the picture and the title (rebalances have no market)
+  const href = !rebalance && step.market_id ? marketPath(step.market_id) : null
   return (
     <article className={cn('flex min-w-0 flex-col overflow-hidden rounded-[14px] border border-[#2A2724] bg-[#161514]', className)} aria-label={step.title}>
       <div className="relative h-[112px] shrink-0 overflow-hidden">
@@ -74,13 +77,18 @@ export const DecisionCard = memo(function DecisionCard({ step, onReview, onDismi
             <ArrowRightIcon className="size-5 text-[#A9A49B]" />
             <AssetLogo symbol={into} assetClass={add ? undefined : 'stablecoin'} size={52} />
           </div>
+        ) : href ? (
+          <Link to={href} aria-label={`Open the market: ${step.title}`} className="absolute inset-0 block transition-opacity hover:opacity-90">
+            <MarketArt market={{ image: step.image ?? null, category: step.category ?? null, id: step.market_id ?? step.id }} width={420} className="absolute inset-0" />
+            <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-[#161514]" />
+          </Link>
         ) : (
           <>
             <MarketArt market={{ image: step.image ?? null, category: step.category ?? null, id: step.market_id ?? step.id }} width={420} className="absolute inset-0" />
             <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-[#161514]" />
           </>
         )}
-        <div className="absolute inset-x-3 top-3 flex items-start justify-between gap-2">
+        <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-2">
           <Chip>
             {rebalance ? <ArrowsLeftRightIcon className="size-3" /> : gainStep ? <SparkleIcon className="size-3" /> : <ShieldCheckIcon className="size-3" />}
             {KIND_LABEL[step.kind] ?? 'Step'}
@@ -91,7 +99,14 @@ export const DecisionCard = memo(function DecisionCard({ step, onReview, onDismi
 
       <div className="flex flex-1 flex-col gap-4 px-4 pt-3 pb-4 sm:px-5">
         <div className="min-w-0">
-          <h3 className="truncate font-display text-[21px] leading-tight text-text-light">{step.title}</h3>
+          {href ? (
+            <Link to={href} title="Open this market" className="group flex min-w-0 items-center gap-1.5 text-text-light transition-colors hover:text-gold-light">
+              <h3 className="truncate font-display text-[21px] leading-tight">{step.title}</h3>
+              <ArrowUpRightIcon className="size-4 shrink-0 text-[#6B6862] transition-colors group-hover:text-gold-light" />
+            </Link>
+          ) : (
+            <h3 className="truncate font-display text-[21px] leading-tight text-text-light">{step.title}</h3>
+          )}
           <div className="mt-1 truncate font-mono text-[10px] tracking-[0.08em] text-[#8C8880] uppercase">{step.caption}</div>
         </div>
 

@@ -1,12 +1,13 @@
 // Forecast cone (platform v3, Pen "v3 / Forecast Cone" t9wbSn): the portfolio's past value (left of TODAY), then the
 // p5..p95 and p25..p75 bands of its simulated value per horizon, the median, a red bad-case edge, event pins (painting
 // thumb + %) at their decision dates, and an optional "what if" overlay in terracotta. Plain SVG in pixel space
-// (measured once per resize), so labels never stretch; the bands draw in once per visit (DrawIn), hover snaps to the
-// simulated horizons and only re-renders when the snapped horizon changes.
+// (measured once per resize), so labels never stretch; the bands draw in once per visit (DrawIn). Hover reads any point:
+// the past value on a history sample left of TODAY, the cone at any whole day right of it (re-renders only when the
+// snapped sample or day changes).
 import { memo, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, useId } from 'react'
 import { expectedOf } from '../../hooks/useForecast'
 import type { ForecastPoint, TimelineEvent, ValuePoint } from '@/lib/types'
-import { compactUsd } from '@/lib/format'
+import { compactUsd, usd } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { DrawIn, useFirstVisit } from '../../motion'
 import { MarketThumb } from '../v2/MarketThumb'
@@ -48,6 +49,8 @@ const C = {
   wLine: '#E08566',
 }
 
+type Hover = { kind: 'past'; i: number } | { kind: 'day'; d: number }
+const dayLabel = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
 const dateLabel = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase()
 
 /**
@@ -80,7 +83,7 @@ function niceTicks(lo: number, hi: number, n = 3): number[] {
 function ForecastConeImpl({ base, what, start, history, events, onEvent, height = 262, compact = false, className }: ForecastConeProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [w, setW] = useState(0)
-  const [hover, setHover] = useState<number | null>(null)
+  const [hover, setHover] = useState<Hover | null>(null)
   const firstVisit = useFirstVisit(compact ? 'v3-cone-compact' : 'v3-cone')
   const clipId = `cone-clip${useId().replace(/:/g, '')}`
 
@@ -125,6 +128,7 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
     const band = (pts: ForecastPoint[], a: Q, b: Q) =>
       line(pts, b) + [...days].reverse().map((d) => `L${f(xDay(d))} ${f(y(valueAt(pts, start, a, d)))}`).join('') + 'Z'
     const histPts = [...past.map((p) => [xPast(p.t * 1000), y(p.value_usd)] as const), [xToday, y(start)] as const]
+    const pastPts = [...past.map((p) => ({ x: xPast(p.t * 1000), v: p.value_usd, ms: p.t * 1000 })), { x: xToday, v: start, ms: now }]
     const histLine = histPts.map(([x, yy], i) => `${i ? 'L' : 'M'}${f(x)} ${f(yy)}`).join('')
     const histArea = histPts.length > 1 ? `${histLine}L${f(xToday)} ${f(top + plotH)}L${f(histPts[0][0])} ${f(top + plotH)}Z` : ''
     const cone = (pts: ForecastPoint[]) => ({ outer: band(pts, 'p5', 'p95'), inner: band(pts, 'p25', 'p75'), mid: line(pts, 'exp'), bad: line(pts, 'p5'), good: line(pts, 'p95') })
@@ -165,6 +169,8 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
     return {
       y,
       xDay,
+      now,
+      pastPts,
       ticks: compact ? [] : niceTicks(lo + pad, hi - pad * 0.6),
       histLine,
       histArea,
@@ -176,18 +182,29 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
     }
   }, [ready, history, base, what, start, events, H, xToday, plotW, plotH, top, compact])
 
-  const hp = hover != null && g ? base[hover] : null
-  const hw = hover != null && what ? what[hover] : null
+  // hover: a past sample, or the cone at a whole day (interpolated like the drawn bands)
+  const hPast = hover?.kind === 'past' && g ? g.pastPts[hover.i] : null
+  const hDay = hover?.kind === 'day' && g ? hover.d : null
+  const at = (pts: ForecastPoint[], q: Q) => valueAt(pts, start, q, hDay ?? 0)
+  const hp = hDay != null ? { p95: at(base, 'p95'), exp: at(base, 'exp'), p5: at(base, 'p5') } : null
+  const hw = hDay != null && what?.length ? { p95: at(what, 'p95'), exp: at(what, 'exp'), p5: at(what, 'p5') } : null
+  const hx = hPast ? hPast.x : hDay != null && g ? g.xDay(hDay) : null
 
   const onMove = (ev: PointerEvent<HTMLDivElement>) => {
-    if (!g || compact) return
+    if (!g) return
     const x = ev.clientX - ev.currentTarget.getBoundingClientRect().left
-    if (x < xToday + 8) return setHover(null)
-    let best = 0
-    base.forEach((p, i) => {
-      if (Math.abs(g.xDay(p.horizon_days) - x) < Math.abs(g.xDay(base[best].horizon_days) - x)) best = i
-    })
-    if (best !== hover) setHover(best)
+    if (x < 0 || x > plotW) return setHover(null)
+    let next: Hover
+    if (x <= xToday) {
+      let best = 0
+      g.pastPts.forEach((p, i) => {
+        if (Math.abs(p.x - x) < Math.abs(g.pastPts[best].x - x)) best = i
+      })
+      next = { kind: 'past', i: best }
+    } else {
+      next = { kind: 'day', d: Math.min(H, Math.max(1, Math.round(((x - xToday) / (plotW - xToday || 1)) * H))) }
+    }
+    if (next.kind !== hover?.kind || (next.kind === 'past' ? next.i !== (hover as { i: number }).i : next.d !== (hover as { d: number }).d)) setHover(next)
   }
 
   const svg = g && (
@@ -232,12 +249,18 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
         </g>
       )}
       </g>
-      {hp && (
-        <g className="m-fade-in" key={`h${hover}`}>
-          <line x1={g.xDay(hp.horizon_days)} x2={g.xDay(hp.horizon_days)} y1={top} y2={top + plotH} stroke="#6B6862" strokeDasharray="2 3" />
-          <circle cx={g.xDay(hp.horizon_days)} cy={g.y(expectedOf(hp))} r={3.5} fill={C.median} />
-          <circle cx={g.xDay(hp.horizon_days)} cy={g.y(hp.p5)} r={3} fill={C.bad} />
-          {hw && <circle cx={g.xDay(hw.horizon_days)} cy={g.y(expectedOf(hw))} r={3.5} fill={C.wLine} />}
+      {hx != null && (
+        <g>
+          <line x1={hx} x2={hx} y1={top} y2={top + plotH} stroke="#6B6862" strokeDasharray="2 3" />
+          {hPast && <circle cx={hx} cy={g.y(hPast.v)} r={3.5} fill={C.hist} stroke="#121110" strokeWidth={1.5} />}
+          {hp && (
+            <>
+              <circle cx={hx} cy={g.y(hp.p95)} r={3} fill={C.good} />
+              <circle cx={hx} cy={g.y(hp.exp)} r={3.5} fill={C.median} />
+              <circle cx={hx} cy={g.y(hp.p5)} r={3} fill={C.bad} />
+              {hw && <circle cx={hx} cy={g.y(hw.exp)} r={3.5} fill={C.wLine} />}
+            </>
+          )}
         </g>
       )}
       <circle cx={xToday} cy={g.y(start)} r={4.5} fill="#E3C79A" stroke="#121110" strokeWidth={2} />
@@ -249,8 +272,9 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
       ref={ref}
       className={cn('relative w-full select-none', className)}
       style={{ height }}
-      onPointerMove={compact ? undefined : onMove}
-      onPointerLeave={compact ? undefined : () => setHover(null)}
+      onPointerMove={onMove}
+      onPointerDown={onMove}
+      onPointerLeave={() => setHover(null)}
       role="img"
       aria-label={ready ? `Portfolio value in ${H} days: good case ${compactUsd(base[base.length - 1].p95)}, expected ${compactUsd(expectedOf(base[base.length - 1]))}, bad case ${compactUsd(base[base.length - 1].p5)}` : 'Forecast loading'}
     >
@@ -307,20 +331,33 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
           ))}
         </div>
       )}
-      {hp && g && (
+      {hx != null && g && (
         <div
-          className="m-fade-in pointer-events-none absolute z-10 rounded-[8px] border border-[#2E2D2A] bg-[#1A1918] px-3 py-2 shadow-xl"
-          style={{ left: Math.min(plotW - 150, g.xDay(hp.horizon_days) + 10), top: top + 6 }}
+          className="pointer-events-none absolute z-10 rounded-[8px] border border-[#2E2D2A] bg-[#1A1918] px-3 py-2 shadow-xl"
+          style={{ left: hx > plotW / 2 ? hx - 10 : hx + 10, top: compact ? top - 4 : top + 6, transform: hx > plotW / 2 ? 'translateX(-100%)' : undefined }}
         >
-          <div className="font-mono text-[9.5px] tracking-[0.08em] text-[#8C8880]">IN {hp.horizon_days} DAYS</div>
-          <div className="mt-1 grid grid-cols-[auto_auto] gap-x-3 gap-y-0.5 font-mono text-[11.5px] tabular">
-            <span className="text-[#8C8880]">Good case</span>
-            <span className="text-right text-[#8FBF88]">{compactUsd(hp.p95)}{hw && <> → {compactUsd(hw.p95)}</>}</span>
-            <span className="text-[#8C8880]">Expected</span>
-            <span className="text-right text-gold-light">{compactUsd(expectedOf(hp))}{hw && <span className="text-[#E08566]"> → {compactUsd(expectedOf(hw))}</span>}</span>
-            <span className="text-[#8C8880]">Bad case</span>
-            <span className="text-right text-down">{compactUsd(hp.p5)}{hw && <> → {compactUsd(hw.p5)}</>}</span>
+          <div className="font-mono text-[9.5px] tracking-[0.08em] whitespace-nowrap text-[#8C8880] uppercase">
+            {hPast ? (hover?.kind === 'past' && hover.i === g.pastPts.length - 1 ? 'Now' : dayLabel(hPast.ms)) : `${dayLabel(g.now + (hDay ?? 0) * DAY)} · in ${hDay} day${hDay === 1 ? '' : 's'}`}
           </div>
+          {hPast ? (
+            <div className="mt-1 font-mono text-[13px] whitespace-nowrap text-[#F4F2EE] tabular">
+              {usd(hPast.v)}
+              {hover?.kind === 'past' && hover.i < g.pastPts.length - 1 && (
+                <span className={cn('ml-2 text-[11px]', start - hPast.v >= 0 ? 'text-up' : 'text-down')}>
+                  {usd(start - hPast.v, { sign: true })} since
+                </span>
+              )}
+            </div>
+          ) : hp && (
+            <div className="mt-1 grid grid-cols-[auto_auto] gap-x-3 gap-y-0.5 font-mono text-[11.5px] whitespace-nowrap tabular">
+              <span className="text-[#8C8880]">Good case</span>
+              <span className="text-right text-[#8FBF88]">{compactUsd(hp.p95)}{hw && <> → {compactUsd(hw.p95)}</>}</span>
+              <span className="text-[#8C8880]">Expected</span>
+              <span className="text-right text-gold-light">{compactUsd(hp.exp)}{hw && <span className="text-[#E08566]"> → {compactUsd(hw.exp)}</span>}</span>
+              <span className="text-[#8C8880]">Bad case</span>
+              <span className="text-right text-down">{compactUsd(hp.p5)}{hw && <> → {compactUsd(hw.p5)}</>}</span>
+            </div>
+          )}
         </div>
       )}
     </div>

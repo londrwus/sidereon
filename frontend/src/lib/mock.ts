@@ -24,6 +24,7 @@ import type {
   Attestation,
   BeliefRequest,
   BeliefResult,
+  WhatIfResult,
   Brief,
   ChatEvent,
   ChatMessage,
@@ -307,6 +308,11 @@ export async function riskEvents(limit = 12): Promise<EventRisk[]> {
   return risks().slice(0, limit)
 }
 
+export async function riskEvent(marketId: string): Promise<EventRisk | null> {
+  await delay(150)
+  return risks().find((e) => e.market.id === marketId) ?? null
+}
+
 export async function holdingEvents(symbol: string): Promise<EventRisk[]> {
   await delay(120)
   return risks().filter((e) => e.exposures.some((x) => x.symbol === symbol))
@@ -490,6 +496,24 @@ const BELIEF_MAP: { re: RegExp; id: string; yesIfNeg: boolean }[] = [
   { re: /\b(tesla|tsla|robotaxi|musk)\b/i, id: 'polymarket:tesla-robotaxi-delayed-june', yesIfNeg: true },
   { re: /\b(usdc|stablecoin|depeg|circle)\b/i, id: 'polymarket:usdc-depeg-2027', yesIfNeg: true },
 ]
+
+export async function whatif(text: string): Promise<WhatIfResult> {
+  const hits = BELIEF_MAP.filter((b) => b.re.test(text))
+  const r = await belief({ text })
+  const side = (id: string, i: number): 'yes' | 'no' => {
+    if (i === 0) return r.direction
+    const b = hits.find((h) => h.id === id)
+    if (!b) return 'yes'
+    const negated = NOT.test(text)
+    const yes = b.yesIfNeg ? NEG.test(text) !== negated : !negated
+    return yes ? 'yes' : 'no'
+  }
+  return {
+    claim: text.replace(/^\s*i\s+(really\s+)?(think|believe|feel|reckon|bet|expect)\s+(that\s+)?/i, ''),
+    markets: r.markets.map((x, i) => ({ market: x.market, side: side(x.market.id, i), relevance: x.relevance })),
+    close: hits.length > 0,
+  }
+}
 
 export async function belief(req: BeliefRequest): Promise<BeliefResult> {
   await delay(650)
