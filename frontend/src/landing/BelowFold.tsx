@@ -32,7 +32,7 @@ export function BelowFoldMain() {
         <Future />
       </Lazy>
       <div>
-        <Lazy m={2520} d={1810}>
+        <Lazy m={2010} d={1092}>
           <Insurance />
         </Lazy>
         <Lazy m={2050} d={1005}>

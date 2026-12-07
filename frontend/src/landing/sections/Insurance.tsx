@@ -165,7 +165,7 @@ export function Insurance() {
     <section
       id="hedge"
       aria-label="Insurance for your whole portfolio"
-      className="scroll-mt-20 bg-[#F2F1EE] px-4 pt-[clamp(64px,6.7vw,96px)] pb-16 sm:px-10 lg:px-[max(64px,calc((100%-1312px)/2))]"
+      className="scroll-mt-20 bg-[#F2F1EE] px-4 pt-[clamp(56px,5vw,72px)] pb-12 sm:px-10 lg:px-[max(64px,calc((100%-1312px)/2))]"
     >
       <div className="flex flex-col gap-5">
         <motion.p
@@ -192,7 +192,7 @@ export function Insurance() {
         </motion.p>
       </div>
 
-      <div className="mt-10 flex flex-col gap-7 sm:mt-14">
+      <div className="mt-8 flex flex-col gap-6 sm:mt-10">
         <div className="flex flex-col gap-3">
           <Cap>
             Your bad case, before and after · <span className="whitespace-nowrap">{`${loss(BAD_BASE)} → ${loss(BAD_AFTER)}`}</span>
@@ -200,7 +200,7 @@ export function Insurance() {
           <PlanCard />
         </div>
 
-        <div className="flex flex-col gap-7">
+        <div className="grid grid-cols-1 items-stretch gap-7 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:gap-6">
           {SHOTS.map(({ cap, Shot }, i) => (
             <motion.figure
               key={cap}
@@ -208,7 +208,7 @@ export function Insurance() {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={VIEWPORT}
               transition={{ duration: 0.7, ease: EASE, delay: 0.45 + i * 0.12 }}
-              className="m-0 flex min-w-0 flex-col gap-3"
+              className="m-0 flex min-w-0 flex-col gap-3 [&>*:last-child]:flex-1"
             >
               <figcaption>
                 <Cap>{cap}</Cap>
@@ -219,7 +219,7 @@ export function Insurance() {
         </div>
       </div>
 
-      <ul className="mt-9 flex flex-wrap items-center gap-x-14 gap-y-4">
+      <ul className="mt-7 flex flex-wrap items-center gap-x-14 gap-y-4">
         {PROOF.map((p) => (
           <li key={p.t} className="flex items-center gap-2.5">
             <img src={p.src} alt="" width={22} height={22} loading="lazy" decoding="async" className="size-[22px] rounded-full" />

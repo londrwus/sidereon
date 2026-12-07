@@ -28,7 +28,7 @@ const JUP = '/assets/venues/jup.webp'
 
 const ROWS: Row[] = [
   {
-    title: 'China invade Taiwan by December 31, 2027',
+    title: 'China invades Taiwan by 2027',
     thumb: { src: '/assets/landing/insurance/taiwan.webp' },
     tier: 'watch',
     venue: 'Polymarket',
@@ -41,7 +41,7 @@ const ROWS: Row[] = [
     pay: 1440,
   },
   {
-    title: 'Bitcoin hit $100k by December 31, 2027',
+    title: 'Bitcoin hits $100k by 2027',
     thumb: { src: '/assets/tokens/btc.webp', bg: '#F7931A' },
     tier: 'watch',
     venue: 'Polymarket',
@@ -195,11 +195,11 @@ export function ProtectOptions() {
   const ref = useRef<HTMLDivElement>(null)
   const run = useInView(ref, VIEWPORT)
   return (
-    <div ref={ref} className="@container">
+    <div ref={ref} className="@container h-full">
       <div
         role="img"
         aria-label="Protection options, biggest risk first: China invades Taiwan, Bitcoin hits $100k, recession in 2027, AI bubble bursts, each with its cost and payout"
-        className="rounded-[14px] border border-[#D9D4CB] bg-[#161514] px-3 pt-5 pb-3 shadow-[inset_0_0_0_1px_#2A2724] @min-[600px]:px-6 @min-[600px]:pt-6 @min-[600px]:pb-5"
+        className="flex h-full flex-col rounded-[14px] border border-[#D9D4CB] bg-[#161514] px-3 pt-5 pb-3 shadow-[inset_0_0_0_1px_#2A2724] @min-[600px]:px-6 @min-[600px]:pt-6 @min-[600px]:pb-5"
       >
         <div className="flex items-start justify-between gap-4 px-2 @min-[600px]:px-0">
           <h3 className="font-display text-[22px] leading-tight font-normal text-[#F4F2EE]">Protection options</h3>
@@ -214,7 +214,7 @@ export function ProtectOptions() {
           <span />
         </div>
 
-        <ul aria-hidden className="mt-2 flex flex-col gap-1 @min-[600px]:mt-1">
+        <ul aria-hidden className="mt-2 flex flex-1 flex-col justify-around gap-1 @min-[600px]:mt-1">
           {ROWS.map((r, i) => (
             <OptionRow key={r.title} r={r} i={i} run={run} selected={i === 0} />
           ))}

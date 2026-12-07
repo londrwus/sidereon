@@ -1,30 +1,53 @@
-# Sidereon: protect what you hold from the events that move it
+# Sidereon: the risk layer between prediction markets and everything people own
 
-**Sidereon is a protect button for event risk.** It reads what you hold (stocks, tokenized stocks, crypto, bets and
-perps), finds the live prediction markets that price the events able to hurt it, and shows what each outcome does to
-*your* money. Then it sizes a protection that pays you if the bad thing happens: an outcome token, a perp short or a
-trim. You sign it in Phantom or Solflare on Solana.
+**Prediction markets now put a live price on the world's events: $147.7 billion traded in November 2026 alone, ten
+times more than a year earlier.** Yet almost none of that information reaches the people whose money those events
+move. Someone holding Nvidia, an index fund and some SOL learns about an export ban from the price chart, after the fall.
+
+**Sidereon connects the two.** It reads what you hold (stocks, tokenized stocks, crypto, bets and perps), finds the
+live markets that price the events able to hurt it, and shows what each outcome does to *your* money. Then it sizes a
+protection that pays you if the bad thing happens: an outcome token, a perp short or a trim. You sign it in Phantom or
+Solflare, on Solana.
 
 > **"9% chance China moves on Taiwan by 2027. That would cost you $13,752. $1,175 of YES pays $13,050 if it happens.
 > [Sign in Phantom]"** (the demo portfolio "Maya", live odds on 7 Dec 2026)
 
+<img src="screenshots/today.jpg" alt="Sidereon Today: net worth with a 90-day forecast cone priced by live odds, the plan and the best deals" width="960">
+
 | | |
 |---|---|
-| **Live demo** | `https://sidereon.xyz`: pick a demo portfolio or connect Phantom or Solflare. No sign-up. |
+| **Live demo** | https://sidereon.xyz: pick a demo portfolio or connect Phantom or Solflare. No sign-up. |
 | **Video (3 min)** | `<VIDEO_URL>` |
 | **Code (MIT)** | https://github.com/londrwus/sidereon (full history in the [commit log](https://github.com/londrwus/sidereon/commits/main)) |
-| **Area** | Infrastructure (prediction markets as a risk-data layer), with a consumer app as its first client |
-| **Partners used** | Phantom · Solflare · Phoenix · World · Jupiter · Helius |
+| **Use it from any AI** | `claude mcp add --transport http sidereon https://sidereon.xyz/mcp` (19 tools, 4 prompts) |
+| **Category** | Infrastructure: prediction markets as a risk-data layer, with a consumer app as its first client |
+| **Partners integrated** | Phantom · Solflare · Phoenix · World · Jupiter · Helius |
 | **Built during the hackathon** | The whole product: engine, models, connectors, Solana integrations and app. Open-source libraries are listed at the end |
+
+## Form answers (copy-paste)
+
+| Field | Answer |
+|---|---|
+| **Name** | Sidereon |
+| **Tagline** | Know what's coming for your portfolio. |
+| **One-liner** | Prediction markets as a risk layer for every portfolio: live odds turned into dollar impact and one-signature protection on Solana. |
+| **Short description** | Prediction markets price the events that move your money, but nobody translates them into your portfolio. Sidereon reads your wallets and brokers, matches every holding to live Polymarket, Kalshi and World odds, simulates 20,000 futures in 4 ms with a Rust engine, and sizes a protection (Jupiter outcome token, Phoenix perp short or Jupiter trim) that you sign in Phantom or Solflare. Coverage is read on chain, risk receipts are stamped on Solana, and the whole engine is an API and MCP server. |
+| **Problem** | $12 trillion of stocks sits in self-directed accounts, and Solana now holds $1.2 billion of tokenized stocks. Their owners face event risk (export bans, rate moves, wars, hacks) with no way to see it in dollars or protect against it. Prediction markets already price those events, but they are organised by event, not by holding, and built for bettors, not for owners. |
+| **Solution** | One loop, automatic and proportionate: connect, foresee (each holding's dollar result if YES or NO), simulate (bad case and what drives it), protect (sized, one signature), prove (on-chain coverage and receipts). No settings: one risk-aversion number set by portfolio size drives every decision. |
+| **Why Solana** | Your tokenized stock, the outcome token that protects it and the equity perp that hedges it sit in one wallet under one signature, and a $5–$50 protection only makes sense when fees are a fraction of a cent. Blinks and Solana Pay turn an alert into a one-tap protection anywhere. Remove Solana and only a read-only dashboard is left. |
+| **Technical depth** | Rust Monte Carlo engine (PyO3 + rayon, and the same code in the browser as 235 KB of WebAssembly; native and browser agree to 3e-11 USD). Holding-to-market matching by a factor graph, BM25 and embeddings fused with RRF and reranked. Risk model fitted on 27 years of data and 73,635 resolved Polymarket rows, VaR backtest passing on 8,510 portfolio-weeks. 677 automated tests. |
+| **Business model** | Free, open-source app as the distribution engine. Revenue from venue-sanctioned routing fees on protections (Phoenix Flight builder codes and World platform fees, both implemented) and a paid event-exposure API for wallets, wealth apps and funds. |
+| **What's next** | World execution live, a drop-in "Risk" component and API for wallets and xStock issuers, protection bundles for a holding's top risks, and demand-driven requests for markets that do not exist yet. |
 
 ## Judges' summary
 
 | Question | Evidence |
 |---|---|
-| **Real user, real problem** | Long-term holders learn about export bans, rate moves and hacks after the price moves, even though prediction markets priced the event days earlier. Sidereon turns the odds into "what it costs *you*" and "what protects you". |
-| **Working end to end** | Holdings → live odds → dollar impact → 20,000-path simulation → a sized protection → a real mainnet transaction signed in the user's wallet → on-chain coverage check → receipt verified on chain. Proof links below. |
+| **Real user, real problem** | Long-term holders learn about export bans, rate moves and hacks after the price moves, even though prediction markets priced the event days earlier. Sidereon turns the odds into "what it costs *you*" and "what protects you", in under a minute, for free. |
+| **Working end to end** | Holdings → live odds → dollar impact → 20,000-path simulation → a sized protection → a real mainnet transaction signed in the user's wallet → on-chain coverage check → receipt verified on chain. Proof links below. Live at sidereon.xyz. |
 | **Why Solana** | Tokenized stocks, outcome tokens, equity perps and swaps live in one wallet. A protection is one signature for a fraction of a cent. Remove Solana and only a read-only dashboard is left. |
-| **Execution** | A Rust engine that also runs in the browser via WebAssembly (20k futures in ~4 ms on the server, under 10 ms in the browser), a risk model backtested over 8,510 portfolio-weeks, 677 automated tests, non-custodial by design. |
+| **Execution** | A Rust engine that also runs in the browser via WebAssembly (20k futures in 3.8 ms on the server, 8.6 ms in the browser), a risk model backtested over 8,510 portfolio-weeks, 677 automated tests, 6 partner integrations, non-custodial by design. |
+| **Ambition** | Not a dashboard: the missing demand side of prediction markets. Every protection is a non-speculative order from someone who owns the risk, the order flow that turns betting markets into risk-transfer markets (Section 0). |
 
 ### Proof on Solana mainnet
 
@@ -34,6 +57,57 @@ trim. You sign it in Phantom or Solflare on Solana.
 | Perp protection: open account and NVDA short with stop-loss (Phoenix) | `<SOLSCAN_PHOENIX>` |
 | Trim NVDAx → USDC (Jupiter Swap) | `<SOLSCAN_TRIM>` |
 | Risk receipt (SPL Memo) and its public verify page | `<SOLSCAN_RECEIPT>` · `https://sidereon.xyz/app/verify/<sig>` |
+
+---
+
+## 0. Why this matters: prediction markets are missing their hedgers
+
+Every mature risk market has two sides: people who want exposure and people who want to get rid of it. Insurance,
+futures and options all grew up when hedgers arrived. Prediction markets have the first side and not yet the second.
+
+| | |
+|---|---|
+| **The prices exist** | Prediction markets traded a record **$147.7 billion in November 2026**, up from $14.9 billion in November 2025 ([Artemis via Cryptopolitan](https://www.cryptopolitan.com/prediction-markets-november-monthly-volume-record/)). |
+| **They are built for bettors** | About **70% of Kalshi's November volume was multi-leg combo bets** ([NEXTPredict](https://nextpredict.io/market-news/industry/kalshi-november-volume-tops-124bn/)): entertainment, not risk transfer. |
+| **The owners are elsewhere** | Self-directed investors hold about **$12 trillion** of US equities ([Goldman Sachs via Investing.com](https://za.investing.com/news/stock-market-news/retail-investors-hold-equity-assets-equal-to-10-of-us-market-cap-goldman-4281061)). Tokenized stocks on Solana passed **$1.22 billion**, nearly doubling in a month ([crypto.news](https://crypto.news/solana-tokenized-equities-reach-1-22-billion-as-stock-offerings-expand/)), held by about 2.2 million addresses. |
+
+The odds that could protect those holdings are already trading. What is missing is the translation layer: which
+events move *this* portfolio, by how many dollars, and which instrument pays off when they happen. **Sidereon is that
+layer.** Each protection it sizes is an order from someone who owns the underlying risk, which is exactly the flow that
+deepens a market and makes its odds more useful to everyone else.
+
+*Illustration, not a forecast:* if 1% of Solana's 2.2 million tokenized-stock holders protected $500 a quarter, that
+would be **$44 million a year of new, non-speculative order flow** into Jupiter Prediction, Phoenix and World, from
+people who were never prediction-market or perp traders.
+
+## What we shipped in four days
+
+| | |
+|---|---|
+| **16** read-only connectors | Phantom and Solflare, any Solana, EVM or Bitcoin address, 5 brokers, 5 exchanges, Polymarket, Jupiter Prediction and Phoenix positions, CSV |
+| **5,000** live markets | Polymarket and Kalshi (plus World), refreshed every 5 minutes, matched to holdings with dollar impact |
+| **3.8 ms** | 20,000 correlated, fat-tailed futures with market-priced event jumps (Rust); **8.6 ms** in the browser (WASM) |
+| **3** protection types, **3** venues | Outcome tokens (Jupiter Prediction), perp shorts with stop-loss (Phoenix), trims (Jupiter Swap), sized automatically |
+| **6** partner integrations | Phantom, Solflare, Phoenix, World, Jupiter, Helius (Section 4) |
+| **76** REST endpoints, **19** MCP tools | The same engine for the app, for AI assistants and for risk teams |
+| **8,510** portfolio-weeks | VaR backtest with no look-ahead: 4.76% weekly breaches against a 5% target (Kupiec p = 0.30) |
+| **677** automated tests | 620 backend, 35 engine parity (native vs NumPy vs WASM), 22 Rust unit tests |
+| **On Solana** | Blinks, Solana Pay QR, on-chain coverage meter, SPL Memo risk receipts with a public verifier, Solflare notifications |
+
+## The product in screens
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="screenshots/future.jpg" alt="Future: 20,000 simulated futures and what drives the bad tail"><br><b>Simulate.</b> The cone, the biggest risk in dollars, where it hits and which events drive the bad tail.</td>
+    <td width="50%" valign="top"><img src="screenshots/protect.jpg" alt="Protect: coverage meter and protections across Jupiter and Phoenix"><br><b>Protect.</b> Coverage 0% → 49% with two protections; pay $1,175, get $13,050 if it happens.</td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="screenshots/ask-answer.jpg" alt="Ask: if the Fed cuts in January you would gain about $1,927"><br><b>Ask.</b> A belief in plain words, priced on your holdings, with the market's odds next to yours.</td>
+    <td valign="top"><img src="screenshots/plan.jpg" alt="Plan: five moves make the bad case $2,794 smaller"><br><b>Plan.</b> Five small moves, each scored on the same 20,000 paths, signed together.</td>
+  </tr>
+</table>
+
+<img src="screenshots/exposure-map.jpg" alt="Exposure map: each holding's move if each event happens" width="960">
 
 ---
 
@@ -214,27 +288,43 @@ change in the forecast is traced to the event that caused it, not to simulation 
 
 ---
 
-## 6. From app to infrastructure, and a business
+## 6. From app to infrastructure: where this goes
 
-The app is the first client of an **event-exposure API**: "which live events move this portfolio, by how much, and what
-protects it?" The same engine is served three ways:
+The app is the first client of an **event-exposure layer**: "which live events move this portfolio, by how much, and
+what protects it?" It is already served three ways from one engine:
 1. the web app (desktop and mobile, opens inside Phantom and Solflare),
-2. the MCP server (19 tools, 4 prompts) for AI assistants,
-3. 76 REST endpoints for risk teams and fintech apps.
+2. the MCP server (19 tools, 4 prompts), so Claude, ChatGPT or Cursor can answer "what's my biggest risk?",
+3. 76 REST endpoints for wallets, fintech apps and risk teams.
 
-For a fund, crowd-priced stress tests and on-chain receipts form an audit trail of what risk it saw, and when.
+### Who gains
 
-- **Distribution** comes from where users already are: wallets (Phantom, Solflare), wallet notifications, Blinks in
-  posts, and AI assistants through MCP.
-- **Revenue:** the app stays free and open source. Routed protections can earn venue-sanctioned fees (Phoenix Flight
-  builder codes and World platform fees, both implemented), and a hosted event-exposure feed can be sold to funds,
-  wealth apps and fintechs.
+| Partner | What Sidereon brings them |
+|---|---|
+| **Phoenix** | Hedge flow from stock and ETF holders who have never traded a perp: every NVDA, SPY or gold exposure becomes a sized short with stop-loss, tagged with a Flight builder code |
+| **Jupiter** | Outcome-token demand from people protecting holdings, not betting; trims and staking routed through Swap |
+| **World** | Its Solana-native markets shown next to Polymarket and Kalshi wherever they match a holding, with orders relayed to Lander and a platform fee per protection |
+| **Phantom and Solflare** | A reason to open the wallet every day: what is coming for what you hold, a protection you sign without leaving the wallet, alerts as Solflare notifications |
+| **xStock issuers** | Each tokenized stock gets its own live event exposure, the research layer a broker would provide |
+
+### Roadmap
+
+| When | What |
+|---|---|
+| **Next 30 days** | World execution live with the partner key; hosted API keys for teams; a close-or-roll flow when an event resolves or its odds fall; a labelled holding→market benchmark (NDCG and recall) published with the code |
+| **Next 90 days** | A drop-in **Risk component and Solana Action** that any wallet or xStock page can embed in a few lines; a public **event-beta dataset** (how each of the top 500 assets moves per event category), refreshed weekly |
+| **Next 12 months** | **Protection bundles**: one signature that covers a holding's top risks across outcome tokens and perps. **Requests for markets**: when holders need protection on an event no venue lists, Sidereon aggregates that demand and brings it to venues as a market request with size behind it |
+
+For a fund, crowd-priced stress tests and on-chain receipts become an audit trail of what risk it saw, and when.
+
+### Business model
+
+- **Free and open source for people.** The app is the distribution: wallets, wallet notifications, Blinks in posts and
+  AI assistants through MCP all lead to it.
+- **Routing fees** on protections, only where venues sanction them: Phoenix Flight builder codes and World platform
+  fees are both implemented today.
+- **Paid event-exposure API** for wallets, wealth apps, fintechs and funds: per-call and per-seat.
 - **For the ecosystem:** every protection is a new, non-speculative order from a stock or crypto holder who was not a
   prediction-market or perp trader before.
-
-**Next:** hosted API keys for teams; World execution live with the partner key; a close-or-roll flow when an event
-resolves or its odds fall; a labelled holding→market benchmark (NDCG and recall) for matching; more tokenized-stock
-issuers.
 
 ---
 
