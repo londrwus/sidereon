@@ -557,12 +557,19 @@ export interface PlanStep {
   expected_gain_usd?: number | null
 }
 
-/** One bar of the plan's stack: the plan up to this step (step_id null = today, no steps). */
+/**
+ * One point of the plan's stack: the plan up to this step (step_id null = today, no steps). The backend sends
+ * PlanStackPoint (bad_case_usd, ce_gain_usd, p5_usd, cost_usd, all cumulative); the mock still sends cumulative_*.
+ */
 export interface PlanStackItem {
   step_id: string | null
   label: string
-  cumulative_ce_gain_usd: number
-  cumulative_bad_case_usd: number
+  bad_case_usd?: number | null
+  ce_gain_usd?: number | null
+  p5_usd?: number | null
+  cost_usd?: number | null
+  cumulative_ce_gain_usd?: number | null
+  cumulative_bad_case_usd?: number | null
 }
 
 /** GET /api/plan?horizon_days=90&coverage=0.5 */

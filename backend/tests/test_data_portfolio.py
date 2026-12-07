@@ -62,7 +62,7 @@ def test_demo_portfolio_prices_and_weights(service):
     p = asyncio.run(service.load_demo("s1"))
     assert {a.label for a in p.accounts} == {"Phantom", "Solflare", "Trading 212", "IBKR"}
     by = {h.symbol: h for h in p.holdings}
-    assert by["BTC"].price_usd == 100_000.0 and by["BTC"].value_usd == pytest.approx(43_000.0)
+    assert by["BTC"].price_usd == 100_000.0 and by["BTC"].value_usd == pytest.approx(15_000.0)
     assert by["VWRL"].price_usd > 0  # static fallback when no live quote
     assert sum(h.weight for h in p.holdings) == pytest.approx(1.0, abs=1e-4)
     assert p.total_value_usd == pytest.approx(sum(h.value_usd for h in p.holdings), abs=0.05)

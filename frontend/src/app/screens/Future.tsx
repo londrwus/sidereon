@@ -27,6 +27,7 @@ import { useEngine } from '@/lib/engine'
 import { usePlan } from '../store/plan'
 import { usePortfolio } from '../store/portfolio'
 import { downside, shortQuestion, useRisk } from '../store/risk'
+import { LiveMs } from '../components/v3/LiveMs'
 import { useUi } from '../store/ui'
 import { quote } from './quotes'
 
@@ -77,7 +78,7 @@ const Header = memo(function Header({ horizon, busy }: { horizon: number; busy: 
       <div className="relative flex flex-col gap-4 p-5 pr-[104px] sm:p-7 sm:pr-[260px]">
         <div className="space-y-2">
           <h1 className="font-display text-[36px] leading-none text-text-light sm:text-[40px]">Your future</h1>
-          <p className="text-[13.5px] text-[#A9A49B]">20,000 futures of your holdings · priced by live odds</p>
+          <p className="text-[13.5px] text-[#A9A49B]">20,000 simulations of your holdings · priced by live odds</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Segmented value={horizon} onChange={(h) => setHorizon(h)} options={HORIZON_OPTS} />
@@ -191,15 +192,12 @@ function Futures({ sim, base, active, source, busy, horizon }: { sim: Simulation
   return (
     <Card className="flex min-w-0 flex-col gap-5 p-5 sm:p-6">
       <CardTitle
-        title={`All ${(sim?.paths ?? 20000).toLocaleString('en-US')} futures`}
-        sub={sim ? `Where your ${usd(sim.start_value_usd)} could end up in ${horizonWord(horizon)}` : 'Simulating your futures…'}
+        title={`All ${(sim?.paths ?? 20000).toLocaleString('en-US')} simulations`}
+        sub={sim ? `Where your ${usd(sim.start_value_usd)} could end up in ${horizonWord(horizon)}` : 'Running the simulations…'}
         right={
           sim && (
-            <span
-              className="hidden shrink-0 pt-2 font-mono text-[10px] tracking-[0.08em] text-gold md:inline-flex md:items-center md:gap-2"
-              title={source === 'wasm' ? 'Simulated on this device' : undefined}
-            >
-              {ENGINE[sim.engine] ?? 'ENGINE'} · {sim.elapsed_ms < 1 ? '<1' : Math.round(sim.elapsed_ms)} MS
+            <span className="hidden shrink-0 pt-1 md:inline-flex" title={`${ENGINE[sim.engine] ?? 'Engine'}${source === 'wasm' ? ' · simulated on this device' : ''}`}>
+              <LiveMs ms={Math.max(sim.elapsed_ms, 0.1)} paths={sim.paths} />
             </span>
           )
         }
@@ -221,7 +219,7 @@ function Drivers({ sim, events }: { sim: Simulation | null; events: EventRisk[] 
   const byId = useMemo(() => new Map(events.map((e) => [e.market.id, e])), [events])
   return (
     <Card className="flex flex-col gap-4 p-5 sm:p-6">
-      <CardTitle title="What drives the bad tail" sub="Share of losses in the worst 5% of futures" />
+      <CardTitle title="What drives the bad tail" sub="Share of losses in the worst 5% of simulations" />
       {!sim ? (
         <div className="space-y-5 pt-1">
           {[0, 1, 2, 3].map((i) => (

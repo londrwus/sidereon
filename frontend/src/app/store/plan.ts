@@ -25,6 +25,8 @@ interface PlanState {
 }
 
 let planSeq = 0
+/** Every plan fetched this session by key: Today (coverage 0.5) and Protect (its own cover) swap without a request. */
+const planCache = new Map<string, { plan: PlanResponse; at: number }>()
 
 export const usePlan = create<PlanState>((set, get) => ({
   plan: null,
@@ -40,17 +42,29 @@ export const usePlan = create<PlanState>((set, get) => ({
     const s = get()
     if (!force && s.key === key && s.plan && Date.now() - s.at < PLAN_TTL_MS) return
     if (!force && s.key === key && s.status === 'loading') return
+    const hit = planCache.get(key)
+    if (!force && hit && Date.now() - hit.at < PLAN_TTL_MS) {
+      ++planSeq
+      set({ plan: hit.plan, status: 'ready', error: null, key, at: hit.at })
+      return
+    }
+    if (force) planCache.clear()
     const seq = ++planSeq
     set({ status: s.plan && s.key === key ? 'ready' : 'loading', error: null, key })
     try {
       const plan = await v3Api.plan({ horizon_days, coverage })
-      if (seq === planSeq) set({ plan, status: 'ready', at: Date.now() })
+      const at = Date.now()
+      planCache.set(key, { plan, at })
+      if (seq === planSeq) set({ plan, status: 'ready', at })
     } catch (e) {
       if (seq === planSeq) set({ status: 'error', error: e instanceof Error ? e.message : 'Could not build the plan.' })
     }
   },
   dismiss: (stepId) => set((s) => ({ dismissed: s.dismissed.includes(stepId) ? s.dismissed : [...s.dismissed, stepId] })),
-  reset: () => set({ plan: null, status: 'idle', error: null, key: null, at: 0, dismissed: [] }),
+  reset: () => {
+    planCache.clear()
+    set({ plan: null, status: 'idle', error: null, key: null, at: 0, dismissed: [] })
+  },
 }))
 
 /** Autopilot runs its rules at most this often from the client (the server also evaluates on GET /notifications). */

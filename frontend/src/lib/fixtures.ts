@@ -76,14 +76,14 @@ const MAYA_ACCOUNTS: { id: string; provider: Provider; label: string; address?: 
 ]
 
 const MAYA_SEEDS: Seed[] = [
-  { symbol: 'BTC', qty: 0.43, account: 'acc_phantom' },
+  { symbol: 'BTC', qty: 0.15, account: 'acc_phantom' },
   { symbol: 'JUP', qty: 2000, account: 'acc_phantom' },
   { symbol: 'NVDAX', qty: 15, account: 'acc_phantom' },
-  { symbol: 'SOL', qty: 100, account: 'acc_solflare' },
+  { symbol: 'SOL', qty: 500, account: 'acc_solflare' },
   { symbol: 'USDC', qty: 11500, account: 'acc_solflare' },
   { symbol: 'NVDA', qty: 70, account: 'acc_t212' },
   { symbol: 'TSLA', qty: 25, account: 'acc_t212' },
-  { symbol: 'VWRL', qty: 300, account: 'acc_ibkr' },
+  { symbol: 'VWRL', qty: 240, account: 'acc_ibkr' },
   { symbol: 'CASH', qty: 12400, account: 'acc_ibkr' },
 ]
 

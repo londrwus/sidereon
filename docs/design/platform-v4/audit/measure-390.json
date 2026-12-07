@@ -1,0 +1,52 @@
+{
+ "today": {
+  "path": "/app",
+  "height": 3750,
+  "rounded_blocks": 9
+ },
+ "future": {
+  "path": "/app/future",
+  "height": 3947,
+  "rounded_blocks": 0
+ },
+ "protect": {
+  "path": "/app/protect",
+  "height": 3310,
+  "rounded_blocks": 0
+ },
+ "autopilot": {
+  "path": "/app/protect/autopilot",
+  "height": 3310,
+  "rounded_blocks": 0
+ },
+ "ask": {
+  "path": "/app/ask",
+  "height": 1945,
+  "rounded_blocks": 0
+ },
+ "explore": {
+  "path": "/app/explore",
+  "height": 18332,
+  "rounded_blocks": 50
+ },
+ "explore-detail": {
+  "path": "/app/explore/polymarket%3A4713962",
+  "height": 4437,
+  "rounded_blocks": 10
+ },
+ "accounts": {
+  "path": "/app/accounts",
+  "height": 2031,
+  "rounded_blocks": 2
+ },
+ "developers": {
+  "path": "/app/developers",
+  "height": 2415,
+  "rounded_blocks": 4
+ },
+ "verify": {
+  "path": "/app/verify",
+  "height": 844,
+  "rounded_blocks": 0
+ }
+}

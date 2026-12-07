@@ -136,7 +136,7 @@ function HistogramImpl({ sim, grid, height = 220, baselineP5, showMarkers = fals
               {usd(hd.lo)} – {usd(hd.hi)}
             </div>
             <div className="mt-0.5 text-[#8C8880]">
-              {(hd.share * 100).toFixed(1)}% of futures · {hd.mid < sim.start_value_usd ? `lose ${usd(sim.start_value_usd - hd.mid)}` : `gain ${usd(hd.mid - sim.start_value_usd)}`}
+              {(hd.share * 100).toFixed(1)}% of simulations · {hd.mid < sim.start_value_usd ? `lose ${usd(sim.start_value_usd - hd.mid)}` : `gain ${usd(hd.mid - sim.start_value_usd)}`}
             </div>
           </div>
         )}
@@ -144,7 +144,7 @@ function HistogramImpl({ sim, grid, height = 220, baselineP5, showMarkers = fals
       {legend && (
         <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-[12px] text-[#8C8880]">
           {[
-            ['down', 'Bad 5% of futures'],
+            ['down', 'Bad 5% of simulations'],
             ['mid', 'Middle'],
             ['up', 'Better than today'],
           ].map(([k, l]) => (

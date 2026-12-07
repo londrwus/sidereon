@@ -119,9 +119,12 @@ sidereon_engine.benchmark(paths: int) -> float   # ms for one run, synthetic 10 
 
 Model (per path):
 
-- `z = sqrt(T) * L n`, `n ~ N(0, I)`, `L L' = cov`. If `df > 2`, `z *= sqrt((df - 2) / chi2_df)` (one
-  chi-square per path), so `Cov(z) = cov * T` in both cases.
-- `g_i = exp((mu_i - cov_ii / 2) * T + z_i)`.
+- `z = sqrt(T) * L n`, `n ~ N(0, I)`, `L L' = cov`; `g_i = exp((mu_i - cov_ii / 2) * T + z_i)`.
+- If `df > 2` (one chi-square per path, `u = sqrt((df - 2) / chi2_df)`): `z_i *= k_i min(u, c_i)` with
+  `c_i = clamp(2 / s_i, 1, 3)`, `s_i = sqrt(cov_ii T)`, `k_i = E[min(u, c_i)^2]^(-1/2)` (so `Var(z_i) = cov_ii T`),
+  and `g_i = exp(mu_i T - ln M_i + z_i)`, `M_i = E[exp(z_i)]` by quadrature (`t_mixing_terms`), so
+  `E[g_i] = exp(mu_i T)`. Uncapped, `exp` of a t-scaled normal has an infinite mean and `expected` rode on
+  single paths (a 1Y what-if read far above its own p95).
 - Event k is YES iff `Phi(sqrt(rho) M + sqrt(1 - rho) eps_k) < p_k` (implemented as
   `latent < Phi^-1(p_k)`; p = 0 never, p = 1 always YES).
 - `f_k = YES ? 1 - p_k : -p_k`, `J_i = sum_k f_k delta_ki` (mean zero), end value

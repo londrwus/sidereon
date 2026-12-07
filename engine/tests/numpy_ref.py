@@ -17,6 +17,21 @@ def _psd_factor(cov: np.ndarray) -> np.ndarray:
     return eigvec * np.sqrt(np.clip(eigval, 0.0, None))
 
 
+def _t_terms(df, s2):
+    """(c_i, k_i, ln M_i) by scipy-free fine quadrature in X ~ chi2_df (independent of sim.rs's grid)."""
+    x = np.linspace(1e-6, df + 60.0 * math.sqrt(2.0 * df) + 60.0, 400_001)
+    w = np.exp((0.5 * df - 1.0) * np.log(x) - 0.5 * x)
+    w /= w.sum()
+    u2 = (df - 2.0) / x
+    out = []
+    for v in s2:
+        c = min(max(2.0 / math.sqrt(v), 1.0), 3.0) if v > 0 else 3.0
+        capped = np.minimum(u2, c * c)
+        k2 = 1.0 / (capped @ w)
+        out.append((c, math.sqrt(k2), math.log(np.exp(0.5 * v * k2 * capped) @ w) if v > 0 else 0.0))
+    return tuple(np.array(col) for col in zip(*out))
+
+
 def _ppf(p: float) -> float:
     if p <= 0.0:
         return -math.inf
@@ -40,6 +55,9 @@ def simulate_ref(values, mu, cov, event_probs, event_deltas, event_corr, horizon
     drift = (mu - 0.5 * np.diag(cov)) * t
     thr = np.array([_ppf(x) for x in p])
     use_t = student_t_df > 2 and math.isfinite(student_t_df)
+    if use_t:  # capped, variance-kept mixing with the exact mean correction (sim.rs t_mixing_terms)
+        t_cap, t_k, log_m = _t_terms(student_t_df, np.diag(cov) * t)
+        drift = mu * t - log_m
     rng = np.random.default_rng(seed)
 
     w = np.empty(paths)
@@ -48,7 +66,7 @@ def simulate_ref(values, mu, cov, event_probs, event_deltas, event_corr, horizon
         m = min(chunk, paths - s)
         z = rng.standard_normal((m, n)) @ factor.T
         if use_t:
-            z *= np.sqrt((student_t_df - 2.0) / rng.chisquare(student_t_df, m))[:, None]
+            z *= t_k * np.minimum(np.sqrt((student_t_df - 2.0) / rng.chisquare(student_t_df, m))[:, None], t_cap)
         vg = v * np.exp(drift + z)
         if k:
             latent = (math.sqrt(event_corr) * rng.standard_normal((m, 1))

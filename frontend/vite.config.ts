@@ -51,6 +51,7 @@ function routePreload(): Plugin {
           for (const f of [...walletGraph.js, ...walletGraph.css]) shell.add(f)
           const warmKeys: Record<string, string> = {
             today: '/src/app/screens/Today.tsx',
+            portfolio: '/src/app/screens/Portfolio.tsx',
             future: '/src/app/screens/Future.tsx',
             protect: '/src/app/screens/Protect.tsx',
             explore: '/src/app/screens/Markets.tsx',

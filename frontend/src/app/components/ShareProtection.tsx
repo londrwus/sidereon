@@ -9,7 +9,7 @@ import type { ShareLinks } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 /** One SVG path for the whole code: cheap to render, crisp at any size. */
-function QrCode({ text, className }: { text: string; className?: string }) {
+export function QrCode({ text, className, label = 'Solana Pay QR code' }: { text: string; className?: string; label?: string }) {
   const { d, size } = useMemo(() => {
     const qr = encode(text, { ecc: 'M', border: 2 })
     let path = ''
@@ -21,7 +21,7 @@ function QrCode({ text, className }: { text: string; className?: string }) {
     return { d: path, size: qr.size }
   }, [text])
   return (
-    <svg viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" className={className} role="img" aria-label="Solana Pay QR code">
+    <svg viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" className={className} role="img" aria-label={label}>
       <rect width={size} height={size} fill="#fff" />
       <path d={d} fill="#121110" />
     </svg>

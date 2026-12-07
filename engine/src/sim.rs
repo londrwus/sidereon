@@ -4,6 +4,11 @@
 //! terminal-only model, horizon T = horizon_days / 365.
 //!   z ~ MVN(0, cov*T) (Cholesky; multivariate Student-t scaled to the same covariance when df > 2)
 //!   g_i = exp((mu_i - cov_ii/2) T + z_i)
+//!   Student-t (2 < df < inf): mixing scale u = sqrt((df-2)/chi2_df) per path; asset i uses u_i = k_i min(u, c_i),
+//!   c_i = clamp(T_LOG_CAP / s_i, 1, T_SCALE_MAX), s_i = sqrt(cov_ii T), k_i = E[min(u, c_i)^2]^(-1/2) (same
+//!   variance), and g_i = exp(mu_i T - ln M_i + u_i z_i), M_i = E[exp(u_i^2 s_i^2 / 2)] (`t_mixing_terms`), so
+//!   E[g_i] = exp(mu_i T) exactly. Uncapped, exp of a t-scaled normal has an infinite mean and `expected` rode on
+//!   one path (a 1Y what-if read +48k on a 124k portfolio, above its own p95).
 //!   event k resolves YES iff Phi(sqrt(rho) M + sqrt(1-rho) eps_k) < p_k
 //!   (optional per-event loadings event_corr_vec: rho -> rho_k, so corr(k, l) = sqrt(rho_k rho_l); absent = scalar)
 //!   J_i = sum_k (YES ? (1-p_k) : -p_k) * delta_ki, end value V_i g_i max(1 + J_i, 0.01)
@@ -36,6 +41,45 @@ pub const MIN_PATHS: usize = 100;
 pub const MAX_PATHS: usize = 5_000_000;
 pub const MAX_HORIZON_DAYS: i64 = 3650;
 pub const JUMP_FLOOR: f64 = 0.01;
+/// Cap on the Student-t mixing scale u = sqrt((df-2)/chi2): a path's diffusion is at most ~3x its usual size.
+/// E[exp(t)] is infinite, so uncapped a 1-in-a-million chi2 draw near 0 grows a high-vol holding by e^15 or more and
+/// the sample mean (`expected`) lands far above p95. At df 5-6 it binds on ~0.15% of paths.
+pub const T_SCALE_MAX: f64 = 3.0;
+/// High-vol assets get a tighter cap, c_i = T_LOG_CAP / s_i (s_i = sqrt(cov_ii T), never below 1), so a scaled shock's
+/// sd stays near <= 2 log units and the sample mean of e^z stays within a few % of its true value (s_i = 0.97: seeds
+/// spread +-5% instead of 10x). Binds only when s_i > 2/3 (e.g. 1Y on a 70%+ vol coin). Shared with
+/// backend/app/services/simulation.py.
+pub const T_LOG_CAP: f64 = 2.0;
+/// Quadrature nodes for the cap moments (log-spaced over chi2's support).
+const T_QUAD_NODES: usize = 2000;
+
+/// Per-asset Student-t terms for diffusion variances s2_i = cov_ii T: (c_i, k_i, ln M_i). Asset i's shock is
+/// z_i k_i min(u, c_i) with k_i = E[min(u, c_i)^2]^(-1/2) (variance kept at s2_i) and its drift carries -ln M_i,
+/// M_i = E[exp(k_i^2 min(u, c_i)^2 s2_i / 2)] = E[e^(shock)], so E[g_i] = e^(mu_i T) exactly. u^2 = (df - 2) / X,
+/// X ~ chi2_df: midpoint rule in y = ln X on [ln 1e-8, ln(df + 40 sqrt(2 df) + 40)], weights X^(df/2) e^(-X/2),
+/// self-normalized.
+pub fn t_mixing_terms(df: f64, s2: &[f64]) -> Vec<(f64, f64, f64)> {
+    let (lo, hi) = (1e-8f64.ln(), (df + 40.0 * (2.0 * df).sqrt() + 40.0).ln());
+    let h = (hi - lo) / T_QUAD_NODES as f64;
+    let nodes: Vec<(f64, f64)> = (0..T_QUAD_NODES)
+        .map(|j| {
+            let x = (lo + (j as f64 + 0.5) * h).exp();
+            ((df - 2.0) / x, 0.5 * df * x.ln() - 0.5 * x)
+        })
+        .collect();
+    let peak = nodes.iter().map(|n| n.1).fold(f64::NEG_INFINITY, f64::max);
+    let w: Vec<f64> = nodes.iter().map(|n| (n.1 - peak).exp()).collect();
+    let total: f64 = w.iter().sum();
+    let mean = |f: &dyn Fn(f64) -> f64| nodes.iter().zip(&w).map(|(&(u2, _), &wj)| wj * f(u2)).sum::<f64>() / total;
+    s2.iter()
+        .map(|&v| {
+            let c = if v > 0.0 { (T_LOG_CAP / v.sqrt()).clamp(1.0, T_SCALE_MAX) } else { T_SCALE_MAX };
+            let k2 = 1.0 / mean(&|u2| u2.min(c * c));
+            let log_m = if v > 0.0 { mean(&|u2| (0.5 * v * k2 * u2.min(c * c)).exp()).ln() } else { 0.0 };
+            (c, k2.sqrt(), log_m)
+        })
+        .collect()
+}
 pub const PERCENTILES: [(&str, f64); 9] = [
     ("p1", 1.0),
     ("p5", 5.0),
@@ -358,6 +402,8 @@ struct Model {
     chol: Vec<f64>,
     chi2: Option<ChiSquared<f64>>,
     t_df: f64,
+    /// Per-asset Student-t mixing cap c_i and variance rescale k_i (unused when Gaussian).
+    t_cap: Vec<(f64, f64)>,
     thresholds: Vec<f64>,
     up: Vec<f64>,
     down: Vec<f64>,
@@ -386,7 +432,7 @@ impl Model {
         let sqrt_t = t.sqrt();
         let mut chol = cholesky_with_jitter(&inp.cov)?;
         chol.iter_mut().for_each(|x| *x *= sqrt_t);
-        let drift = (0..n).map(|i| (inp.mu[i] - 0.5 * inp.cov[i][i]) * t).collect();
+        let mut drift: Vec<f64> = (0..n).map(|i| (inp.mu[i] - 0.5 * inp.cov[i][i]) * t).collect();
         let start: f64 = inp.values.iter().sum();
         let mut port_var = 0.0;
         for i in 0..n {
@@ -401,6 +447,15 @@ impl Model {
         } else {
             None
         };
+        let mut t_cap = vec![(T_SCALE_MAX, 1.0); n];
+        if chi2.is_some() {
+            let s2: Vec<f64> = (0..n).map(|i| inp.cov[i][i].max(0.0) * t).collect();
+            for (i, (c, k, log_m)) in t_mixing_terms(df, &s2).into_iter().enumerate() {
+                // the Gaussian drift's -s^2/2 is ln E[e^z]; the capped t mixture's is ln M_i
+                drift[i] = inp.mu[i] * t - log_m;
+                t_cap[i] = (c, k);
+            }
+        }
         Ok(Model {
             n,
             k,
@@ -409,6 +464,7 @@ impl Model {
             chol,
             chi2,
             t_df: df,
+            t_cap,
             thresholds: inp.event_probs.iter().map(|&p| norm_ppf(p)).collect(),
             up: inp.event_probs.iter().map(|&p| 1.0 - p).collect(),
             down: inp.event_probs.iter().map(|&p| -p).collect(),
@@ -437,13 +493,14 @@ impl Model {
                 *x = StandardNormal.sample(rng);
             }
             let t_scale = match &self.chi2 {
-                Some(chi2) => ((self.t_df - 2.0) / chi2.sample(rng)).sqrt(),
+                Some(chi2) => ((self.t_df - 2.0) / chi2.sample(rng)).sqrt().min(T_SCALE_MAX),
                 None => 1.0,
             };
             for i in 0..n {
                 let row = &self.chol[i * n..i * n + i + 1];
                 let z: f64 = row.iter().zip(&normals[..=i]).map(|(a, b)| a * b).sum();
-                vg[i] = self.values[i] * (self.drift[i] + z * t_scale).exp();
+                let (c, k) = self.t_cap[i];
+                vg[i] = self.values[i] * (self.drift[i] + z * k * t_scale.min(c)).exp();
             }
             jump.iter_mut().for_each(|j| *j = 0.0);
             if k > 0 {
@@ -1017,6 +1074,42 @@ mod tests {
         assert!((gauss.expected - 1.0).abs() < 0.002);
         assert!((t.expected - 1.0).abs() < 0.004);
         assert!(t.percentiles[0].1 < gauss.percentiles[0].1);
+    }
+
+    /// A JUP-like holding (vol 0.97) over 1Y with t df 5.92: uncapped, the sample mean of exp(t) rode on single paths
+    /// (seed 17 read 1.96 with a flat 3x cap, others 10x+ uncapped). With the per-asset cap and the exact mean
+    /// correction every seed reads E[g] = e^(mu T) = 1 within Monte Carlo error.
+    #[test]
+    fn student_t_mean_is_stable_for_high_vol() {
+        let mut inp = base(1);
+        inp.values = vec![1.0];
+        inp.cov = vec![vec![0.97 * 0.97]];
+        inp.horizon_days = 365;
+        inp.paths = 20_000;
+        inp.student_t_df = 5.92;
+        let mut sum = 0.0;
+        for seed in 1..=40 {
+            inp.seed = seed;
+            let out = simulate(&inp).unwrap();
+            assert!(out.expected > 0.85 && out.expected < 1.3, "seed {seed}: mean {}", out.expected);
+            assert!(out.expected < out.percentiles[7].1, "seed {seed}: mean above p95");
+            sum += out.expected;
+        }
+        assert!((sum / 40.0 - 1.0).abs() < 0.04, "average mean {}", sum / 40.0);
+    }
+
+    #[test]
+    fn t_mixing_terms_match_quadrature() {
+        // tiny variance: ln M -> s^2/2 (the variance is kept), zero variance: no correction
+        let r = t_mixing_terms(5.0, &[1e-6, 0.0]);
+        assert_eq!((r[0].0, r[1].0, r[1].2), (T_SCALE_MAX, T_SCALE_MAX, 0.0));
+        assert!((r[0].1 - 0.980_923_30f64.powf(-0.5)).abs() < 1e-6, "{}", r[0].1); // scipy: E[min(u^2, 9)] at df 5
+        assert!((r[0].2 - 0.5e-6).abs() < 1e-12, "{}", r[0].2);
+        // vol 0.97 over 1Y at df 5.92: cap 2/0.97; E[min(u^2, c^2)] = 0.96925879, ln M = 0.55513653 (scipy)
+        let r = t_mixing_terms(5.92, &[0.97 * 0.97]);
+        assert!((r[0].0 - 2.0 / 0.97).abs() < 1e-15);
+        assert!((r[0].1 - 0.969_258_79f64.powf(-0.5)).abs() < 1e-6, "{}", r[0].1);
+        assert!((r[0].2 - 0.555_136_53).abs() < 1e-5, "{}", r[0].2);
     }
 
     #[test]

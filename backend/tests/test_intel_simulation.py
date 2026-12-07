@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from app.services.simulation import NumpySimulator, SimulationEngine
+from app.services.simulation import NumpySimulator, SimulationEngine, t_mixing_terms
 
 
 def _run(sim, **kw):
@@ -99,3 +99,57 @@ def test_engine_path_metrics_match_numpy_twin():
     assert a["prob_recover"] == pytest.approx(b["prob_recover"], abs=0.006)
     assert a["certainty_equivalent"] == pytest.approx(b["certainty_equivalent"], rel=0.005)
     assert a["certainty_equivalent"] < a["expected"]
+
+
+# The demo portfolio's shape (VWRL, BTC, cash, USDC, TSLA, NVDA, SOL, JUP) with its 1Y vols and a one-factor
+# correlation; event = "Will Bitcoin hit $150k by Dec 31, 2027?" (mechanical deltas, 0.9 cap) at a 1Y horizon.
+_DEMO_V = [52706.76, 20276.65, 12400.0, 11496.68, 10266.25, 9716.7, 6191.0, 419.29]
+_DEMO_MU = [0.0825, 0.187, 0.035, 0.04, 0.165, 0.179, 0.171, 0.166]
+_DEMO_VOL = [0.155, 0.551, 0.0, 0.005, 0.528, 0.61, 0.678, 0.973]
+_DEMO_B = [0.6, 0.7, 0.0, 0.0, 0.6, 0.6, 0.75, 0.75]
+_BTC150K = [0.068, 0.9, 0.0, 0.0, 0.342, 0.285, 0.9, 0.9]
+
+
+def _demo_cov():
+    b, v = np.array(_DEMO_B), np.array(_DEMO_VOL)
+    corr = np.outer(b, b)
+    np.fill_diagonal(corr, 1.0)
+    return (corr * np.outer(v, v)).tolist()
+
+
+def test_t_mixing_terms_keep_variance_and_fix_the_mean():
+    """Reference values from scipy.integrate.quad over chi2_df (see engine/src/sim.rs t_mixing_terms)."""
+    c, k, log_m = t_mixing_terms(5.92, np.array([0.97**2, 1e-6, 0.0]))
+    assert c[0] == pytest.approx(2.0 / 0.97) and c[1] == c[2] == 3.0
+    assert k[0] == pytest.approx(0.96925879**-0.5, abs=1e-6)  # k^2 E[min(u, c)^2] = 1: the variance is kept
+    assert log_m[0] == pytest.approx(0.55513653, abs=1e-5)
+    assert log_m[1] == pytest.approx(0.5e-6, abs=1e-12) and log_m[2] == 0.0
+
+
+@pytest.mark.parametrize("sim", [NumpySimulator(), SimulationEngine()], ids=["numpy", "engine"])
+def test_student_t_mean_is_stable_on_a_one_year_belief(sim):
+    """Regression (Future, 1Y, belief "Bitcoin hits $150k: NO"): exp of an uncapped Student-t shock has an infinite
+    mean, so `expected` rode on single paths: 40 seeds of this what-if read up to 192.8k on a 133.2k analytic mean
+    (base 182.8k on the screen, the expected line far above the cone's p95). It must sit at the model's mean."""
+    t = 1.0
+    q, p, sc = 0.0, 0.155, (1 / 1.0676) ** 0.5  # override NO on a 15.5% market, resolves 1.07y out
+    mu = [m + (q - p) * d * sc / t for m, d in zip(_DEMO_MU, _BTC150K)]
+    analytic = sum(v * np.exp(m * t) for v, m in zip(_DEMO_V, mu))
+    means = []
+    for seed in range(1, 41):
+        out = _run(sim, values=_DEMO_V, mu=mu, cov=_demo_cov(), event_probs=[1.0 - q],
+                   event_deltas=[[-d * sc for d in _BTC150K]], horizon_days=365, paths=20_000, seed=seed,
+                   student_t_df=5.92)
+        assert out["expected"] < out["percentiles"]["p95"], seed
+        means.append(out["expected"])
+    assert max(means) < 1.03 * analytic and min(means) > 0.97 * analytic
+    assert np.mean(means) == pytest.approx(analytic, rel=0.01)
+
+
+@pytest.mark.parametrize("sim", [NumpySimulator(), SimulationEngine()], ids=["numpy", "engine"])
+def test_student_t_high_vol_coin_mean_matches_drift(sim):
+    """A 97%-vol coin over 1Y: E[g] = e^(mu T) under the t mixture too (the drift carries ln M_i, not s^2/2)."""
+    means = [_run(sim, values=[1000.0], mu=[0.1], cov=[[0.97**2]], horizon_days=365, paths=20_000, seed=s,
+                  student_t_df=5.92)["expected"] for s in range(1, 31)]
+    assert max(means) < 1.3 * 1000 * np.exp(0.1) and min(means) > 0.85 * 1000 * np.exp(0.1)
+    assert np.mean(means) == pytest.approx(1000 * np.exp(0.1), rel=0.04)

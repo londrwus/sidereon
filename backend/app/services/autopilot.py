@@ -395,6 +395,7 @@ class AutopilotServiceImpl:
         self._save_tiers(session, tiers)
         db.notifications.add_many(notes)
         self._to_wallet(session, [n for n in notes if n.kind == "trigger"])  # tier notes: 'trigger' = act
+        self._to_chat(session, [n for n in notes if n.kind == "trigger"])
 
     def _to_wallet(self, session: str, acts: list[NotificationRow]) -> None:
         """Act-tier items only (watch / quiet never leave the app) go on to the session's opted-in Solflare wallets."""
@@ -406,6 +407,17 @@ class AutopilotServiceImpl:
             solflare_notifier(self.c).forward(session, acts)
         except Exception:
             log.warning("autopilot: wallet alert not forwarded", exc_info=True)
+
+    def _to_chat(self, session: str, rows: list[NotificationRow]) -> None:
+        """Act items and check-ups go on to the session's linked Telegram / WhatsApp chats ('info' stays in the app)."""
+        if not rows:
+            return
+        try:
+            from app.services.notify_chat import chat_notifier
+
+            chat_notifier(self.c).forward(session, rows)
+        except Exception:
+            log.warning("autopilot: chat alert not forwarded", exc_info=True)
 
     def _tiers(self, session: str) -> dict:
         """market_id -> {"tier", "n_tier" (last notified tier), "n_at", "n_p" (odds when notified)}."""
@@ -521,6 +533,7 @@ class AutopilotServiceImpl:
         self.db.notifications.add_many(fired)
         auto = ctx.get("auto") or {}
         self._to_wallet(session, [n for n in fired if n.rule_id in auto and n.kind != "checkup"])  # auto odds = act
+        self._to_chat(session, fired)  # the user's own rules too: they asked for those
         self._save_tiers(session, ctx["tiers"])
         self.db.set_meta(f"autopilot:last_run:{session}", _iso(now).encode())
         return AutopilotRunResult(checked_at=now, checked=len(rows), fired=[self._to_api(n) for n in fired])

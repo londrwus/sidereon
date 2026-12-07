@@ -11,6 +11,7 @@ import { scheduleWalletRuntime, WalletRuntimeHost } from '@/lib/wallet'
 import { Shell } from './components/Shell'
 import { Shimmer } from './components/kit'
 import { SolflareAlertsDialog, useSolflareAlerts } from './components/SolflareAlerts'
+import { ChatAlertsDialog, useChatAlerts } from './components/ChatAlerts'
 import { ensureModel, loadEngine, warmEngine } from '@/lib/engine'
 import { startBootClock, trackChunks, trackStep, useBoot } from './bootProgress'
 import { BootScreen } from './components/BootScreen'
@@ -76,6 +77,7 @@ if (typeof window !== 'undefined' && window.location.pathname.startsWith('/app')
 const def = <T,>(m: { default: T }) => m.default
 const Onboarding = lazyFrom(screens.onboarding, def)
 const Today = lazyFrom(screens.today, def)
+const Portfolio = lazyFrom(screens.portfolio, def)
 const Future = lazyFrom(screens.future, def)
 const Protect = lazyFrom(screens.protect, def)
 const Ask = lazyFrom(screens.ask, def)
@@ -111,6 +113,7 @@ function LazyOverlays() {
   const noWallet = useUi((s) => s.noWalletOpen)
   const rebalance = useUi((s) => s.rebalance !== null)
   const solflareAlerts = useSolflareAlerts((s) => s.open)
+  const chatAlerts = useChatAlerts((s) => s.open)
   return (
     <>
       <OnceOpened open={palette}>
@@ -133,6 +136,9 @@ function LazyOverlays() {
       </OnceOpened>
       <OnceOpened open={solflareAlerts}>
         <SolflareAlertsDialog />
+      </OnceOpened>
+      <OnceOpened open={chatAlerts}>
+        <ChatAlertsDialog />
       </OnceOpened>
     </>
   )
@@ -326,6 +332,7 @@ export default function AppRoot() {
             <Route element={<Gate />}>
               <Route index element={<Screen><Today /></Screen>} />
               <Route path="connect" element={null} />
+              <Route path="portfolio" element={<Screen><Portfolio /></Screen>} />
               <Route path="future" element={<Screen><Future /></Screen>} />
               <Route path="protect/*" element={<Screen><Protect /></Screen>} />
               <Route path="ask" element={<Screen><Ask /></Screen>} />

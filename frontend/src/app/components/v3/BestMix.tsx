@@ -102,19 +102,34 @@ function Loading() {
   )
 }
 
+type MixState = { key: string; mix: BestMix | null; failed: boolean }
+// Last answer per portfolio, so revisiting Future or Portfolio shows it at once without a new request.
+let lastMix: MixState | null = null
+let inFlight: { key: string; promise: Promise<BestMix> } | null = null
+
 export function BestMixCard({ portfolioKey }: { portfolioKey: string | null }) {
-  const [state, setState] = useState<{ key: string; mix: BestMix | null; failed: boolean } | null>(null)
+  const [state, setState] = useState<MixState | null>(() => (lastMix && lastMix.key === portfolioKey ? lastMix : null))
   useEffect(() => {
     if (!portfolioKey) return
+    if (lastMix && lastMix.key === portfolioKey) return
     let alive = true
-    getBestMix()
-      .then((mix) => alive && setState({ key: portfolioKey, mix, failed: false }))
-      .catch(() => alive && setState({ key: portfolioKey, mix: null, failed: true }))
+    const keep = (s: MixState) => {
+      if (!s.failed) lastMix = s
+      if (alive) setState(s)
+    }
+    if (inFlight?.key !== portfolioKey) inFlight = { key: portfolioKey, promise: getBestMix() }
+    const req = inFlight
+    req.promise
+      .finally(() => {
+        if (inFlight === req) inFlight = null
+      })
+      .then((mix) => keep({ key: portfolioKey, mix, failed: false }))
+      .catch(() => keep({ key: portfolioKey, mix: null, failed: true }))
     return () => {
       alive = false
     }
   }, [portfolioKey])
-  const current = state && state.key === portfolioKey ? state : null
+  const current = state && state.key === portfolioKey ? state : lastMix && lastMix.key === portfolioKey ? lastMix : null
   const mix = current?.mix ?? null
   if (current?.failed || mix?.status === 'none') return null
 
@@ -160,7 +175,7 @@ export function BestMixCard({ portfolioKey }: { portfolioKey: string | null }) {
             </div>
             <div className="flex flex-col gap-2.5">
               {rows.map((h, i) => (
-                <MixRow key={h.symbol} h={ok ? h : { ...h, target_weight: h.current_weight }} scale={scale} i={i} />
+                <MixRow key={`${h.symbol}-${i}`} h={ok ? h : { ...h, target_weight: h.current_weight }} scale={scale} i={i} />
               ))}
             </div>
           </div>

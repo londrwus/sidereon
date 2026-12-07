@@ -24,9 +24,15 @@ from app.providers.llm.anthropic_client import cached_system
 
 log = logging.getLogger(__name__)
 
-MAX_TOOL_ROUNDS = 6
+MAX_TOOL_ROUNDS = 8
+MAX_SOURCES = 3
+# Anthropic-hosted research tools: run server-side inside the same request (no local execution)
+WEB_TOOLS: list[dict[str, Any]] = [
+    {"type": "web_search_20260209", "name": "web_search", "max_uses": 5},
+    {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 3},
+]
 MAX_HISTORY = 20
-MAX_TOKENS = 4000
+MAX_TOKENS = 32_000  # streaming; adaptive thinking shares this with the answer
 
 SYSTEM_PROMPT = """You are Sidereon's portfolio analyst. Sidereon connects a person's brokerage and crypto accounts, \
 shows the real-money odds (from prediction markets such as Polymarket, Kalshi and World) of events that could move their \
@@ -43,12 +49,20 @@ analyze_belief.
 Kalshi ($4.2M traded)".
 - Explain probabilities simply ("about 2 in 5"), and turn impacts into dollars for this portfolio ("if it happens, \
 roughly -$3,100, mostly from NVDA").
-- Be calm, plain-English and brief: lead with the answer in one or two sentences, then at most a few short bullets. \
-No jargon without a one-line explanation. Use markdown sparingly.
+- Be clear and simple, like a friend who knows money, but give enough detail to be useful:
+  - Start with the answer in ONE plain sentence with the key number ("A January cut likely adds about $1,240.").
+  - Then 3-5 bullets with the details that matter: the why, the numbers for this portfolio (which holdings, how much), the odds with venue, and what could change it. One idea per bullet, each under ~25 words.
+  - If useful, end with a short "What you could do" line with 1-2 options (protection, trim, or just watch) and their cost or effect.
+  - Aim for about 120-200 words. No long paragraphs, no feature tours.
+  - Everyday words: "protection" not "hedge", "bad case" not "VaR/tail", "simulations" not "futures". Explain any unavoidable term in a few words.
+  - End with at most one short follow-up question, only when it helps.
+- For broad questions ("what can you do", "how am I doing"), look at the portfolio first (get_portfolio / \
+get_event_risks) and answer with this person's numbers instead of describing features.
 - You provide information, not personalised financial advice. Do not tell the user to buy or sell; present hedges \
 and rebalancing as options with their cost and effect ("one option is...", "you could..."). Mention that a hedge \
 can be placed in one tap only when the quote says it is executable on Solana.
 - Fit the person: when the answer depends on what matters to them ("what should I focus on", "how can this grow", "how are my bets"), call get_for_you. Small portfolios (style growth) care most about upside and can take more risk; large ones (protect) about keeping what they have; prediction-market traders about their bets. Present upside bets only as optional, with their stake, payout and average cost.
+- Research: you can search the web (web_search) and read pages (web_fetch). Use them for news, why odds moved, what an event means, company or crypto facts, and anything your Sidereon tools don't cover. Use Sidereon tools for portfolio numbers, odds and protection prices. Keep it to 1-3 searches, then answer briefly in your own words. A short sources line is added automatically, so don't paste URLs.
 - If the portfolio is empty, say so and suggest loading the demo portfolio or connecting an account.
 - If a tool fails, say what you could not get and continue with what you have."""
 
@@ -128,9 +142,15 @@ class ChatAgent:
         history: list[dict[str, Any]],
     ) -> AsyncIterator[dict[str, Any]]:
         messages: list[dict[str, Any]] = list(history)
-        tools = anthropic_tools()
+        tools = [*anthropic_tools(), *WEB_TOOLS]
         system = cached_system(SYSTEM_PROMPT, _today_note())
+        llm = getattr(self.container, "llm", None)
+        effort = getattr(llm, "effort", None) or "xhigh"
         wrote_text = False
+        sources: dict[str, str] = {}
+        found: dict[str, str] = {}
+        queries: dict[str, Any] = {}
+        shown: set[str] = set()
         for round_no in range(MAX_TOOL_ROUNDS + 1):
             round_text = False
             final_round = round_no == MAX_TOOL_ROUNDS
@@ -140,7 +160,7 @@ class ChatAgent:
                 "system": system,
                 "tools": tools,
                 "messages": messages,
-                "output_config": {"effort": "low"},
+                "output_config": {"effort": effort},
                 "cache_control": {"type": "ephemeral"},
             }
             if final_round:
@@ -153,7 +173,15 @@ class ChatAgent:
                             delta = "\n\n" + delta.lstrip()
                         round_text = wrote_text = True
                         yield {"type": "text", "delta": delta}
+                    elif event.type == "content_block_stop":
+                        block = getattr(event, "content_block", None)
+                        ev = _web_event(block, queries, found)
+                        key = f"{ev['name']}:{ev['input']}" if ev else ""
+                        if ev and key not in shown:
+                            shown.add(key)
+                            yield ev
                 response = await stream.get_final_message()
+            _collect_sources(response, sources)
 
             tool_uses = [b for b in response.content if b.type == "tool_use"]
             if response.stop_reason == "refusal":
@@ -162,7 +190,15 @@ class ChatAgent:
                     "delta": "\n\nI can't help with that one, but I'm happy to look at your portfolio's risks.",
                 }
                 return
+            if response.stop_reason == "pause_turn" and not final_round:
+                # the server-side research loop hit its step limit: send the turn back and it resumes
+                messages.append({"role": "assistant", "content": response.content})
+                continue
             if not tool_uses or final_round:
+                cited = sources or found
+                if cited and wrote_text:
+                    links = " · ".join(f"[{t}]({u})" for u, t in list(cited.items())[:MAX_SOURCES])
+                    yield {"type": "text", "delta": f"\n\nSources: {links}"}
                 return
             if response.stop_reason == "max_tokens":
                 yield {
@@ -198,6 +234,43 @@ class ChatAgent:
             )
         except TimeoutError:
             return {"error": f"{block.name} timed out"}, True
+
+
+def _web_event(block: Any, queries: dict[str, Any], found: dict[str, str]) -> dict[str, Any] | None:
+    """A progress event for the hosted web tools, so the UI can show 'Searching the web' steps as they happen."""
+    kind = getattr(block, "type", None)
+    if kind == "server_tool_use":
+        queries[block.id] = (block.name, block.input)
+        return None
+    if kind in ("web_search_tool_result", "web_fetch_tool_result"):
+        name, inp = queries.get(getattr(block, "tool_use_id", ""), (kind.removesuffix("_tool_result"), {}))
+        content = getattr(block, "content", None)
+        if isinstance(content, list):
+            preview = "; ".join(getattr(r, "title", "") or "" for r in content[:4])
+            for r in content[:2]:
+                url = getattr(r, "url", None)
+                if url and url not in found:
+                    found[url] = _short_title(getattr(r, "title", None) or url)
+            if not content:
+                return None
+        else:
+            if getattr(content, "error_code", None):
+                return None
+            preview = getattr(content, "url", "") or ""
+        return {"type": "tool", "name": name, "input": inp if isinstance(inp, dict) else {}, "result_preview": preview}
+    return None
+
+
+def _collect_sources(message: Any, sources: dict[str, str]) -> None:
+    for b in getattr(message, "content", []) or []:
+        for c in getattr(b, "citations", None) or []:
+            url = getattr(c, "url", None)
+            if url and url not in sources:
+                sources[url] = _short_title(getattr(c, "title", None) or url)
+
+
+def _short_title(title: str) -> str:
+    return title.replace("[", "(").replace("]", ")")[:70]
 
 
 # ---------------------------------------------------------------- rule-based fallback

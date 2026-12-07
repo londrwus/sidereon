@@ -333,7 +333,7 @@ function Idle({ items }: { items: IdleMoney[] }) {
 
 // ------------------------------------------------------------------------------------------------ card
 
-export function ForYouCard({ data, loading, className }: { data: ForYouData | null; loading: boolean; className?: string }) {
+export function ForYouCard({ data, loading, className, hide = [] }: { data: ForYouData | null; loading: boolean; className?: string; hide?: FocusKey[] }) {
   if (!data)
     return loading ? (
       <section className={cn('flex flex-col gap-5 rounded-xl border border-[#2A2724] bg-[#161514] p-5 md:p-6', className)}>
@@ -347,7 +347,7 @@ export function ForYouCard({ data, loading, className }: { data: ForYouData | nu
     book: data.book?.positions.length ? <Book book={data.book} /> : null,
     idle: data.idle.length ? <Idle items={data.idle} /> : null,
   }
-  const order = data.profile.focus.filter((k): k is Exclude<FocusKey, 'protect'> => k !== 'protect' && !!parts[k as Exclude<FocusKey, 'protect'>])
+  const order = data.profile.focus.filter((k): k is Exclude<FocusKey, 'protect'> => k !== 'protect' && !hide.includes(k) && !!parts[k as Exclude<FocusKey, 'protect'>])
   const hasCases = data.good_case_usd != null || data.bad_case_usd != null
   if (!order.length && !hasCases) return null
 

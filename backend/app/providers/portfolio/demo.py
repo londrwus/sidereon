@@ -66,7 +66,7 @@ def demo_accounts(markets: list[Market] | None = None, persona: str = "maya") ->
             "solana",
             None,
             [
-                _p("BTC", 0.43, "Bitcoin", "crypto", "cg:bitcoin", 46534.0, 4.98, f"{_CG}/1/large/bitcoin.png"),
+                _p("BTC", 0.15, "Bitcoin", "crypto", "cg:bitcoin", 46534.0, 4.98, f"{_CG}/1/large/bitcoin.png"),
                 _p("JUP", 2000, "Jupiter", "crypto", "cg:jupiter-exchange-solana", 0.2141, 14.49),
                 # xStock: a tokenized NVIDIA share held on Solana (prices/xstocks.py); can be trimmed via Jupiter
                 _p("NVDAx", 15, "NVIDIA xStock", "equity", "jup:Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", 138.81, -7.81),
@@ -77,7 +77,7 @@ def demo_accounts(markets: list[Market] | None = None, persona: str = "maya") ->
             "solana",
             None,
             [
-                _p("SOL", 100, "Solana", "crypto", "cg:solana", 61.95, 9.14, f"{_CG}/4128/large/solana.png"),
+                _p("SOL", 500, "Solana", "crypto", "cg:solana", 61.95, 9.14, f"{_CG}/4128/large/solana.png"),
                 _p("USDC", 11500, "USD Coin", "stablecoin", "cg:usd-coin", 1.0, 0.0),
             ],
         ),
@@ -95,7 +95,7 @@ def demo_accounts(markets: list[Market] | None = None, persona: str = "maya") ->
             "ibkr",
             None,
             [
-                _p("VWRL", 300, "Vanguard FTSE All-World UCITS ETF", "etf", "yahoo:VWRL.L", 176.62, -1.19),
+                _p("VWRL", 240, "Vanguard FTSE All-World UCITS ETF", "etf", "yahoo:VWRL.L", 176.62, -1.19),
                 _p("USD", 12400, "US Dollar cash", "cash", "usd:1", 1.0, 0.0),
             ],
         ),

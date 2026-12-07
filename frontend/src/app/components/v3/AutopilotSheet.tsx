@@ -203,7 +203,7 @@ export function AutopilotSheet({ open, onOpenChange, marketId }: AutopilotSheetP
             width={190}
             height={190}
             decoding="async"
-            className="pointer-events-none absolute -top-3 right-8 h-[104px] w-auto object-contain opacity-80 drop-shadow-[0_18px_30px_rgba(0,0,0,0.6)] sm:h-[178px] sm:opacity-100"
+            className="pointer-events-none absolute -top-3 right-8 h-[104px] w-auto object-contain opacity-40 drop-shadow-[0_18px_30px_rgba(0,0,0,0.6)] sm:h-[178px] sm:opacity-100"
           />
           <button
             onClick={() => onOpenChange(false)}
@@ -214,9 +214,14 @@ export function AutopilotSheet({ open, onOpenChange, marketId }: AutopilotSheetP
           </button>
           <div className="relative flex items-center gap-3">
             <PopupTitle className="font-display text-[34px] leading-none font-normal text-text-light">Autopilot</PopupTitle>
-            {rules.length > 0 && <GoldToggle checked={enabledAny} onChange={setAll} label={`Autopilot ${enabledAny ? 'on' : 'off'}`} className="mt-1" />}
+            {rules.length > 0 && (
+              <span className="mt-1 flex items-center gap-2">
+                <GoldToggle checked={enabledAny} onChange={setAll} label={`Autopilot: ${enabledAny ? 'watching' : 'paused'}`} />
+                <span className={cn('font-mono text-[10px] tracking-[0.1em]', enabledAny ? 'text-gold-light' : 'text-[#8C8880]')}>{enabledAny ? 'WATCHING' : 'PAUSED'}</span>
+              </span>
+            )}
           </div>
-          <PopupDescription className="relative mt-2.5 text-[14px] text-[#A9A49B]">Watches your money. You approve.</PopupDescription>
+          <PopupDescription className="relative mt-2.5 text-[14px] text-[#A9A49B]">Prepares protection. You sign.</PopupDescription>
           <div className="relative mt-2 font-mono text-[10px] tracking-[0.1em] text-[#8C8880]">
             {rules.length} RULE{rules.length === 1 ? '' : 'S'}
             {checked && nextCheck ? ` · CHECKED ${hm(checked)} · NEXT ${hm(nextCheck)}` : ''}
@@ -385,7 +390,7 @@ export function AutopilotSheet({ open, onOpenChange, marketId }: AutopilotSheetP
 
           <div className="font-mono text-[10px] tracking-[0.1em] text-[#8C8880]">THEN</div>
           <div className="grid grid-cols-2 gap-3">
-            <ThenTile on={canPrepare && prepare} disabled={!canPrepare} onClick={() => setPrepare((v) => !v)} Icon={ShieldCheckIcon} label="Prepare cover" />
+            <ThenTile on={canPrepare && prepare} disabled={!canPrepare} onClick={() => setPrepare((v) => !v)} Icon={ShieldCheckIcon} label="Prepare protection" />
             <ThenTile on={notify || !(canPrepare && prepare)} onClick={() => setNotify((v) => !v)} Icon={BellRingingIcon} label="Notify me" />
           </div>
           <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -393,7 +398,7 @@ export function AutopilotSheet({ open, onOpenChange, marketId }: AutopilotSheetP
               {saving && <Orbit className="text-current" label="Saving" />}
               Save rule
             </button>
-            <span className="text-[13px] text-[#8C8880]">Never trades without your signature</span>
+            <span className="text-[13px] text-[#8C8880]">Nothing trades until you sign</span>
           </div>
         </section>
 

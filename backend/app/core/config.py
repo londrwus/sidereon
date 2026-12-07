@@ -16,6 +16,7 @@ class Settings(BaseSettings):
 
     anthropic_api_key: str | None = None
     anthropic_model: str = "claude-haiku-5-5"
+    anthropic_effort: str = "xhigh"  # low | medium | high | xhigh | max
     openai_api_key: str | None = None
     openai_embedding_model: str = "text-embedding-3-small"
     mongodb_ai_api_key: str | None = None  # Voyage AI models served via MongoDB (embeddings + rerank)
@@ -45,6 +46,20 @@ class Settings(BaseSettings):
     solflare_notify_url: str = "https://api.solana.cloud"
     solflare_notify_domain: str | None = None  # domain registered with Solflare (else PUBLIC_BASE_URL's host)
     solflare_watch_minutes: float = 15.0  # background autopilot runs for opted-in wallets while the app is closed
+
+    # Telegram / WhatsApp alerts (app/services/notify_chat.py): autopilot messages in the user's chat app.
+    telegram_bot_token: str | None = None  # from @BotFather; unset = Telegram off
+    telegram_bot_username: str | None = None  # optional: read with getMe at startup
+    telegram_webhook_secret: str | None = None  # optional: else derived from the token
+    telegram_polling: bool = False  # force long polling even with a public PUBLIC_BASE_URL
+    whatsapp_token: str | None = None  # Meta Cloud API access token; unset = WhatsApp off
+    whatsapp_phone_id: str | None = None  # the sending phone number's ID (WhatsApp Manager → API setup)
+    whatsapp_number: str | None = None  # the same number in international format, for wa.me links
+    whatsapp_verify_token: str | None = None  # any string; also entered in Meta's webhook settings
+    whatsapp_app_secret: str | None = None  # the Meta app secret: inbound payload signatures are checked with it
+    whatsapp_template: str | None = None  # approved template with 2 body variables, for alerts outside 24 h
+    whatsapp_template_lang: str = "en"
+    chat_watch_minutes: float = 15.0  # background autopilot runs for sessions with a linked chat
 
 
 @lru_cache

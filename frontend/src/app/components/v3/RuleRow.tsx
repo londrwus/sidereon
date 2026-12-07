@@ -69,18 +69,15 @@ export const RuleRow = memo(function RuleRow({ rule, onToggle, onOpen, onRemove,
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-[14px] text-text-light">{rule.label}</span>
-          {auto && (
-            <span className="shrink-0 rounded-[4px] bg-[#E3C79A]/12 px-1.5 py-[3px] font-mono text-[9px] leading-none tracking-[0.1em] text-[#E3C79A] uppercase">Auto</span>
-          )}
         </div>
         <div className="mt-0.5 truncate font-mono text-[10px] tracking-[0.08em] text-[#8C8880] uppercase" title={auto ? rule.action_label : undefined}>
-          {auto ? 'Sidereon watches this for you' : rule.action_label}
+          {auto ? 'Added by Sidereon' : rule.action_label}
         </div>
       </div>
       {rule.status && (
         <span className="hidden shrink-0 rounded-[5px] bg-[#232120] px-2 py-1 font-mono text-[10px] tracking-[0.06em] text-[#A9A49B] uppercase min-[440px]:inline">{rule.status}</span>
       )}
-      <GoldToggle checked={rule.enabled} onChange={(v) => onToggle(rule.id, v)} label={`${rule.label}: ${rule.enabled ? 'on' : 'off'}`} />
+      <GoldToggle checked={rule.enabled} onChange={(v) => onToggle(rule.id, v)} label={`${rule.label}: ${rule.enabled ? 'watching' : 'paused'}`} />
       {onRemove && (
         <button
           type="button"

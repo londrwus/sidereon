@@ -48,7 +48,8 @@ interface Opts {
   horizon: number
   /** market id -> probability of YES */
   overrides?: Record<string, number>
-  /** a market whose what-if must move the distribution: modelled as an extra event when not a top event */
+  /** a market whose what-if must move the distribution: modelled as an extra event when not a top event (every
+   *  overridden market is too, so two beliefs off the top events both count) */
   marketId?: string
   /** a slider is being dragged: fewer paths on slow devices, full paths again on release */
   preview?: boolean
@@ -58,6 +59,8 @@ interface Opts {
 }
 
 let mockMod: Mock | null = null
+/** GET /api/risk/model takes at most this many extra market ids */
+const MAX_EXTRA_MARKETS = 6
 
 const overridesKey = (o: Record<string, number> | undefined) =>
   Object.entries(o ?? {})
@@ -80,16 +83,28 @@ export function useWhatIf({ horizon, overrides, marketId, preview = false, paths
   const key = usePortfolioKey()
   const engineStatus = useEngine((s) => s.status)
   const baseEntry = useEngine((s) => (key ? s.models[key] : undefined))
-  const extraEntry = useEngine((s) => (key && marketId ? s.models[`${key}#${marketId}`] : undefined))
   const ovKey = overridesKey(overrides)
   const live = mode === 'live'
   const offline = mode === 'offline'
+  const baseModel = baseEntry?.model ?? null
 
-  // the model that covers the market (the portfolio's own when the market is one of its events)
-  const baseCovers = !marketId || modelHasMarket(baseEntry?.model, marketId)
+  // Every market the what-if moves must be an event of the model it runs on: the portfolio's own when it has them
+  // all, else one model extended with the missing ones (an override on a market outside the model is a no-op, so a
+  // second belief off the top events used to be dropped silently). Before the portfolio's model is here, only
+  // `marketId` is asked for ahead (a direct visit to a market page).
+  const extras = useMemo(() => {
+    const ids = [...new Set([marketId, ...Object.keys(parseOverrides(ovKey))].filter((x): x is string => !!x))]
+    const missing = baseModel ? ids.filter((id) => !modelHasMarket(baseModel, id)) : marketId ? [marketId] : []
+    return missing.sort().slice(0, MAX_EXTRA_MARKETS)
+  }, [baseModel, marketId, ovKey])
+  const extraKey = extras.join(',')
+  const extraEntry = useEngine((s) => (key && extraKey ? s.models[`${key}#${extraKey}`] : undefined))
+
+  // the model that covers the markets (the portfolio's own when they are all among its events)
+  const baseCovers = !extraKey
   const model: RiskModel | null = baseCovers ? (baseEntry?.model ?? null) : (extraEntry?.model ?? null)
   // nothing to compute on: the portfolio's model failed and no market model is (still) coming
-  const modelFailed = !model && !baseEntry?.model && baseEntry?.status === 'failed' && (!marketId || extraEntry?.status !== 'loading')
+  const modelFailed = !model && !baseEntry?.model && baseEntry?.status === 'failed' && (!extraKey || extraEntry?.status !== 'loading')
   const useServer = live && (engineStatus === 'failed' || modelFailed)
 
   useEffect(() => {
@@ -101,9 +116,9 @@ export function useWhatIf({ horizon, overrides, marketId, preview = false, paths
   // A market outside the cached model's events: its own model (the portfolio's events + this market). Asked for in
   // parallel with the portfolio's model when that one is not here yet (a direct visit to a market page).
   useEffect(() => {
-    if (!enabled || !live || !key || !marketId || baseCovers) return
-    void ensureModel(key, [marketId])
-  }, [enabled, live, key, marketId, baseCovers])
+    if (!enabled || !live || !key || !extraKey) return
+    void ensureModel(key, extraKey.split(','))
+  }, [enabled, live, key, extraKey])
 
   const [mock, setMock] = useState<Mock | null>(mockMod)
   useEffect(() => {

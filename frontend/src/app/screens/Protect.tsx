@@ -22,6 +22,7 @@ import { CoverageGauge } from '../components/v3/CoverageGauge'
 import { HowItWorks } from '../components/v3/HowItWorks'
 import { NotificationList, useNotificationAction } from '../components/v3/Notifications'
 import { SolflareAlertsRow } from '../components/SolflareAlerts'
+import { ChatAlertsRow } from '../components/ChatAlerts'
 import { outcomesFromQuote, ProtectionBars } from '../components/v3/ProtectionBars'
 import { RuleRow } from '../components/v3/RuleRow'
 import { quietClass, TierBadge, tierNote } from '../components/v3/Tier'
@@ -38,8 +39,13 @@ const cover = (c: Coverage) => (c === 'auto' ? null : c)
 const perpName = (q: HedgeQuote) => `${(q.perp_symbol ?? '').replace(/-PERP$/i, '')}-PERP`
 const money = (v: number) => usd(v)
 const pct0 = (v: number) => `${Math.round(v * 100)}%`
-/** what the protection pays back in the bad outcome (outcome tokens: the payout; perps: the loss it offsets) */
-const paysBack = (q: HedgeQuote) => (q.payout_usd > 0 ? q.payout_usd : q.protected_loss_usd)
+/** what the protection pays back in the bad outcome (outcome tokens: the payout; perps and trims: the loss they take
+ *  off on the side the cover is for, after fees, not the full YES-vs-NO swing) */
+const paysBack = (q: HedgeQuote) => {
+  if (q.instrument === 'outcome') return q.payout_usd > 0 ? q.payout_usd : q.protected_loss_usd
+  const k = q.side === 'no' ? 'no_usd' : 'yes_usd'
+  return Math.max(0, q.hedged[k] - q.unhedged[k])
+}
 /** chance the protection pays: the event's odds on the side it is bought on */
 const payProb = (e: EventRisk, q?: HedgeQuote | null) => (q?.side === 'no' ? 1 - e.market.prob_yes : e.market.prob_yes)
 
@@ -313,7 +319,7 @@ function AutopilotCard() {
         title={
           <span className="flex items-center gap-2.5">
             Autopilot
-            <span className={cn('rounded-[5px] px-1.5 py-0.5 font-mono text-[9.5px] tracking-[0.1em]', on ? 'bg-[#1A2219] text-up' : 'bg-[#232120] text-[#8C8880]')}>{on ? 'ON' : 'OFF'}</span>
+            <span className={cn('rounded-[5px] px-1.5 py-0.5 font-mono text-[9.5px] tracking-[0.1em]', on ? 'bg-[#1A2219] text-up' : 'bg-[#232120] text-[#8C8880]')}>{on ? 'WATCHING' : 'PAUSED'}</span>
           </span>
         }
         right={
@@ -353,7 +359,8 @@ function NotificationsCard() {
       <Reveal ready={status === 'ready' || status === 'error' || items.length > 0} skeleton={<Skel className="mt-2 h-[150px]" />}>
         <NotificationList items={items} onAction={onAction} limit={4} className="mt-1" />
       </Reveal>
-      <SolflareAlertsRow className="mt-1 border-t border-[#24221F] pt-3" />
+      <ChatAlertsRow className="mt-1 border-t border-[#24221F] pt-3" />
+      <SolflareAlertsRow className="border-t border-[#24221F] pt-3" />
     </Card>
   )
 }

@@ -1,430 +1,258 @@
-import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react'
-import { ChartLineUpIcon, EraserIcon, ShieldCheckIcon, SparkleIcon } from '@phosphor-icons/react'
-import { toast } from 'sonner'
-import { LogoMark } from '@/components/brand/Logo'
-import { api } from '@/lib/api'
-import { EXAMPLE_BELIEFS } from '@/lib/fixtures'
-import { compactUsd, prob, usd, VENUE_LABEL } from '@/lib/format'
-import type { BeliefResult } from '@/lib/types'
+// Ask (Pen "App v3r / Ask" A36eq, "Ask · Thinking" Yp5vo, "Ask · Answer" p1ZeOn, "Mobile Ask" qzIKg): one composer over
+// the coast painting. "Ask" answers questions with the analyst (streaming chat with tools) and turns a scenario ("If
+// the Fed cuts…", "BTC below $45k") into a What-if answer; "What if" always prices the words as a belief (live
+// markets + what it does to each holding). Both kinds of answer share one conversation, in the order they were asked.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { MotionConfig, motion } from 'motion/react'
 import { cn } from '@/lib/utils'
-import { ChatComposer, ChatThread } from '../components/Chat'
-import { Card, Label, rise, Skel, Spinner, stagger, Tween } from '../components/RiskKit'
-import { MarketThumb } from '../components/v2/MarketThumb'
-import { DUR, EASE, enterCls, iVar, useFirstVisit } from '../motion'
-import { useChat } from '../store/chat'
+import { useNarrow } from '../components/kit'
+import { AssistantRow, ChatAnswer, UserBubble, WhatIfAnswer } from '../components/ask/Answer'
+import { AskBackdrop, useViewportFit } from '../components/ask/Backdrop'
+import { Composer, HORIZON_LABEL, type AskMode } from '../components/ask/Composer'
+import { Greeting, StatusLine, Suggestions, useSuggestions, type Suggestion } from '../components/ask/Hero'
+import { useAsk, type WhatIfEntry } from '../components/ask/store'
+import { DUR, EASE, useFirstVisit } from '../motion'
+import { useChat, type ChatTurn } from '../store/chat'
+import { useAutopilot } from '../store/plan'
 import { usePortfolio } from '../store/portfolio'
 import { useRisk } from '../store/risk'
 
-const signedUsd = (v: number) => usd(v, { sign: true })
-const evFmt = (v: number) => `${v >= 0 ? '+' : '−'}$${Math.abs(v).toFixed(2)}`
-const money = (v: number) => usd(v)
-/** Panel swap inside the result card: fade out fast, fade in at the UI speed */
-const swap = { initial: { opacity: 0 }, animate: { opacity: 1, transition: { duration: DUR.ui, ease: EASE } }, exit: { opacity: 0, transition: { duration: DUR.fast } } } as const
+/** the scope / horizon line under each question the analyst got from this page */
+const chatMeta = new Map<string, string>()
+/** the page's own controls survive a revisit */
+const prefs: { mode: AskMode; scope: string | null; conviction: number | null } = { mode: 'ask', scope: null, conviction: null }
 
-const EXAMPLES = ['The Fed cuts in January', 'Bitcoin hits $120k this year', 'A SOL ETF is approved in Q1', 'Recession next year', ...EXAMPLE_BELIEFS.slice(4)]
+const Q_START = /^(what|how|why|should|which|who|whom|when|where|can|could|would|do|does|did|is|are|am|tell|explain|show|help|summari[sz]e|give|list|compare|rank|find|hedge|protect)\b/i
+const SCENARIO = /^(what if|if|i think|i bet|i believe|i expect|i reckon|i guess|my bet|suppose|imagine|assume|say)\b/i
 
-/** Local mirror of the backend's sizing, used optimistically while a new conviction is re-priced. */
-function localSizing(you: number, crowd: number, total: number) {
-  const shrunk = 0.5 * you + 0.5 * crowd
-  const ev = crowd > 0 ? shrunk / crowd - 1 : 0
-  const kelly = crowd < 1 ? Math.max(0, (shrunk - crowd) / (1 - crowd)) / 4 : 0
-  return { ev, stake: Math.min(kelly * total, total * 0.02) }
+/** Ask mode: a scenario gets the What-if answer (odds + holdings), anything else goes to the analyst. */
+function looksLikeScenario(text: string) {
+  const t = text.trim()
+  if (SCENARIO.test(t)) return true
+  if (/\bif\b/i.test(t) && /\b(my money|my portfolio|my holdings|happens?|happen to me)\b/i.test(t)) return true
+  return !t.includes('?') && !Q_START.test(t) && t.split(/\s+/).length <= 12
 }
 
-/** "You believe: X (about 65% likely)." -> "X" (the backend restates the claim; the mock prefixes "Not: "). */
-function cleanClaim(s: string) {
-  const c = s
-    .replace(/^you (believe|think)[:,]?\s*/i, '')
-    .replace(/\s*\(about \d+% likely\)\.?$/i, '')
-    .replace(/^Not:\s*/i, 'not ')
-    .replace(/[.?]$/, '')
-    .trim()
-  return /^[A-Z][a-z]/.test(c) ? c.charAt(0).toLowerCase() + c.slice(1) : c
-}
+type Item = { kind: 'user'; t: ChatTurn } | { kind: 'bot'; t: ChatTurn } | { kind: 'whatif'; e: WhatIfEntry }
 
-function Scale({ crowd, you, onChange }: { crowd: number; you: number; onChange: (v: number) => void }) {
-  const lo = Math.min(crowd, you)
-  const hi = Math.max(crowd, you)
-  const gap = Math.round((you - crowd) * 100)
-  const spring = { type: 'spring', stiffness: 380, damping: 34 } as const
-  return (
-    <div className="-mx-3 overflow-x-clip px-3 pt-10 pb-6">
-      <div className="relative h-5">
-        <div className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-[#2A2724]" />
-        <motion.div
-          className="absolute inset-x-0 top-1/2 h-[3px] origin-left -translate-y-1/2 rounded-full bg-gradient-to-r from-[#8C8880] to-[#E3C79A] will-change-transform"
-          initial={{ x: `${crowd * 100}%`, scaleX: 0 }}
-          animate={{ x: `${lo * 100}%`, scaleX: hi - lo }}
-          transition={spring}
-        />
-        {[
-          { k: 'Crowd', v: crowd, color: 'text-text-light', knob: 'bg-[#F4F2EE] border-[#141312]', below: false },
-          { k: 'You', v: you, color: 'text-gold-light', knob: 'bg-[#E3C79A] border-[#141312]', below: Math.abs(you - crowd) < 0.1 },
-        ].map((m) => (
-          <motion.div key={m.k} className="pointer-events-none absolute inset-x-0 top-1/2 h-0 will-change-transform" initial={{ x: `${crowd * 100}%` }} animate={{ x: `${m.v * 100}%` }} transition={spring}>
-            <div className={cn('absolute left-0 -translate-x-1/2 text-center whitespace-nowrap', m.below ? 'top-3.5' : 'bottom-3.5')}>
-              <div className="font-mono text-[9.5px] tracking-[0.1em] text-[#8C8880] uppercase">{m.k}</div>
-              <div className={cn('font-display text-[20px] leading-none', m.color)}>{prob(m.v)}</div>
-            </div>
-            <div className={cn('absolute left-0 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-[0_2px_8px_rgba(0,0,0,0.6)]', m.knob)} />
-          </motion.div>
-        ))}
-        <input
-          type="range"
-          min={2}
-          max={98}
-          step={1}
-          value={Math.round(you * 100)}
-          onChange={(e) => onChange(Number(e.target.value) / 100)}
-          aria-label="How sure are you"
-          className="absolute inset-0 h-full w-full cursor-grab opacity-0 active:cursor-grabbing"
-        />
-      </div>
-      <div className="relative mt-2 flex justify-between font-mono text-[10px] text-[#6B6862]">
-        <span>0%</span>
-        <motion.span className="pointer-events-none absolute inset-x-0 top-0 h-0 will-change-transform" initial={false} animate={{ x: `${((lo + hi) / 2) * 100}%` }} transition={spring}>
-          <span className="absolute left-0 -translate-x-1/2 rounded-[5px] border border-[#3A3226] bg-[#1F1B16] px-2 py-0.5 text-[10.5px] whitespace-nowrap text-gold-light">
-            {Math.abs(gap) < 3 ? 'you agree' : `${Math.abs(gap)} pts apart`}
-          </span>
-        </motion.span>
-        <span>100%</span>
-      </div>
-      <p className="mt-3 font-mono text-[10px] tracking-[0.08em] text-[#6B6862]">DRAG · HOW SURE ARE YOU?</p>
-    </div>
-  )
-}
-
-function Result({ r, conviction, setConviction, busy }: { r: BeliefResult; conviction: number; setConviction: (v: number) => void; busy: boolean }) {
-  const navigate = useNavigate()
-  const total = usePortfolio((s) => s.portfolio?.total_value_usd ?? 0)
-  const top = r.markets[0]
-  const crowd = r.market_prob
-  const fresh = Math.abs(conviction - r.user_prob) < 0.005
-  const local = localSizing(conviction, crowd, total)
-  const ev = fresh ? r.ev_per_dollar : local.ev
-  const stake = fresh ? r.kelly_stake_usd : local.stake
-  const side = r.direction.toUpperCase()
-  const totalVol = r.markets.reduce((s, m) => s + m.market.volume_usd, 0)
-  const hurt = [...r.holdings_affected].sort((a, b) => a.impact_usd - b.impact_usd)
-  const worst = hurt[0] && hurt[0].impact_usd < 0 ? hurt[0] : null
-  const exposureSyms = hurt.filter((h) => Math.abs(h.impact_usd) >= 1).slice(0, 2).map((h) => h.symbol)
-  const interp = cleanClaim(r.interpretation)
-  const canBuy = !!top && stake >= 1
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0, transition: { duration: DUR.enter, ease: EASE } }}
-      exit={{ opacity: 0, transition: { duration: DUR.fast } }}
-      className={cn('flex flex-col gap-6 transition-opacity duration-[240ms]', busy && 'opacity-80')}
-    >
-      <p className="font-display text-[22px] leading-[1.3] text-text-light sm:text-[24px]">
-        You believe <span className="text-gold-light">{interp}</span>, about {Math.round(conviction * 100)}% likely.{' '}
-        {r.markets.length ? <>The market says {prob(crowd)}.</> : <span className="text-[#8C8880]">No live market prices this yet.</span>}
-      </p>
-      {!r.markets.length && (
-        <div className="flex items-start gap-3 rounded-[10px] border border-[#2A2724] bg-[#121110] p-4 text-[13px] text-[#A9A49B]">
-          <img src="/assets/objects/telescope.webp" alt="" width={48} height={48} loading="lazy" decoding="async" className="h-12 w-auto shrink-0 object-contain" />
-          <span>{r.narrative} Try naming the event more directly (“Nvidia below $100 by June”), or ask the analyst on the right.</span>
-        </div>
-      )}
-
-      {r.markets.length > 0 && <Scale crowd={crowd} you={conviction} onChange={setConviction} />}
-
-      {r.markets.length > 0 && (
-        <div>
-          <Label>
-            {r.markets.length} market{r.markets.length > 1 ? 's' : ''} price this · {compactUsd(totalVol)} traded
-          </Label>
-          <div className="mt-2 divide-y divide-[#24221F]">
-            {r.markets.map((m, i) => (
-              <div key={m.market.id} className={enterCls(i, 8)} style={iVar(i, { ['--m-delay' as string]: '100ms' })}>
-                <Link to={`/app/explore/${encodeURIComponent(m.market.id)}`} className="group m-press -mx-2 flex items-center gap-3.5 rounded-[8px] px-2 py-3 transition-colors hover:bg-[#1A1918]">
-                  <MarketThumb market={m.market} size={44} rounded />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[14px] text-[#E4E0D8] transition-colors group-hover:text-text-light">{m.market.question}</div>
-                    <div className="mt-1 font-mono text-[10px] tracking-[0.06em] text-[#8C8880] uppercase">
-                      {VENUE_LABEL[m.market.venue] ?? m.market.venue} · match {m.relevance.toFixed(2)}
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <div className="font-display text-[24px] leading-none text-text-light">{prob(m.market.prob_yes)}</div>
-                    <div className="mt-1 font-mono text-[9.5px] tracking-[0.08em] text-[#6B6862]">MARKET</div>
-                  </div>
-                </Link>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {r.markets.length > 0 && (
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="m-enter rounded-[12px] border border-[#2A2724] bg-[#121110] p-4" style={iVar(0, { ['--m-delay' as string]: '180ms' })}>
-          <Label>Your exposure</Label>
-          <div className={cn('mt-2 font-display text-[28px] leading-none', r.portfolio_impact_usd < 0 ? 'text-down' : r.portfolio_impact_usd > 0 ? 'text-up' : 'text-text-light')}>
-            <Tween value={r.portfolio_impact_usd} format={signedUsd} duration={0.5} enter={0.8} delay={0.2} />
-          </div>
-          <div className="mt-2 truncate text-[11.5px] text-[#8C8880]">{exposureSyms.length ? `${exposureSyms.join(' + ')} if you’re right` : 'Your holdings barely move on this'}</div>
-        </div>
-        <div className="m-enter rounded-[12px] border border-[#2A2724] bg-[#121110] p-4" style={iVar(1, { ['--m-delay' as string]: '180ms' })}>
-          <Label>Your edge · per $1 on {side}</Label>
-          <div className={cn('mt-2 font-display text-[28px] leading-none transition-colors duration-[240ms]', ev > 0.005 ? 'text-up' : ev < -0.005 ? 'text-down' : 'text-text-light')}>
-            <Tween value={ev} format={evFmt} duration={0.12} enter={0.8} delay={0.24} />
-          </div>
-          <div className="mt-2 truncate text-[11.5px] text-[#8C8880]">
-            You {Math.round(conviction * 100)}% · crowd {prob(crowd)}
-          </div>
-        </div>
-        <div className="m-enter rounded-[12px] border border-[#2A2724] bg-[#121110] p-4" style={iVar(2, { ['--m-delay' as string]: '180ms' })}>
-          <Label>Suggested stake</Label>
-          <div className="mt-2 font-display text-[28px] leading-none text-gold-light">
-            <Tween value={stake} format={money} duration={0.12} enter={0.8} delay={0.28} />
-          </div>
-          <div className="mt-2 truncate text-[11.5px] text-[#8C8880]">{stake >= 1 ? 'Max 2% of your portfolio' : 'No edge at your odds'}</div>
-        </div>
-      </div>
-      )}
-
-      <div className="flex flex-wrap items-center gap-2.5">
-        {top && (
-          <button
-            className={cn('btn btn-lg', canBuy ? 'btn-primary' : 'btn-secondary-dark')}
-            onClick={() => navigate(`/app/explore/${encodeURIComponent(top.market.id)}?side=${r.direction}${canBuy ? `&amount=${Math.round(stake)}` : ''}`)}
-          >
-            <span className="tabular">{canBuy ? `Buy ${side} · ${usd(stake)}` : `Buy ${side}`}</span>
-          </button>
-        )}
-        {top && (
-          <button className="btn btn-lg btn-secondary-dark" onClick={() => navigate(`/app/future?belief=${encodeURIComponent(`${top.market.id}:${r.direction}`)}`)}>
-            <ChartLineUpIcon /> See my future
-          </button>
-        )}
-        {worst && (
-          <button className="btn btn-lg btn-secondary-dark" onClick={() => navigate(`/app/protect?symbol=${encodeURIComponent(worst.symbol)}`)}>
-            <ShieldCheckIcon /> Protect my {worst.symbol} instead
-          </button>
-        )}
-        <span className="font-mono text-[10px] tracking-[0.08em] text-[#6B6862]">NOT ADVICE · YOU SIGN EVERY TRADE</span>
-      </div>
-    </motion.div>
-  )
-}
-
-function ResultSkeleton() {
-  return (
-    <motion.div key="loading" {...swap} className="space-y-6">
-      <Skel className="h-7 w-11/12" />
-      <Skel className="h-7 w-2/3" />
-      <Skel className="mt-10 h-1 w-full" />
-      <div className="space-y-3 pt-4">
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="flex items-center gap-3">
-            <Skel className="size-11" />
-            <Skel className="h-4 flex-1" />
-            <Skel className="h-6 w-12" />
-          </div>
-        ))}
-      </div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        {[0, 1, 2].map((i) => (
-          <Skel key={i} className="h-[104px] rounded-[12px]" />
-        ))}
-      </div>
-    </motion.div>
-  )
-}
-
-// Visual-first: one picture per step, a 2-line caption. No paragraphs.
-function HowItWorks() {
-  const steps: { n: string; t: string; c: string; art: string; obj?: boolean }[] = [
-    { n: '01', t: 'Say it', c: '“The Fed cuts in January”', art: '/assets/categories/md/economy.webp' },
-    { n: '02', t: 'See the crowd’s odds', c: 'Live Polymarket · Kalshi', art: '/assets/objects/telescope.webp', obj: true },
-    { n: '03', t: 'Back it or protect', c: 'You sign every trade', art: '/assets/objects/coins.webp', obj: true },
-  ]
-  return (
-    <motion.div key="empty" {...swap} className="grid gap-3 sm:grid-cols-3">
-      {steps.map(({ n, t, c, art, obj }, i) => (
-        <div key={n} className="m-enter overflow-hidden rounded-[12px] border border-[#2A2724] bg-[#121110]" style={iVar(i, { ['--m-delay' as string]: '200ms' })}>
-          <div className="relative grid h-[104px] place-items-center overflow-hidden bg-[#161514]">
-            {obj ? (
-              <img src={art} alt="" width={96} height={96} loading="lazy" decoding="async" className="h-[84px] w-auto object-contain drop-shadow-[0_10px_18px_rgba(0,0,0,0.6)]" />
-            ) : (
-              <img src={art} alt="" loading="lazy" decoding="async" className="absolute inset-0 size-full object-cover opacity-80" />
-            )}
-            <span className="absolute top-2.5 left-2.5 rounded-[5px] bg-[#121110]/80 px-1.5 py-0.5 font-mono text-[10px] text-gold">{n}</span>
-          </div>
-          <div className="p-4">
-            <div className="font-display text-[18px] leading-tight text-text-light">{t}</div>
-            <div className="mt-1 truncate font-mono text-[10.5px] tracking-[0.06em] text-[#8C8880] uppercase">{c}</div>
-          </div>
-        </div>
-      ))}
-    </motion.div>
-  )
-}
-
-function Belief() {
-  const [params, setParams] = useSearchParams()
-  const [text, setText] = useState(params.get('belief') ?? params.get('q') ?? '')
-  const [res, setRes] = useState<BeliefResult | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [conviction, setConviction] = useState<number | null>(null)
-  const lastText = useRef('')
-  const seq = useRef(0)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const first = useFirstVisit('ask-examples')
-
-  const run = async (t: string, c?: number | null) => {
-    const v = t.trim()
-    if (!v) return
-    const my = ++seq.current
-    lastText.current = v
-    setBusy(true)
-    try {
-      const r = await api.belief({ text: v, conviction: c ?? undefined })
-      if (my !== seq.current) return
-      setRes(r)
-      if (c == null) setConviction(r.user_prob)
-    } catch (e) {
-      if (my === seq.current) toast.error(e instanceof Error ? e.message : 'Could not price that hunch.')
-    } finally {
-      if (my === seq.current) setBusy(false)
+function useThread(): Item[] {
+  const turns = useChat((s) => s.turns)
+  const entries = useAsk((s) => s.entries)
+  return useMemo(() => {
+    const out: Item[] = []
+    let j = 0
+    for (let i = 0; i <= turns.length; i++) {
+      while (j < entries.length && entries[j].at <= i) out.push({ kind: 'whatif', e: entries[j++] })
+      const t = turns[i]
+      if (t) out.push({ kind: t.role === 'user' ? 'user' : 'bot', t })
     }
-  }
+    return out
+  }, [turns, entries])
+}
 
+export default function Ask() {
+  const [params, setParams] = useSearchParams()
+  const narrow = useNarrow(640)
+  const root = useRef<HTMLDivElement>(null)
+  useViewportFit(root)
+
+  // data the page reads: events (status line, suggestions, + menu) and notifications, both cached by their stores
+  const ready = usePortfolio((s) => !!s.portfolio?.holdings.length)
+  const holdings = usePortfolio((s) => s.portfolio?.holdings)
+  const eventsStatus = useRisk((s) => s.eventsStatus)
+  const loadEvents = useRisk((s) => s.loadEvents)
+  const events = useRisk((s) => s.events)
+  const horizon = useRisk((s) => s.horizon)
+  const setHorizon = useRisk((s) => s.setHorizon)
+  const notesStatus = useAutopilot((s) => s.status)
+  const loadNotes = useAutopilot((s) => s.load)
+  useEffect(() => {
+    if (ready && eventsStatus === 'idle') void loadEvents()
+  }, [ready, eventsStatus, loadEvents])
+  useEffect(() => {
+    if (ready && notesStatus === 'idle') void loadNotes()
+  }, [ready, notesStatus, loadNotes])
+
+  const [mode, setModeState] = useState<AskMode>(prefs.mode)
+  const [scope, setScopeState] = useState<string | null>(prefs.scope)
+  const [conviction, setConvictionState] = useState<number | null>(prefs.conviction)
+  const setMode = useCallback((m: AskMode) => setModeState((prefs.mode = m)), [])
+  const setScope = useCallback((s: string | null) => setScopeState((prefs.scope = s)), [])
+  const setConviction = useCallback((v: number | null) => setConvictionState((prefs.conviction = v)), [])
+
+  const send = useChat((s) => s.send)
+  const stopChat = useChat((s) => s.stop)
+  const clearChat = useChat((s) => s.clear)
+  const streaming = useChat((s) => s.streaming)
+  const draft = useChat((s) => s.draft)
+  const setDraft = useChat((s) => s.setDraft)
+  const askWhatIf = useAsk((s) => s.ask)
+  const stopWhatIf = useAsk((s) => s.stop)
+  const clearWhatIf = useAsk((s) => s.clear)
+  const pricing = useAsk((s) => s.entries.some((e) => e.status === 'loading'))
+  const busy = streaming || pricing
+
+  const items = useThread()
+  const empty = items.length === 0
+  const [initial] = useState(() => new Set(items.map((x) => (x.kind === 'whatif' ? x.e.id : x.t.id))))
+
+  const scopeHolding = holdings?.find((h) => h.symbol === scope)
+  const meta = `${scopeHolding ? `My ${scopeHolding.symbol}` : 'My portfolio'} · ${HORIZON_LABEL[horizon] ?? `Next ${horizon} days`}`
+
+  const submit = useCallback(
+    (text: string, forced?: AskMode) => {
+      const m = forced ?? (mode === 'whatif' || looksLikeScenario(text) ? 'whatif' : 'ask')
+      if (m === 'whatif') {
+        askWhatIf(text, { conviction, meta })
+        return
+      }
+      // the analyst reads the scope and horizon from the words
+      const ctx = [scopeHolding ? `about my ${scopeHolding.name} (${scopeHolding.symbol})` : '', horizon !== 90 ? `over the ${(HORIZON_LABEL[horizon] ?? `next ${horizon} days`).toLowerCase()}` : '']
+        .filter(Boolean)
+        .join(', ')
+      void send(ctx ? `${text} (${ctx})` : text)
+      const user = useChat.getState().turns.at(-2)
+      if (user?.role === 'user') chatMeta.set(user.id, meta)
+    },
+    [mode, conviction, meta, scopeHolding, horizon, askWhatIf, send],
+  )
+  const stop = useCallback(() => {
+    stopChat()
+    stopWhatIf()
+  }, [stopChat, stopWhatIf])
+  const clear = useCallback(() => {
+    clearChat()
+    clearWhatIf()
+    chatMeta.clear()
+  }, [clearChat, clearWhatIf])
+  const pick = useCallback((s: Suggestion) => submit(s.text, s.mode), [submit])
+  const takeDraft = useCallback(() => setDraft(''), [setDraft])
+
+  // ?belief= / ?q= from other screens: price it once, then drop the param
   useEffect(() => {
     const b = params.get('belief') ?? params.get('q')
     if (b) {
-      setText(b)
-      void run(b)
+      submit(b, 'whatif')
       setParams({}, { replace: true })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // follow the conversation while the reader is at the bottom; a scroll up unpins until they come back
+  const thread = useRef<HTMLDivElement>(null)
+  const pinned = useRef(true)
+  const last = items.at(-1)
+  const lastLen = last && last.kind !== 'whatif' ? last.t.content.length + last.t.tools.length : last?.kind === 'whatif' ? (last.e.status === 'done' ? 1 : 0) : 0
+  useLayoutEffect(() => {
+    pinned.current = true
+    const el = thread.current
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: initial.size && items.length === initial.size ? 'auto' : 'smooth' })
+  }, [items.length, initial])
   useEffect(() => {
-    if (conviction == null || !res || !lastText.current) return
-    if (Math.abs(conviction - res.user_prob) < 0.005) return
-    const t = setTimeout(() => void run(lastText.current, conviction), 260)
-    return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conviction])
+    const el = thread.current
+    if (!el || !pinned.current) return
+    // a finished What-if answer: show it from its question down rather than from its last line
+    const node = last?.kind === 'whatif' && last.e.status === 'done' ? el.querySelector<HTMLElement>(`[data-ask-item="${last.e.id}"]`) : null
+    if (node) el.scrollTo({ top: Math.min(el.scrollHeight, node.offsetTop - 16), behavior: 'smooth' })
+    else if (streaming) el.scrollTop = el.scrollHeight
+    else el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }, [lastLen, streaming])
 
-  const submit = (t: string) => {
-    setText(t)
-    setConviction(null)
-    setRes(null)
-    void run(t)
-  }
+  const suggestions = useSuggestions(narrow)
+  const firstVisit = useFirstVisit('ask-v4')
+  const placeholder = empty
+    ? 'Ask about your money, or say what you think will happen…'
+    : busy || narrow
+      ? 'Ask a follow-up…'
+      : 'Ask a follow-up, or say what else you think will happen…'
+  const column = 'mx-auto w-full max-w-[760px] min-[1800px]:max-w-[840px]'
 
-  return (
-    <>
-      <Card className="relative overflow-hidden">
-        <div className="absolute inset-0 bg-cover bg-center opacity-55" style={{ backgroundImage: 'url(/assets/paintings/foresight-1280.webp)' }} aria-hidden />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#0E0D0C]/40 via-[#0E0D0C]/75 to-[#0E0D0C]/95" aria-hidden />
-        <div className="relative flex flex-col gap-5 p-5 sm:p-7">
-          <div className="space-y-2">
-            <div className="font-mono text-[10px] tracking-[0.1em] text-gold-light uppercase">Ask · beliefs vs the market</div>
-            <h1 className="font-display text-[38px] leading-none text-text-light sm:text-[44px]">Price your hunch.</h1>
-          </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              submit(text)
-            }}
-            className="flex items-center gap-3 rounded-[10px] border border-[#5A4128] bg-[#0E0D0C]/90 py-1.5 pr-1.5 pl-4 transition-colors duration-[240ms] focus-within:border-[#8A5E34]"
-          >
-            <SparkleIcon className="size-4 shrink-0 text-gold" />
-            <input
-              ref={inputRef}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="I think AI chip stocks crash before summer"
-              aria-label="Your hunch"
-              className="min-w-0 flex-1 bg-transparent py-2 text-[15px] text-text-light outline-none placeholder:text-[#6B6862]"
-            />
-            <button type="submit" className="btn btn-md btn-accent" disabled={!text.trim() || (busy && !res)}>
-              {busy && !res && <Spinner label="Pricing" className="text-current" />}
-              Price it
-            </button>
-          </form>
-          <div className="flex flex-wrap gap-2">
-            {EXAMPLES.map((b, i) => (
-              <button key={b} onClick={() => submit(b)} className={cn('btn btn-sm btn-secondary-dark h-8 px-3 text-[12.5px] font-normal', first && enterCls(i))} style={iVar(i, { ['--m-delay' as string]: '160ms' })}>
-                {b}
-              </button>
-            ))}
-          </div>
-        </div>
-      </Card>
-
-      <Card className="p-5 sm:p-7">
-        <AnimatePresence mode="wait">
-          {res && conviction != null ? (
-            <Result key={res.interpretation} r={res} conviction={conviction} setConviction={setConviction} busy={busy} />
-          ) : busy ? (
-            <ResultSkeleton />
-          ) : (
-            <HowItWorks />
-          )}
-        </AnimatePresence>
-      </Card>
-    </>
-  )
-}
-
-function Analyst() {
-  const clear = useChat((s) => s.clear)
-  const has = useChat((s) => s.turns.length > 0)
-  return (
-    <Card className="flex h-[640px] flex-col overflow-hidden lg:sticky lg:top-[84px] lg:h-[calc(100dvh-120px)] lg:min-h-[600px]">
-      <div className="flex items-center justify-between gap-3 border-b border-[#2A2724] px-5 py-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="grid size-10 shrink-0 place-items-center rounded-full border border-[#2A2724] bg-[#1A1918] text-gold-light">
-            <LogoMark size={18} />
-          </div>
-          <div className="min-w-0">
-            <div className="font-display text-[19px] leading-tight text-text-light">Analyst</div>
-            <div className="truncate text-[12px] text-[#8C8880]">Grounded in your holdings and live odds</div>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {has && (
-            <button onClick={clear} className="m-fade-in btn btn-sm btn-ghost size-7 px-0 text-[#8C8880]" aria-label="New chat" title="New chat">
-              <EraserIcon />
-            </button>
-          )}
-          <span className="rounded-[6px] border border-[#3A3226] px-2 py-1 font-mono text-[9.5px] tracking-[0.1em] text-gold-light">CLAUDE · MCP</span>
-        </div>
-      </div>
-      <ChatThread className="px-5 pt-5" emptyTitle="Ask anything about your money." />
-      <div className="border-t border-[#2A2724] p-4">
-        <ChatComposer />
-      </div>
-    </Card>
-  )
-}
-
-export default function Ask() {
-  const ready = usePortfolio((s) => !!s.portfolio?.holdings.length)
-  const eventsStatus = useRisk((s) => s.eventsStatus)
-  const loadEvents = useRisk((s) => s.loadEvents)
-  useEffect(() => {
-    if (ready && eventsStatus === 'idle') void loadEvents()
-  }, [ready, eventsStatus, loadEvents])
-  const reduceMotion = useReducedMotion()
-  // first visit only (revisits get the route rise); reduced motion: everything is simply there
-  const firstVisit = useFirstVisit('ask') && !reduceMotion
   return (
     <MotionConfig reducedMotion="user">
-      <motion.div variants={stagger} initial={firstVisit ? 'hidden' : false} animate="show" className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1fr)_460px]">
-        <motion.div variants={rise} className="flex min-w-0 flex-col gap-5">
-          <Belief />
-        </motion.div>
-        <Analyst />
-      </motion.div>
+      <div ref={root} className="relative isolate flex flex-col" style={{ height: 'var(--ask-h, calc(100dvh - 120px))' }}>
+        <AskBackdrop veiled={!empty} />
+        <div className="relative z-[1] flex min-h-0 flex-1 flex-col">
+          {empty ? (
+            <div className="min-h-4 grow-[1]" />
+          ) : (
+            <div
+              ref={thread}
+              onScroll={(e) => {
+                const el = e.currentTarget
+                pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+              }}
+              className="relative -mx-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
+            >
+              <div className={cn(column, 'flex flex-col gap-[22px] pt-4 pb-8 sm:pt-10')}>
+                {items.map((x) => {
+                  const id = x.kind === 'whatif' ? x.e.id : x.t.id
+                  const fresh = !initial.has(id)
+                  if (x.kind === 'user') return <UserBubble key={id} text={x.t.content} meta={chatMeta.get(id)} fresh={fresh} />
+                  if (x.kind === 'bot')
+                    return (
+                      <AssistantRow key={id}>
+                        <ChatAnswer t={x.t} last={x === last} fresh={fresh} />
+                      </AssistantRow>
+                    )
+                  return (
+                    <div key={id} data-ask-item={id} className="flex flex-col gap-[22px]">
+                      <UserBubble text={x.e.text} meta={x.e.meta} fresh={fresh} />
+                      <AssistantRow>
+                        <WhatIfAnswer e={x.e} scope={scope} fresh={fresh} />
+                      </AssistantRow>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {empty && (
+            <div className={cn(column, 'flex flex-col items-center', firstVisit && 'm-enter')}>
+              <Greeting narrow={narrow} />
+              <div className="pt-2.5 pb-6 sm:pb-7">
+                <StatusLine />
+              </div>
+            </div>
+          )}
+
+          <motion.div layout="position" layoutDependency={empty} transition={{ duration: DUR.sheet, ease: EASE }} className={cn(column, 'shrink-0', !empty && 'pb-4 sm:pb-6')}>
+            <Composer
+              placeholder={placeholder}
+              busy={busy}
+              onSend={submit}
+              onStop={stop}
+              mode={mode}
+              setMode={setMode}
+              scope={scope}
+              setScope={setScope}
+              holdings={holdings ?? []}
+              horizon={horizon}
+              setHorizon={setHorizon}
+              conviction={conviction}
+              setConviction={setConviction}
+              events={events}
+              canClear={!empty}
+              onClear={clear}
+              draft={draft}
+              onDraftTaken={takeDraft}
+              autoFocus={empty}
+              narrow={narrow}
+              compact={!empty}
+            />
+          </motion.div>
+
+          {empty && (
+            <>
+              <div className={cn(column, 'pt-4 sm:pt-5')}>
+                <Suggestions items={suggestions} onPick={pick} animate={firstVisit} />
+              </div>
+              <div className="min-h-4 grow-[2]" />
+            </>
+          )}
+        </div>
+      </div>
     </MotionConfig>
   )
 }

@@ -1,7 +1,7 @@
 // One plan step (Pen v3 / Decision Card n6QIzs): image strip (event painting, or a logo pair for a rebalance) with kind
-// + "30% LIKELY" chips, serif title, mono caption, a PAY -> GET box, BAD CASE now/after bars, "+$3,584 BETTER", actions.
+// + "30% LIKELY" chips, serif title, mono caption, a PAY -> GET box, BAD CASE now/after bars, "$3,584 SMALLER", actions.
 import { memo } from 'react'
-import { ArrowRightIcon, ArrowsLeftRightIcon, ShieldCheckIcon, SparkleIcon, TrendUpIcon } from '@phosphor-icons/react'
+import { ArrowRightIcon, ArrowsLeftRightIcon, ShieldCheckIcon, SparkleIcon, TrendDownIcon, TrendUpIcon } from '@phosphor-icons/react'
 import type { PlanStep } from '@/lib/types'
 import { usd } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -44,7 +44,7 @@ function Chip({ children, className }: { children: React.ReactNode; className?: 
 
 function BadBar({ k, v, scale, tone, i }: { k: string; v: number; scale: number; tone: 'now' | 'after'; i: number }) {
   return (
-    <div className="grid grid-cols-[44px_minmax(0,1fr)_76px] items-center gap-3">
+    <div className="grid grid-cols-[52px_minmax(0,1fr)_76px] items-center gap-3">
       <span className="font-mono text-[9.5px] tracking-[0.08em] text-[#6B6862]">{k}</span>
       <div className="relative h-1.5 overflow-hidden rounded-full bg-[#24221F]">
         <GrowBar value={Math.min(1, Math.abs(v) / scale)} i={i} className={cn('absolute inset-0 rounded-full', tone === 'now' ? 'bg-[#D9775C]' : 'bg-[#E3C79A]')} />
@@ -60,6 +60,9 @@ export const DecisionCard = memo(function DecisionCard({ step, onReview, onDismi
   const gainStep = isGainStep(step)
   const chance = payChance(step)
   const scale = Math.max(1, Math.abs(scaleUsd ?? step.before.bad_case_usd), Math.abs(step.after.bad_case_usd))
+  // step.before is the bad case after the steps ranked above this one, so only the first step's bar is today's figure.
+  const fromToday = step.rank <= 1 || (scaleUsd != null && Math.abs(Math.abs(step.before.bad_case_usd) - scaleUsd) < 1)
+  const smaller = step.gain_usd >= 0
   const into = step.trade?.into ?? step.symbols[1] ?? 'USDC'
   const from = step.trade?.symbol ?? step.symbol ?? step.symbols[0] ?? ''
   return (
@@ -106,15 +109,22 @@ export const DecisionCard = memo(function DecisionCard({ step, onReview, onDismi
 
         <div className="space-y-2">
           <div className="font-mono text-[9.5px] tracking-[0.1em] text-[#8C8880]">BAD CASE · 1 IN 20</div>
-          <BadBar k="NOW" v={step.before.bad_case_usd} scale={scale} tone="now" i={0} />
+          <BadBar k={fromToday ? 'NOW' : 'BEFORE'} v={step.before.bad_case_usd} scale={scale} tone="now" i={0} />
           <BadBar k="AFTER" v={step.after.bad_case_usd} scale={scale} tone="after" i={1} />
         </div>
 
         <div className="mt-auto flex items-center gap-2 pt-1">
-          <span className="inline-flex items-center gap-1.5 rounded-[6px] bg-[#1A2219] px-2 py-1.5 font-mono text-[10px] tracking-[0.08em] text-up">
-            <TrendUpIcon className="size-3" />
-            {gainStep ? `${usd(step.expected_gain_usd ?? 0, { sign: true })} ON AVERAGE` : `${usd(step.gain_usd, { sign: true })} BETTER`}
-          </span>
+          {gainStep ? (
+            <span className="inline-flex items-center gap-1.5 rounded-[6px] bg-[#1C1B19] px-2 py-1.5 font-mono text-[10px] tracking-[0.08em] text-[#D8D4CC] ring-1 ring-[#2A2724]">
+              <TrendUpIcon className="size-3" />
+              {`${usd(step.expected_gain_usd ?? 0, { sign: true })} ON AVERAGE`}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-[6px] bg-[#221A12] px-2 py-1.5 font-mono text-[10px] tracking-[0.08em] text-gold-light ring-1 ring-[#5A4128]/60">
+              <TrendDownIcon className="size-3" />
+              {`${usd(Math.abs(step.gain_usd))} ${smaller ? 'SMALLER' : 'BIGGER'}`}
+            </span>
+          )}
           <span className="flex-1" />
           {onDismiss && (
             <button type="button" className="btn btn-sm btn-ghost px-2 text-[13px] text-[#8C8880]" onClick={() => onDismiss(step)}>

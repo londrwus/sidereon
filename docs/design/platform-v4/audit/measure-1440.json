@@ -1,0 +1,172 @@
+{
+ "today": {
+  "path": "/app",
+  "height": 3868,
+  "rounded_blocks": 13
+ },
+ "future": {
+  "path": "/app/future",
+  "height": 2723,
+  "rounded_blocks": 0
+ },
+ "protect": {
+  "path": "/app/protect",
+  "height": 1578,
+  "rounded_blocks": 0
+ },
+ "autopilot": {
+  "path": "/app/protect/autopilot",
+  "height": 1578,
+  "rounded_blocks": 0
+ },
+ "ask": {
+  "path": "/app/ask",
+  "height": 985,
+  "rounded_blocks": 0
+ },
+ "explore": {
+  "path": "/app/explore",
+  "height": 5166,
+  "rounded_blocks": 50
+ },
+ "explore-detail": {
+  "path": "/app/explore/polymarket%3A3748067",
+  "height": 2442,
+  "rounded_blocks": 10
+ },
+ "accounts": {
+  "path": "/app/accounts",
+  "height": 1048,
+  "rounded_blocks": 2
+ },
+ "developers": {
+  "path": "/app/developers",
+  "height": 1161,
+  "rounded_blocks": 4
+ },
+ "verify": {
+  "path": "/app/verify",
+  "height": 900,
+  "rounded_blocks": 0
+ },
+ "header": {
+  "header_inner": [
+   0,
+   1440,
+   1440,
+   61
+  ],
+  "pad": [
+   "0px",
+   "0px"
+  ],
+  "maxw": "none",
+  "logo": [
+   0,
+   1440,
+   1440,
+   60
+  ],
+  "nav": [
+   196,
+   577,
+   381,
+   60
+  ],
+  "right": [
+   0,
+   1440,
+   1440,
+   60
+  ],
+  "navlinks": [
+   [
+    "Today",
+    [
+     196,
+     269,
+     73,
+     60
+    ]
+   ],
+   [
+    "Future",
+    [
+     273,
+     347,
+     74,
+     60
+    ]
+   ],
+   [
+    "Protect",
+    [
+     351,
+     430,
+     80,
+     60
+    ]
+   ],
+   [
+    "Ask",
+    [
+     434,
+     491,
+     57,
+     60
+    ]
+   ],
+   [
+    "Explore",
+    [
+     495,
+     577,
+     82,
+     60
+    ]
+   ]
+  ],
+  "rightkids": [
+   [
+    "A",
+    "Sidereon",
+    [
+     32,
+     140,
+     108,
+     26
+    ]
+   ],
+   [
+    "NAV",
+    "TodayFutureProtectAskExplore",
+    [
+     196,
+     577,
+     381,
+     60
+    ]
+   ],
+   [
+    "DIV",
+    "Ask anything or search an even",
+    [
+     748,
+     1408,
+     660,
+     36
+    ]
+   ]
+  ],
+  "main": [
+   0,
+   1440,
+   1440,
+   3771
+  ],
+  "mainpad": [
+   "32px"
+  ],
+  "vw": 1440
+ }
+}

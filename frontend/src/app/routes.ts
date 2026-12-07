@@ -6,6 +6,7 @@ import { hasKnownHoldings } from '@/lib/mirror'
 export const screens = {
   onboarding: loader(() => import('./screens/Onboarding')),
   today: loader(() => import('./screens/Today')),
+  portfolio: loader(() => import('./screens/Portfolio')),
   future: loader(() => import('./screens/Future')),
   protect: loader(() => import('./screens/Protect')),
   ask: loader(() => import('./screens/Ask')),
@@ -37,6 +38,7 @@ export function loaderFor(pathname: string): (() => Promise<unknown>) | null {
   const p = pathname.replace(/\/+$/, '')
   if (p === '/app') return screens.today
   if (p === '/app/connect') return screens.onboarding
+  if (p === '/app/portfolio') return screens.portfolio
   if (p === '/app/future' || p === '/app/risk') return screens.future
   if (p === '/app/protect' || p.startsWith('/app/protect/') || p === '/app/hedges') return screens.protect
   if (p === '/app/ask') return screens.ask
@@ -72,6 +74,7 @@ export function prefetchRoute(pathname: string) {
 type WarmManifest = { f: string[]; k: Record<string, number[]> }
 const warmOrder: Array<[keyof typeof screens | keyof typeof overlays, () => Promise<unknown>]> = [
   ['today', screens.today],
+  ['portfolio', screens.portfolio],
   ['future', screens.future],
   ['protect', screens.protect],
   ['ask', screens.ask],

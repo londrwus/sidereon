@@ -345,17 +345,19 @@ class HedgeServiceImpl:
         my, mn = impact_identity(p, dp)
         perp_yes, perp_no = sign * notional * my, sign * notional * mn
         side = "yes" if d < 0 else "no"
+        # What the perp makes in the bad case (the event's side that hurts the holdings), not the YES-vs-NO swing.
+        gain = max(0.0, perp_yes if side == "yes" else perp_no)
         direction = "Short" if short else "Long"
         note = (f"{direction} {_usd(notional)} of the {sym} perp on Phoenix. {sym} moves about {dp:+.1%} between YES and "
-                f"NO on this event, so the position gains about {_usd(abs(perp_yes - perp_no))} across the swing, "
-                f"offsetting the loss on your holdings. Costs about {_usd(fees)} in taker fees plus hourly funding; "
+                f"NO on this event, so if {side.upper()} happens the position gains about {_usd(gain)}, "
+                f"offsetting part of the loss on your holdings. Costs about {_usd(fees)} in taker fees plus hourly funding; "
                 f"needs ~{_usd(notional / PERP_LEVERAGE)} USDC margin at {PERP_LEVERAGE:.0f}x. "
                 f"Unlike an outcome token it also hedges unrelated moves in {sym}.")
         q = HedgeQuote(
             instrument="perp", market_id=market.id, question=market.question, side=side,  # type: ignore[arg-type]
             venue="phoenix", shares=round(notional / mark, 4) if mark else 0.0, price=round(mark or 0.0, 4),
-            cost_usd=round(fees, 2), payout_usd=round(abs(perp_yes - perp_no), 2),
-            protected_loss_usd=round(abs(perp_yes - perp_no) - fees, 2), coverage=round(coverage, 4),
+            cost_usd=round(fees, 2), payout_usd=round(gain, 2),
+            protected_loss_usd=round(gain - fees, 2), coverage=round(coverage, 4),
             unhedged=ScenarioPnl(yes_usd=round(ev.impact_yes_usd, 2), no_usd=round(ev.impact_no_usd, 2)),
             hedged=ScenarioPnl(yes_usd=round(ev.impact_yes_usd + perp_yes - fees, 2),
                                no_usd=round(ev.impact_no_usd + perp_no - fees, 2)),

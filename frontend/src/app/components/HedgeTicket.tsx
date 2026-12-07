@@ -221,7 +221,16 @@ export function HedgeTicket() {
   const seg = useSegGroup()
 
   const happensProb = quote?.side === 'no' ? 1 - p : p
-  const getUsd = quote ? (quote.payout_usd > 0 ? quote.payout_usd : quote.protected_loss_usd) : 0
+  // An outcome token pays its face value. A perp or a trim pays nothing out: what it does is cut the loss when the event
+  // happens, so show that gain after fees (and funding) on the side the cover is for, not the full YES-vs-NO swing.
+  const coverKey = quote?.side === 'no' ? 'no_usd' : 'yes_usd'
+  const getUsd = !quote
+    ? 0
+    : quote.instrument === 'outcome'
+      ? quote.payout_usd > 0
+        ? quote.payout_usd
+        : quote.protected_loss_usd
+      : Math.max(0, quote.hedged[coverKey] - quote.unhedged[coverKey])
   const thumb = event?.market ?? (quote ? { image: null, category: null, id: quote.market_id } : null)
   const saved = () =>
     toast.success('Saved as planned protection', {
@@ -284,7 +293,7 @@ export function HedgeTicket() {
                   </div>
                   <ArrowRightIcon className="size-4 text-[#A9A49B]" />
                   <div className="min-w-0 text-right">
-                    <div className="truncate font-mono text-[9.5px] tracking-[0.1em] text-[#A9A49B]">{quote.instrument === 'outcome' ? 'YOU GET IF IT HAPPENS' : 'OFFSETS IF IT HAPPENS'}</div>
+                    <div className="truncate font-mono text-[9.5px] tracking-[0.1em] text-[#A9A49B]">{quote.instrument === 'outcome' ? 'YOU GET IF IT HAPPENS' : 'CUTS THE LOSS BY'}</div>
                     <div className="tabular mt-1.5 truncate font-display text-[30px] leading-none text-gold-light">{usd(getUsd)}</div>
                   </div>
                 </div>

@@ -97,9 +97,13 @@ def text_of(message: Any) -> str:
     return "".join(b.text for b in message.content if getattr(b, "type", None) == "text")
 
 
+THINKING_ROOM = 14_000
+
+
 class AnthropicLLM:
-    def __init__(self, settings: Settings, timeout: float = 30.0) -> None:
+    def __init__(self, settings: Settings, timeout: float = 120.0) -> None:
         self.model = settings.anthropic_model
+        self.effort = settings.anthropic_effort
         self._client: anthropic.AsyncAnthropic | None = None
         if settings.anthropic_api_key:
             self._client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key, timeout=timeout, max_retries=1,
@@ -119,10 +123,10 @@ class AnthropicLLM:
         try:
             msg = await self._client.messages.create(
                 model=self.model,
-                max_tokens=max_tokens,
+                # adaptive thinking (on by default) shares max_tokens with the answer: leave room for it
+                max_tokens=max_tokens + THINKING_ROOM,
                 system=cached_system(system),
-                thinking={"type": "disabled"},
-                output_config={"effort": "low"},
+                output_config={"effort": self.effort},
                 messages=[{"role": "user", "content": user}],
             )
         except anthropic.APIConnectionError as exc:

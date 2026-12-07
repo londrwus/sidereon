@@ -18,8 +18,13 @@ Spec (shared with the Rust crate `sidereon_engine`, engine/README.md):
                   capped at r_i. Terminal bound only (a path that touches the exit and comes back is not closed).
     T = horizon_days / 365
 
-    per path:  z = sqrt(T) L n (L L' = cov, n ~ N(0, I)); Student-t if 2 < df < inf: z *= sqrt((df-2)/chi2_df)
+    per path:  z = sqrt(T) L n (L L' = cov, n ~ N(0, I))
                g_i = exp((mu_i - cov_ii / 2) T + z_i)
+               Student-t if 2 < df < inf: u = sqrt((df-2)/chi2_df) per path, z_i *= k_i min(u, c_i) with
+               c_i = clip(T_LOG_CAP / s_i, 1, T_SCALE_MAX), s_i = sqrt(cov_ii T), k_i = E[min(u, c_i)^2]^-1/2 (same
+               variance), and g_i = exp(mu_i T - ln M_i + z_i), M_i = E[exp(k_i^2 min(u, c_i)^2 s_i^2 / 2)]
+               (t_mixing_terms), so E[g_i] = exp(mu_i T) exactly. Uncapped, exp of a t-scaled normal has an infinite
+               mean: `expected` rode on single paths (a 1Y what-if read +48k on a 124k portfolio, above its p95).
                event k YES iff sqrt(rho) M + sqrt(1-rho) eps_k < Phi^-1(p_k)
                f_k = 1 - p_k if YES else -p_k            (centred: the market price already embeds p)
                J_i = sum_k f_k Delta_ki ;  end_i = V_i g_i max(1 + J_i, 0.01)   (jump floored at -99%)
@@ -62,6 +67,11 @@ log = logging.getLogger(__name__)
 PCTS = (1, 5, 10, 25, 50, 75, 90, 95, 99)
 BINS = 40
 JUMP_FLOOR = 0.01
+# Student-t mixing caps (= sidereon_engine sim.rs T_SCALE_MAX / T_LOG_CAP / T_QUAD_NODES): a path's diffusion at most
+# ~3x its usual size, and a scaled shock's sd near <= 2 log units on high-vol assets (s_i > 2/3)
+T_SCALE_MAX = 3.0
+T_LOG_CAP = 2.0
+_T_QUAD_NODES = 2000
 _CHUNK = 25_000
 W_FLOOR = 1e-9
 DRAWDOWN_LINE = 0.20
@@ -104,6 +114,25 @@ def _end_floor(values: np.ndarray, exit_ratio: list[float] | None) -> np.ndarray
     return np.where(r > 0, values * r, -np.inf)
 
 
+def t_mixing_terms(df: float, s2: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per-asset (c_i, k_i, ln M_i) for diffusion variances s2_i = cov_ii T (sidereon_engine `t_mixing_terms`):
+    midpoint rule in y = ln X, X ~ chi2_df, on [ln 1e-8, ln(df + 40 sqrt(2 df) + 40)], self-normalized weights."""
+    s2 = np.maximum(np.asarray(s2, dtype=float), 0.0)
+    lo, hi = math.log(1e-8), math.log(df + 40.0 * math.sqrt(2.0 * df) + 40.0)
+    h = (hi - lo) / _T_QUAD_NODES
+    x = np.exp(lo + (np.arange(_T_QUAD_NODES) + 0.5) * h)
+    lw = 0.5 * df * np.log(x) - 0.5 * x
+    w = np.exp(lw - lw.max())
+    w /= w.sum()
+    u2 = (df - 2.0) / x
+    pos = s2 > 0
+    c = np.where(pos, np.clip(T_LOG_CAP / np.sqrt(np.where(pos, s2, 1.0)), 1.0, T_SCALE_MAX), T_SCALE_MAX)
+    capped = np.minimum(u2[None, :], (c * c)[:, None])  # N x nodes
+    k2 = 1.0 / (capped @ w)
+    log_m = np.where(pos, np.log(np.exp(0.5 * (s2 * k2)[:, None] * capped) @ w), 0.0)
+    return c, np.sqrt(k2), log_m
+
+
 def _ppf(p: float) -> float:
     if p <= 0.0:
         return -math.inf
@@ -128,6 +157,7 @@ class NumpySimulator:
         t = max(horizon_days, 1) / 365.0
         factor = _psd_factor(cov_a) * math.sqrt(t)
         drift = (mu_a - 0.5 * np.diag(cov_a)) * t
+        self._s2 = np.maximum(np.diag(cov_a), 0.0) * t
         thr = np.array([_ppf(x) for x in p])
         self._start = start = float(v.sum())
         port_var = max(float(v @ (0.5 * (cov_a + cov_a.T)) @ v), 0.0)
@@ -141,6 +171,9 @@ class NumpySimulator:
         n, k = v.size, p.size
         use_t = df is not None and 2.0 < df < math.inf
         rho = min(max(event_corr, 0.0), 1.0)
+        if use_t:
+            t_cap, t_k, log_m = t_mixing_terms(df, self._s2)
+            drift = drift + 0.5 * self._s2 - log_m  # mu T - ln M_i (the capped mixture's mean correction)
         rho_v = None
         if event_corr_vec is not None and len(event_corr_vec) == k:
             rho_v = np.clip(np.asarray(event_corr_vec, dtype=float), 0.0, 1.0)
@@ -150,7 +183,8 @@ class NumpySimulator:
             ts = np.ones(m)
             if use_t:
                 ts = np.sqrt((df - 2.0) / rng.chisquare(df, m))
-                z *= ts[:, None]
+                z *= t_k * np.minimum(ts[:, None], t_cap)
+                ts = np.minimum(ts, T_SCALE_MAX)
             vg = v * np.exp(drift + z)
             if k:
                 if rho_v is None:

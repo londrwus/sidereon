@@ -1,62 +1,42 @@
-// Today (/app), platform v3 (docs/PLATFORM_V3.md, Pen XuXcl / nuYfK): the portfolio's next 90 days and what to do
-// about it, first. Net worth + forecast cone | Sidereon's plan; the plan's decision cards; coming up | Autopilot;
-// then the v2 holdings, allocation and accounts; markets last ("Moving now in Explore").
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+// Today (/app), platform v3 (docs/PLATFORM_V3.md, Pen XuXcl / nuYfK) with the v4 pieces (Pen Platform v4 / Components):
+// the portfolio's next 90 days and what to do about it, first. Greeting + verdict; net worth + forecast cone with the
+// status chips | Sidereon's plan (its details open in a centred modal); the plan's decision cards; coming up (biggest
+// risk tagged) | Autopilot; then holdings, allocation and accounts (components/portfolio, shared with the Portfolio
+// tab); markets last ("Moving now in Explore").
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { motion } from 'motion/react'
-import { ArrowRightIcon, CaretDownIcon, ClockCounterClockwiseIcon } from '@phosphor-icons/react'
-import { PROVIDER_LABEL, pct, prob, relativeTime, usd, usdAmount } from '@/lib/format'
-import type { Account, Holding, HistoryRange, Portfolio as P, PlanStep } from '@/lib/types'
+import { ArrowRightIcon, ChartBarIcon, ClockCounterClockwiseIcon, ShieldCheckIcon, TrendDownIcon } from '@phosphor-icons/react'
+import { pct, relativeTime, usd } from '@/lib/format'
+import type { HistoryRange, Portfolio as P, PlanStep, Simulation, TimelineEvent } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { betLine, equityOf, holdingRisks, isPerp, perpLine, pnlShare, shortQuestion, userMove } from '../derive'
-import { BigMoney, EmptyState, GhostButton, useNarrow } from '../components/kit'
-import { groupOf, type AllocKey } from '../components/v2/alloc'
-import { AssetLogo, venueLogo } from '../components/v2/AssetLogo'
+import { shortQuestion } from '../derive'
+import { BigMoney, EmptyState, GhostButton } from '../components/kit'
 import { EventRow, worstOutcome } from '../components/v2/EventRow'
 import { MarketCard, type CardImpact } from '../components/v2/MarketCard'
-import { MarketThumb } from '../components/v2/MarketThumb'
-import { Skeleton, SkeletonCard, SkeletonRows, SkeletonText } from '../components/v2/Skeleton'
+import { Skeleton, SkeletonCard, SkeletonRows } from '../components/v2/Skeleton'
 import { useExplore, useLiveCount } from '../components/v2/TickerTape'
 import { ForecastCone } from '../components/v3/ForecastCone'
 import { DecisionCard } from '../components/v3/DecisionCard'
 import { RuleRow } from '../components/v3/RuleRow'
 import { PlanSummary, pickDeals } from '../components/v3/PlanSummary'
 import { ComingUp } from '../components/v3/ComingUp'
-import { AccountsStack } from '../components/v3/AccountsStack'
 import { WhatChanged } from '../components/v3/WhatChanged'
+import { deriveVerdict, Verdict } from '../components/v3/Verdict'
+import { ChipIcon, MiniGauge, StatusChip } from '../components/v3/StatusChip'
+import { LiveMs } from '../components/v3/LiveMs'
+import { Glossary, GLOSSARY } from '../components/v3/Glossary'
+import { DetailModal } from '../components/v3/DetailModal'
+import { Card, Eyebrow, Signed, useMd } from '../components/portfolio/parts'
 import { useMonitorChanges } from '../store/monitor'
 import { expectedOf, timelineEvents, useForecast, type Horizons } from '../hooks/useForecast'
-import { usePortfolioKey } from '../hooks/useWhatIf'
+import { usePortfolioKey, useWhatIf } from '../hooks/useWhatIf'
 import { personaName, usePortfolio } from '../store/portfolio'
 import { ForYouCard } from '../components/ForYou'
 import { protectFirst, useForYouData } from '../store/foryou'
 import { unreadCount, useAutopilot, usePlan } from '../store/plan'
 import { hedgedShare, useRisk } from '../store/risk'
 import { explorePath, reviewStep, useUi } from '../store/ui'
-import { DUR, EASE, Reveal, Stagger, StaggerItem, Ticker, iVar, useFirstVisit, useFlash } from '../motion'
-import { isSolanaStock, OnSolanaChip } from '../components/v2/OnSolanaChip'
-
-
-// The allocation donut (recharts) loads off the critical path: the hero value, cone and plan paint first.
-const loadDonut = () => import('../components/v2/AllocationDonut')
-const AllocationDonut = lazy(loadDonut)
-// Fetch the chart chunks as soon as there is a portfolio with holdings to chart (in parallel with the screen's first
-// render), but never for an empty portfolio (onboarding) or while /portfolio is still loading on a slow link.
-if (typeof window !== 'undefined') {
-  const warm = () => void loadDonut()
-  if (usePortfolio.getState().portfolio?.holdings.length) warm()
-  else {
-    const off = usePortfolio.subscribe((st) => {
-      if (st.portfolio?.holdings.length) {
-        off()
-        warm()
-      }
-    })
-  }
-}
-
-/** One tree per breakpoint instead of CSS-hidden duplicates (Tailwind md = 768px, lg = 1024px). */
-const useMd = () => !useNarrow(767)
+import { DUR, GrowBar, Reveal, Stagger, StaggerItem, Ticker, useFirstVisit } from '../motion'
 
 // Ticker formatters (run per frame while a number counts: keep them cheap, Intl formatters are cached in lib/format)
 const fmtSignedCents = (v: number) => usd(v, { sign: true, cents: true })
@@ -66,73 +46,18 @@ const fmtPctInt = (v: number) => `${Math.round(v)}%`
 /** Literal classes so Tailwind emits them: CSS stagger index for components that only take a className. */
 const I_VAR = ['[--i:0]', '[--i:1]', '[--i:2]', '[--i:3]'] as const
 
-/** change_24h_pct is in percent (1.66 = +1.66%). */
-const chg = (h: Holding) => (h.change_24h_pct ?? 0) / 100
-
-/** "−$2.34 · −42%": gain or loss since the user got in (bets: vs cost; perps: vs the collateral put in). */
-function pnlLabel(h: Holding): string | null {
-  if (h.pnl_usd == null) return null
-  const share = pnlShare(h)
-  return usdAmount(h.pnl_usd, { sign: true }) + (share != null ? ` · ${pct(share, { sign: true, digits: 0 })}` : '')
-}
-
-/** The 24h cell's hover: for a short, say why a rising price shows red. */
-function moveTitle(h: Holding): string | undefined {
-  if (!isPerp(h) || h.quantity >= 0 || h.change_24h_pct == null) return undefined
-  return `Price ${pct(chg(h), { sign: true })} in 24h. You are short, so a rise costs you and a fall pays you.`
-}
-
-function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <section className={cn('rounded-xl border border-[#2A2724] bg-[#161514]', className)}>{children}</section>
-}
-
-function Eyebrow({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('font-mono text-[10px] tracking-[0.08em] text-text-dim uppercase', className)}>{children}</div>
-}
-
-function Signed({ v, children, className }: { v: number; children: ReactNode; className?: string }) {
-  return <span className={cn('tabular', v > 0 ? 'text-up' : v < 0 ? 'text-down' : 'text-text-dim', className)}>{children}</span>
-}
-
-/** A number that tints up/down for 600 ms when `value` changes after mount (live refresh); no re-render per frame. */
-function FlashNum({ value, children, className }: { value: number; children: ReactNode; className?: string }) {
-  const ref = useRef<HTMLSpanElement>(null)
-  useFlash(ref, value)
-  return (
-    <span ref={ref} className={className}>
-      {children}
-    </span>
-  )
-}
-
 function greeting() {
   const h = new Date().getHours()
   return h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 }
 
-function accountKind(a: Account): string {
-  if (a.provider === 'solana') return `Solana wallet · ${a.address ? 'live' : 'synced'}`
-  if (a.provider === 'polymarket' || a.provider === 'jupiter') return 'Prediction market · live'
-  if (a.provider === 'phoenix') return 'Perps · live'
-  if (a.provider === 'trading212') return 'Broker · API key'
-  if (a.provider === 'ibkr') return 'Broker · CSV import'
-  if (a.provider === 'evm') return 'EVM wallet · live'
-  return PROVIDER_LABEL[a.provider] ?? a.provider
-}
-
-function AccountLogo({ a, size = 32 }: { a: Account; size?: number }) {
-  const src = venueLogo(a.label.split(' ')[0]) ?? venueLogo(a.provider)
-  return <AssetLogo symbol={a.label} logoUrl={src} assetClass="other" size={size} square />
-}
+type VerdictRead = ReturnType<typeof deriveVerdict>
 
 // ------------------------------------------------------------------------------------------------ header
 
-// ------------------------------------------------------------------------------------------------ header
-
-function Header({ p }: { p: P }) {
+function Header({ p, verdict }: { p: P; verdict: VerdictRead }) {
   const isDemo = usePortfolio((s) => s.isDemo)
   const demoPersona = usePortfolio((s) => s.demoPersona)
-  const navigate = useNavigate()
   const last = p.accounts.reduce((m, a) => (a.last_synced > m ? a.last_synced : m), '')
   const date = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
   return (
@@ -146,12 +71,7 @@ function Header({ p }: { p: P }) {
           {date} · {p.accounts.length} account{p.accounts.length === 1 ? '' : 's'} · synced {relativeTime(last)}
         </p>
       </div>
-      <div className="flex items-center gap-5">
-        <AccountsStack accounts={p.accounts} />
-        <button onClick={() => navigate('/app/connect')} className="btn btn-md btn-secondary m-press">
-          + Add account
-        </button>
-      </div>
+      <Verdict state={verdict.state} line={verdict.line} align="right" className="max-w-[360px]" />
     </StaggerItem>
   )
 }
@@ -222,11 +142,141 @@ function useCoverage() {
   return Math.max(fromPlan, hedgedShare(events, hedges))
 }
 
-function StatCell({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+function StatCell({ label, children, className }: { label: ReactNode; children: ReactNode; className?: string }) {
   return (
     <div className={cn('flex min-w-0 flex-col gap-1.5', className)}>
       <Eyebrow>{label}</Eyebrow>
       <div className="truncate font-mono text-[13px] text-text-light tabular">{children}</div>
+    </div>
+  )
+}
+
+const paths = (sim: Simulation | null) => (sim?.paths ?? 20000).toLocaleString('en-US')
+
+/** Bad 90 days in one place: the number, what it means, the chances around it and the events behind it. */
+function BadCaseModal({ open, onOpenChange, sim }: { open: boolean; onOpenChange: (o: boolean) => void; sim: Simulation | null }) {
+  const navigate = useNavigate()
+  if (!sim) return null
+  const start = sim.start_value_usd
+  const bad = sim.percentiles.p5 - start
+  const good = sim.percentiles.p95 - start
+  const drivers = [...sim.event_contributions].sort((a, b) => b.cvar_share - a.cvar_share).slice(0, 4)
+  const top = Math.max(0.01, ...drivers.map((d) => d.cvar_share))
+  const facts: [string, ReactNode][] = [
+    ['Bad 90 days', <span className="text-down">{usd(bad)}</span>],
+    ['Expected', usd(sim.expected_usd)],
+    ['Good case · 1 in 20', <span className="text-up">{usd(good, { sign: true })}</span>],
+    ['Chance of −10%', `${Math.round(sim.prob_loss_10pct * 100)}% · ${oneIn(sim.prob_loss_10pct)}`],
+  ]
+  if (sim.prob_drawdown_20 != null) facts.push(['Chance of a 20% dip', dipLabel(sim.prob_drawdown_20)])
+  const go = (to: string) => {
+    onOpenChange(false)
+    navigate(to)
+  }
+  return (
+    <DetailModal
+      open={open}
+      onOpenChange={onOpenChange}
+      thumb={
+        <span className="grid size-[52px] place-items-center rounded-[10px] border border-[#3A2A24] bg-[#211915] text-[#E58C72]">
+          <TrendDownIcon className="size-6" />
+        </span>
+      }
+      eyebrow="Bad 90 days"
+      eyebrowGold="1 in 20"
+      title={`You could lose ${usd(Math.abs(bad))} or more`}
+      meta={`${paths(sim)} simulations of the next 90 days · from live odds`}
+      left={
+        <>
+          <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 rounded-[12px] border border-[#4A2E24] bg-gradient-to-br from-[#2A1712] to-[#1A1412] px-5 py-4">
+            <div className="min-w-0">
+              <div className="font-mono text-[9.5px] tracking-[0.1em] text-[#A9A49B] uppercase">Today</div>
+              <div className="tabular mt-1.5 truncate font-display text-[28px] leading-none text-text-light">{usd(start)}</div>
+            </div>
+            <ArrowRightIcon className="size-4 text-[#A9A49B]" />
+            <div className="min-w-0 text-right">
+              <div className="truncate font-mono text-[9.5px] tracking-[0.1em] text-[#A9A49B] uppercase">In the bad case</div>
+              <div className="tabular mt-1.5 truncate font-display text-[28px] leading-none text-down">{usd(sim.percentiles.p5)}</div>
+            </div>
+          </div>
+          <p className="text-[13.5px] leading-relaxed text-[#D6D1C9]">
+            <Glossary word={GLOSSARY.bad90.word} className="font-medium text-text-light">
+              {GLOSSARY.bad90.body}
+            </Glossary>{' '}
+            is how much you lose in the worst 1 of every 20 simulated next 90 days. Most of the time it goes better than this.
+          </p>
+          <LiveMs ms={sim.elapsed_ms} paths={sim.paths} />
+        </>
+      }
+      right={
+        <>
+          <div className="divide-y divide-[#24221F] rounded-[12px] border border-[#2A2724] bg-[#151413]">
+            {facts.map(([k, v]) => (
+              <div key={k} className="flex items-center justify-between gap-4 px-4 py-3">
+                <span className="font-mono text-[9.5px] tracking-[0.1em] text-[#8C8880] uppercase">{k}</span>
+                <span className="tabular truncate font-mono text-[13px] text-text-light">{v}</span>
+              </div>
+            ))}
+          </div>
+          {drivers.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="font-mono text-[9.5px] tracking-[0.1em] text-[#8C8880] uppercase">What drives the bad case</div>
+              {drivers.map((d, i) => (
+                <div key={d.market_id} className="grid grid-cols-[minmax(0,1fr)_88px_40px] items-center gap-3">
+                  <span className="truncate text-[12.5px] text-[#D6D1C9]" title={d.question}>
+                    {shortQuestion(d.question, 40)}
+                  </span>
+                  <span className="relative h-1.5 overflow-hidden rounded-full bg-[#24221F]">
+                    <GrowBar value={d.cvar_share / top} i={i} className="absolute inset-0 rounded-full bg-[#D9775C]" />
+                  </span>
+                  <span className="tabular text-right font-mono text-[11.5px] text-text-dim">{Math.round(d.cvar_share * 100)}%</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      }
+      actions={
+        <button type="button" onClick={() => go('/app/future')} className="inline-flex items-center gap-1.5 text-[13px] text-text-dim transition-colors hover:text-text-light">
+          <ChartBarIcon className="size-4" />
+          See all simulations
+        </button>
+      }
+      cta={
+        <button className="btn btn-lg btn-accent" onClick={() => go('/app/protect')}>
+          Make it smaller
+        </button>
+      }
+      fine="Simulations, not a promise · from live market odds · not advice"
+    />
+  )
+}
+
+/** The hero's status chips (Pen v4 LkhbH): bad 90 days, covered, Autopilot, simulations; each opens one place. */
+function HeroChips({ sim, coverage, onBad, className }: { sim: Simulation | null; coverage: number; onBad: () => void; className?: string }) {
+  const steps = usePlan((s) => (s.plan?.steps ?? []).filter((st) => !s.dismissed.includes(st.id)).length)
+  const rulesOn = useAutopilot((s) => s.rules.filter((r) => r.enabled).length)
+  const bad = sim ? sim.percentiles.p5 - sim.start_value_usd : null
+  const covered = Math.round(coverage * 100)
+  return (
+    <div className={cn('flex items-center gap-1.5', className)}>
+      {bad != null ? (
+        <StatusChip icon={<ChipIcon tone="down"><TrendDownIcon /></ChipIcon>} tag="1 in 20" onClick={onBad} title={GLOSSARY.bad90.body}>
+          Bad 90 days {fmtLossCompact(bad)}
+        </StatusChip>
+      ) : (
+        <Skeleton className="h-8 w-52 rounded-full" />
+      )}
+      <StatusChip icon={<MiniGauge value={coverage} />} to="/app/protect" title={GLOSSARY.covered.body}>
+        {covered > 0 ? `${covered}% covered` : 'Not covered yet'}
+        {steps > 0 ? ' · plan ready' : ''}
+      </StatusChip>
+      <StatusChip icon={<ChipIcon tone="up"><ShieldCheckIcon /></ChipIcon>} to="/app/protect/autopilot">
+        Autopilot · {rulesOn ? `watching ${rulesOn} rule${rulesOn === 1 ? '' : 's'}` : 'off'}
+      </StatusChip>
+      <StatusChip icon={<ChipIcon><ChartBarIcon /></ChipIcon>} to="/app/future" title={GLOSSARY.simulations.body}>
+        {paths(sim)} simulations
+      </StatusChip>
     </div>
   )
 }
@@ -239,6 +289,9 @@ function NetWorth({ p }: { p: P }) {
   const history = useHistory(PAST[h])
   const monthHistory = useHistory('1M')
   const f = useForecast({ horizons: CONE[h] })
+  // the chips always read the next 90 days (the same cached full run as the 90D tab's last knot)
+  const ninety = useWhatIf({ horizon: 90 }).base
+  const [badOpen, setBadOpen] = useState(false)
   const events = useRisk((s) => s.events)
   const coverage = useCoverage()
   const start = f.start ?? p.total_value_usd
@@ -266,8 +319,11 @@ function NetWorth({ p }: { p: P }) {
     return (
       <Card className="flex flex-col gap-5 p-6">
         <div className="flex items-start justify-between gap-4">
-          <Eyebrow>Net worth · {NEXT_WORD[h]} from live odds</Eyebrow>
-          <HorizonTabs value={h} onChange={setH} className="w-[220px]" />
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+            <Eyebrow>Net worth · {NEXT_WORD[h]} from live odds</Eyebrow>
+            {f.baseSim && <LiveMs ms={f.baseSim.elapsed_ms} paths={f.baseSim.paths} className="-my-1" />}
+          </div>
+          <HorizonTabs value={h} onChange={setH} className="w-[220px] shrink-0" />
         </div>
         <div className="-mt-1 flex flex-wrap items-end gap-x-6 gap-y-2">
           <BigMoney value={p.total_value_usd} animateIn={firstVisit} className="text-[60px] tracking-[-0.01em]" decimalsClassName="text-[#5E5A54]" />
@@ -300,7 +356,13 @@ function NetWorth({ p }: { p: P }) {
           <StatCell label="Good case · 1 in 20">
             {last ? <Ticker value={good} format={fmtSignedUsd} memoryKey="today-good" duration={DUR.data * 0.6} className="text-up" /> : <Skeleton className="mt-0.5 h-3.5 w-20" />}
           </StatCell>
-          <StatCell label="Bad case · 1 in 20">
+          <StatCell
+            label={
+              <Glossary word={GLOSSARY.badCase.word} label="Bad case · 1 in 20" bare className="underline decoration-[#5E5A54] decoration-dotted underline-offset-[3px]">
+                {GLOSSARY.badCase.body}
+              </Glossary>
+            }
+          >
             {last ? <Ticker value={Math.abs(bad)} format={fmtNegUsd} memoryKey="today-bad" duration={DUR.data * 0.6} className="text-down" /> : <Skeleton className="mt-0.5 h-3.5 w-20" />}
           </StatCell>
           <StatCell label="Chance of −10%">
@@ -324,6 +386,8 @@ function NetWorth({ p }: { p: P }) {
             </Link>
           </StatCell>
         </div>
+        <HeroChips sim={ninety} coverage={coverage} onBad={() => setBadOpen(true)} className="-mt-1 flex-wrap border-t border-[#2A2724] pt-5" />
+        <BadCaseModal open={badOpen} onOpenChange={setBadOpen} sim={ninety} />
       </Card>
     )
 
@@ -354,6 +418,8 @@ function NetWorth({ p }: { p: P }) {
           </div>
         ))}
       </div>
+      <HeroChips sim={ninety} coverage={coverage} onBad={() => setBadOpen(true)} className="-mx-4 -mt-1 overflow-x-auto px-4 pb-1 [scrollbar-width:none]" />
+      <BadCaseModal open={badOpen} onOpenChange={setBadOpen} sim={ninety} />
     </div>
   )
 }
@@ -466,327 +532,6 @@ function AutopilotCard({ rules, notifications, lastRun }: { rules: ReturnType<ty
   )
 }
 
-// ------------------------------------------------------------------------------------------------ allocation, accounts
-
-// ------------------------------------------------------------------------------------------------ right column
-
-function Allocation({ p }: { p: P }) {
-  return (
-    <Card className="flex flex-col gap-4 p-5">
-      <Eyebrow>Allocation</Eyebrow>
-      <Suspense
-        fallback={
-          <div className="flex items-center gap-6">
-            <Skeleton className="shrink-0 rounded-full" style={{ width: 124, height: 124 }} />
-            <SkeletonText lines={4} className="flex-1" />
-          </div>
-        }
-      >
-        <AllocationDonut holdings={p.holdings} size={124} />
-      </Suspense>
-    </Card>
-  )
-}
-
-function Accounts({ p }: { p: P }) {
-  const list = [...p.accounts].sort((a, b) => b.value_usd - a.value_usd)
-  return (
-    <Card className="flex flex-1 flex-col p-5">
-      <div className="mb-2 flex items-center justify-between">
-        <Eyebrow>Accounts · {p.accounts.length}</Eyebrow>
-        <Link to="/app/accounts" className="text-[12px] text-gold-light hover:underline">
-          Manage
-        </Link>
-      </div>
-      <ul className="flex flex-col">
-        {list.slice(0, 5).map((a) => (
-          <li key={a.id}>
-            <Link to="/app/accounts" className="m-press flex items-center gap-3 py-2.5 transition-opacity hover:opacity-90">
-              <AccountLogo a={a} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] font-medium text-text-light">{a.label}</span>
-                <span className={cn('block truncate text-[11.5px]', a.status === 'error' ? 'text-down' : 'text-text-dim')}>
-                  {a.status === 'error' ? 'Needs attention' : accountKind(a)}
-                </span>
-              </span>
-              <FlashNum value={a.value_usd} className="font-mono text-[13px] text-text-light tabular">
-                {usdAmount(a.value_usd)}
-              </FlashNum>
-            </Link>
-          </li>
-        ))}
-      </ul>
-      {list.length > 5 && (
-        <Link to="/app/accounts" className="mt-1 text-[12px] text-text-dim hover:text-text-light">
-          +{list.length - 5} more
-        </Link>
-      )}
-    </Card>
-  )
-}
-
-// ------------------------------------------------------------------------------------------------ holdings
-
-type Tab = 'all' | AllocKey
-const TAB_LABEL: Record<Tab, string> = { all: 'All', stocks: 'Stocks', crypto: 'Crypto', cash: 'Cash', prediction: 'Predictions', other: 'Other' }
-
-/** Day move bar: a half-track that scales out from the centre tick (transform only; grows in with its row). */
-function DayBar({ v, i, anim }: { v: number; i: number; anim: boolean }) {
-  const f = Math.min(1, Math.abs(v) / 0.06)
-  const style = iVar(i, {
-    scale: `${f} 1`,
-    transformOrigin: v >= 0 ? 'left center' : 'right center',
-    ['--m-delay' as string]: '180ms',
-    ...(anim ? null : { animation: 'none' }),
-  } as CSSProperties)
-  return (
-    <div className="relative h-[3px] w-16 rounded-full bg-[#24221F]" aria-hidden>
-      <span className="absolute top-[-2px] left-1/2 h-[7px] w-px bg-[#3A3835]" />
-      <span className={cn('m-grow-x absolute top-0 h-full w-1/2 rounded-full', v >= 0 ? 'left-1/2 bg-up' : 'right-1/2 bg-down')} style={style} />
-    </div>
-  )
-}
-
-function priceLabel(h: Holding) {
-  if (h.asset_class === 'prediction') return `${Math.round(h.price_usd * 100)}¢`
-  if (h.price_usd < 0.01) return `$${h.price_usd.toPrecision(2)}`
-  return usd(h.price_usd, { cents: h.price_usd < 1000 })
-}
-
-function Holdings({ p }: { p: P }) {
-  const events = useRisk((s) => s.events)
-  const eventsStatus = useRisk((s) => s.eventsStatus)
-  const persona = useUi((s) => s.persona)
-  const navigate = useNavigate()
-  const md = useMd()
-  const risks = useMemo(() => holdingRisks(p.holdings, events), [p.holdings, events])
-  const counts = useMemo(() => {
-    const c: Partial<Record<Tab, number>> = { all: p.holdings.length }
-    for (const h of p.holdings) c[groupOf(h.asset_class)] = (c[groupOf(h.asset_class)] ?? 0) + 1
-    return c
-  }, [p.holdings])
-  const tabs = (['all', 'stocks', 'crypto', 'cash', 'prediction', 'other'] as Tab[]).filter((t) => counts[t])
-  const [tab, setTab] = useState<Tab>(persona === 'predictions' && counts.prediction ? 'prediction' : 'all')
-  const [all, setAll] = useState(false)
-  const pill = useId()
-  // Rows stagger in on the first visit (after the card's own rise) and when the user picks a tab (the list is keyed
-  // by tab, so it remounts). A background refresh keeps the same keys: nothing replays.
-  const first = useFirstVisit('home-holdings')
-  const [rowMode, setRowMode] = useState<'enter' | 'tab' | null>(first ? 'enter' : null)
-  const pick = (t: Tab) => {
-    if (t === tab) return
-    setTab(t)
-    setRowMode('tab')
-  }
-  /** First 8 rows: staggered when rowMode is set. Rows past 8 ("Show all"): staggered from 0 as they appear. */
-  const rowAnim = (i: number) => {
-    const extra = i >= 8
-    const on = extra || rowMode !== null
-    return {
-      className: on ? 'm-enter' : '',
-      style: iVar(extra ? i - 8 : i, rowMode === 'enter' && !extra ? ({ ['--m-delay' as string]: '160ms' } as CSSProperties) : undefined),
-      bar: on,
-    }
-  }
-  const rows = p.holdings.filter((h) => tab === 'all' || groupOf(h.asset_class) === tab).sort((a, b) => equityOf(b) - equityOf(a))
-  const shown = all ? rows : rows.slice(0, 8)
-  const accountName = (id: string) => p.accounts.find((a) => a.id === id)?.label ?? ''
-
-  const open = (h: Holding) => {
-    if (h.market_id) navigate(explorePath(h.market_id))
-    else {
-      const top = risks.get(h.id)?.top
-      if (top) navigate(explorePath(top.event.market.id))
-    }
-  }
-
-  if (!p.holdings.length)
-    return (
-      <Card className="p-6">
-        <EmptyState title="No holdings yet" body="Your accounts are connected but hold nothing we can price yet. Sync them, or add another." />
-      </Card>
-    )
-
-  return (
-    <Card className="flex flex-col px-5 pt-5 pb-2">
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-        <h2 className="font-display text-[22px] leading-none text-text-light">Holdings</h2>
-        <span className="ml-auto font-mono text-[10px] tracking-[0.08em] text-text-dim uppercase md:hidden">{p.holdings.length} assets</span>
-        <div role="tablist" className="-mx-1 hidden gap-1 overflow-x-auto md:flex">
-          {tabs.map((t) => (
-            <button
-              key={t}
-              role="tab"
-              aria-selected={tab === t}
-              onClick={() => pick(t)}
-              className={cn('relative h-7 rounded-md px-2 text-[13px] whitespace-nowrap transition-colors', tab === t ? 'text-text-light' : 'text-text-dim hover:text-text-light')}
-            >
-              {tab === t && <motion.span layoutId={`hold-tab${pill}`} className="absolute inset-0 rounded-md bg-[#232120]" transition={{ duration: DUR.ui, ease: EASE }} />}
-              <span className="relative">
-                {TAB_LABEL[t]} <span className="text-text-dim">{counts[t]}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-        <span className="ml-auto hidden text-[12px] text-text-dim sm:inline">Sorted by value</span>
-      </div>
-
-      {md ? (
-        <div className="mt-4">
-          <table className="w-full table-fixed border-collapse text-left">
-            <colgroup>
-              <col className="w-[27%]" />
-              <col className="w-[10%]" />
-              <col className="w-[8%]" />
-              <col className="w-[8%]" />
-              <col className="w-[11%]" />
-              <col className="w-[7%]" />
-              <col />
-            </colgroup>
-            <thead>
-              <tr className="border-b border-[#2A2724] font-mono text-[10px] tracking-[0.08em] text-text-dim uppercase">
-                <th className="pb-2.5 font-normal">Asset</th>
-                <th className="pb-2.5 text-right font-normal">Price</th>
-                <th className="pb-2.5 text-right font-normal">24h</th>
-                <th className="pb-2.5 pl-4 font-normal">Day</th>
-                <th className="pb-2.5 text-right font-normal">Value</th>
-                <th className="pb-2.5 text-right font-normal">Weight</th>
-                <th className="pb-2.5 pl-5 font-normal">Event that moves it</th>
-              </tr>
-            </thead>
-            <tbody key={tab}>
-              {shown.map((h, i) => {
-                const r = risks.get(h.id)
-                const ra = rowAnim(i)
-                const pred = h.asset_class === 'prediction'
-                const perp = isPerp(h)
-                const eq = equityOf(h)
-                const pnl = pnlLabel(h)
-                const top = r?.top?.event.market
-                const clickable = !!(h.market_id || top)
-                return (
-                  <tr
-                    key={h.id}
-                    onClick={() => clickable && open(h)}
-                    style={ra.style}
-                    className={cn('group border-b border-[#211F1D] transition-colors last:border-0', ra.className, clickable && 'cursor-pointer hover:bg-white/[0.02]')}
-                  >
-                    <td className="py-2.5 pr-3">
-                      <div className="flex items-center gap-3">
-                        <AssetLogo symbol={h.symbol} logoUrl={h.logo_url} assetClass={h.asset_class} size={32} square={pred} />
-                        <div className="min-w-0">
-                          <div className="truncate text-[13.5px] font-semibold text-text-light" title={pred ? h.name : undefined}>
-                            {pred ? (
-                              <>
-                                <span className={cn('mr-1.5 font-mono text-[11px]', h.symbol === 'NO' ? 'text-down' : 'text-up')}>{h.symbol}</span>
-                                <span className="font-medium">{h.name}</span>
-                              </>
-                            ) : (
-                              <>
-                                {h.symbol}
-                                {isSolanaStock(h) && <OnSolanaChip />}
-                              </>
-                            )}
-                          </div>
-                          <div className="truncate text-[12px] text-text-dim" title={pred || perp ? h.name : undefined}>
-                            {pred ? betLine(h) : perp ? perpLine(h) : h.name} · {accountName(h.account_id)}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="py-2.5 text-right font-mono text-[12.5px] text-[#D6D1C9] tabular">
-                      <FlashNum value={h.price_usd}>{priceLabel(h)}</FlashNum>
-                    </td>
-                    <td className="py-2.5 text-right font-mono text-[12.5px]" title={moveTitle(h)}>
-                      {h.change_24h_pct == null ? <span className="text-text-dim">—</span> : <Signed v={Math.round(userMove(h) * 1000)}>{pct(chg(h), { sign: true })}</Signed>}
-                    </td>
-                    <td className="py-2.5 pl-4">
-                      <DayBar v={userMove(h)} i={i >= 8 ? i - 8 : i} anim={ra.bar} />
-                    </td>
-                    <td className="py-2.5 text-right font-mono text-[13px] text-text-light tabular">
-                      <FlashNum value={eq}>{usdAmount(eq)}</FlashNum>
-                      {pnl && (
-                        <Signed v={h.pnl_usd ?? 0} className="block text-[11px]">
-                          <span title={pred ? 'Gain or loss vs what you paid' : 'Gain or loss since you opened it'}>{pnl}</span>
-                        </Signed>
-                      )}
-                    </td>
-                    <td className="py-2.5 text-right font-mono text-[12.5px] text-text-dim tabular">{h.weight < 0.01 ? '<1%' : `${Math.round(h.weight * 100)}%`}</td>
-                    <td className="py-2.5 pl-5">
-                      {pred && h.market_id ? (
-                        <span className="text-[12.5px] text-[#D6D1C9]">Your bet · resolves the market</span>
-                      ) : top ? (
-                        <span className="flex min-w-0 items-center gap-2 text-[12.5px] text-[#D6D1C9]">
-                          <MarketThumb market={top} size={20} className="rounded" />
-                          <span className="truncate group-hover:text-text-light" title={top.question}>
-                            {shortQuestion(top.event_title || top.question, 40)}
-                          </span>
-                          <span className="shrink-0 font-mono text-text-dim">{prob(top.prob_yes)}</span>
-                        </span>
-                      ) : eventsStatus === 'loading' && !events.length ? (
-                        <Skeleton className="h-3 w-36" />
-                      ) : (
-                        <span className="text-[12.5px] text-[#5E5A54]">No mapped events</span>
-                      )}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <ul key={tab} className="mt-3 flex flex-col">
-          {rows.slice(0, all ? rows.length : 5).map((h, i) => (
-            <li
-              key={h.id}
-              onClick={() => open(h)}
-              style={iVar(i >= 5 ? i - 5 : i, rowMode === 'enter' && i < 5 ? ({ ['--m-delay' as string]: '160ms' } as CSSProperties) : undefined)}
-              className={cn('m-press flex items-center gap-3 border-b border-[#211F1D] py-3 last:border-0', (i >= 5 || rowMode !== null) && 'm-enter')}
-            >
-              <AssetLogo symbol={h.symbol} logoUrl={h.logo_url} assetClass={h.asset_class} size={32} square={h.asset_class === 'prediction'} />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[13.5px] font-semibold text-text-light">
-                  {h.asset_class === 'prediction' ? h.name : h.symbol}
-                  {isSolanaStock(h) && <OnSolanaChip />}
-                </div>
-                <div className="truncate text-[12px] text-text-dim">{h.asset_class === 'prediction' ? betLine(h) : isPerp(h) ? perpLine(h) : h.name}</div>
-              </div>
-              <div className="text-right">
-                <FlashNum value={equityOf(h)} className="block font-mono text-[13px] text-text-light tabular">
-                  {usdAmount(equityOf(h))}
-                </FlashNum>
-                {pnlLabel(h) ? (
-                  <Signed v={h.pnl_usd ?? 0} className="font-mono text-[11.5px]">
-                    {pnlLabel(h)}
-                  </Signed>
-                ) : (
-                  <Signed v={Math.round(userMove(h) * 1000)} className="font-mono text-[11.5px]">
-                    {h.change_24h_pct == null ? '—' : pct(chg(h), { sign: true })}
-                  </Signed>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {rows.length > 5 && (
-        <button
-          onClick={() => setAll((v) => !v)}
-          className={cn(
-            'items-center justify-center gap-1.5 border-t border-[#211F1D] py-3 text-[12.5px] text-text-dim transition-colors hover:text-text-light',
-            rows.length > 8 ? 'flex' : 'flex md:hidden',
-          )}
-        >
-          {all ? 'Show fewer' : `Show all ${rows.length}`}
-          <CaretDownIcon className={cn('size-3.5 transition-transform duration-[240ms] ease-[cubic-bezier(0.16,1,0.3,1)]', all && 'rotate-180')} />
-        </button>
-      )}
-    </Card>
-  )
-}
-
 // ------------------------------------------------------------------------------------------------ moving now (Explore)
 
 // ------------------------------------------------------------------------------------------------ moving now
@@ -859,6 +604,24 @@ function ComingUpList() {
   )
 }
 
+// ------------------------------------------------------------------------------------------------ coming up: biggest risk
+
+/**
+ * "Biggest risk" on the coming-up node whose outcome would cost the most (Pen v4 Coming Up Node q0SwM): a coral
+ * frame and tag on that node's painting. Drawn with one scoped rule on the node's link (ComingUp stays as it is).
+ */
+function BiggestRiskTag({ marketId }: { marketId: string | null }) {
+  if (!marketId) return null
+  const art = `.sdr-coming a[href=${JSON.stringify(explorePath(marketId))}] > div`
+  return (
+    <style>{`${art}{box-shadow:0 0 0 1px rgba(229,140,114,.65)}${art}::after{content:'Biggest risk';position:absolute;left:8px;bottom:8px;padding:4px 6px;border-radius:4px;background:#D9775C;color:#1C1210;font:500 9px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;pointer-events:none}`}</style>
+  )
+}
+
+/** The shown event whose hurting outcome costs the most (a loss), if any. */
+const biggestRisk = (list: TimelineEvent[]) =>
+  list.reduce<TimelineEvent | null>((w, e) => (e.impact_usd < 0 && (!w || e.impact_usd < w.impact_usd) ? e : w), null)?.market_id ?? null
+
 // ------------------------------------------------------------------------------------------------ screen
 
 export default function Today() {
@@ -867,7 +630,6 @@ export default function Today() {
   const persona = useUi((s) => s.persona)
   const events = useRisk((s) => s.events)
   const eventsStatus = useRisk((s) => s.eventsStatus)
-  const navigate = useNavigate()
   const { hash } = useLocation()
   const md = useMd()
   const { plan, steps, loading: planLoading } = usePlanData()
@@ -879,6 +641,11 @@ export default function Today() {
   // the coming-up row plays its entrance on the first visit, or when it replaces its skeleton
   const firstComing = useFirstVisit('today-coming')
   const [comingAnim] = useState(() => firstComing || !events.length)
+  const coverage = useCoverage()
+  const verdict = useMemo(
+    () => deriveVerdict({ events: timelineEvents(events, Infinity), coverage, totalUsd: p?.total_value_usd ?? 0, planAct: plan?.verdict === 'act' }),
+    [events, coverage, p?.total_value_usd, plan?.verdict],
+  )
 
   // /app#plan (notifications, "Review the plan"): scroll to the plan row once it is there
   useEffect(() => {
@@ -904,20 +671,19 @@ export default function Today() {
   const scaleUsd = Math.max(1, Math.abs(plan?.baseline.bad_case_usd ?? 0))
   const checkedAt = hhmm(plan?.generated_at ?? ap.lastRun)
   const autopilotOn = ap.rules.some((r) => r.enabled)
-  const reviewPlan = () => {
-    if (!steps.length) return navigate('/app/future')
-    if (!md) return navigate('/app/protect')
-    document.getElementById('plan')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
   // the portfolio's own lens: high on the page; when protection leads, it follows the plan instead
-  const lens = <ForYouCard data={foryou.data} loading={foryou.status === 'loading' || foryou.status === 'idle'} />
+  // bets and idle money live on Portfolio; Today keeps the forward-looking parts
+  const lens = <ForYouCard data={foryou.data} loading={foryou.status === 'loading' || foryou.status === 'idle'} hide={['book', 'idle']} />
   const lensLate = protectFirst(foryou.data)
-  const summary = <PlanSummary plan={plan} steps={steps} loading={planLoading} onReview={reviewPlan} onStep={reviewStep} className="h-full" />
+  const summary = <PlanSummary plan={plan} steps={steps} loading={planLoading} onStep={reviewStep} className="h-full" />
 
   if (!md)
-    // mobile Today (nuYfK): net worth + cone, plan summary, coming up, holdings, moving now
+    // mobile Today (nuYfK): net worth + cone, plan summary, coming up, moving now (holdings: Portfolio)
     return (
       <Stagger once="today" className="flex flex-col gap-6">
+        <StaggerItem i={0}>
+          <Verdict state={verdict.state} line={verdict.line} />
+        </StaggerItem>
         <StaggerItem i={0}>
           <NetWorth p={p} />
         </StaggerItem>
@@ -928,9 +694,6 @@ export default function Today() {
         <StaggerItem i={2}>
           <ComingUpList />
         </StaggerItem>
-        <StaggerItem i={3}>
-          <Holdings p={p} />
-        </StaggerItem>
         <StaggerItem i={4}>
           <MovingNow />
         </StaggerItem>
@@ -938,9 +701,9 @@ export default function Today() {
     )
 
   return (
-    // header -> net worth | plan -> plan cards -> coming up | autopilot -> holdings | allocation + accounts -> movers
+    // header -> net worth | plan -> plan cards -> coming up | autopilot -> movers (holdings, allocation, accounts, bets: Portfolio)
     <Stagger once="today" className="flex flex-col gap-6">
-      <Header p={p} />
+      <Header p={p} verdict={verdict} />
       <StaggerItem i={1}>{changed}</StaggerItem>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
@@ -970,25 +733,12 @@ export default function Today() {
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
         <StaggerItem i={4} className="grid">
-          <ComingUp events={timeline} loading={eventsStatus === 'loading'} animate={comingAnim} />
+          <BiggestRiskTag marketId={biggestRisk(timeline)} />
+          <ComingUp events={timeline} loading={eventsStatus === 'loading'} animate={comingAnim} className="sdr-coming" />
         </StaggerItem>
         <StaggerItem i={5} className="grid">
           <AutopilotCard rules={ap.rules} notifications={ap.notifications} lastRun={ap.lastRun} />
         </StaggerItem>
-      </div>
-
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
-        <StaggerItem i={6}>
-          <Holdings p={p} />
-        </StaggerItem>
-        <div className="flex flex-col gap-6">
-          <StaggerItem i={6}>
-            <Allocation p={p} />
-          </StaggerItem>
-          <StaggerItem i={7} className="flex flex-1 flex-col">
-            <Accounts p={p} />
-          </StaggerItem>
-        </div>
       </div>
 
       {!moversFirst && (

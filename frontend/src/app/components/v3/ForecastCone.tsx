@@ -3,7 +3,7 @@
 // thumb + %) at their decision dates, and an optional "what if" overlay in terracotta. Plain SVG in pixel space
 // (measured once per resize), so labels never stretch; the bands draw in once per visit (DrawIn), hover snaps to the
 // simulated horizons and only re-renders when the snapped horizon changes.
-import { memo, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, useId } from 'react'
 import { expectedOf } from '../../hooks/useForecast'
 import type { ForecastPoint, TimelineEvent, ValuePoint } from '@/lib/types'
 import { compactUsd } from '@/lib/format'
@@ -82,6 +82,7 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
   const [w, setW] = useState(0)
   const [hover, setHover] = useState<number | null>(null)
   const firstVisit = useFirstVisit(compact ? 'v3-cone-compact' : 'v3-cone')
+  const clipId = `cone-clip${useId().replace(/:/g, '')}`
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -111,8 +112,9 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
     const xPast = (ms: number) => (xToday * (ms - t0)) / (now - t0 || 1)
     const xDay = (d: number) => xToday + ((plotW - xToday) * d) / H
     const all = [what, base].filter(Boolean) as ForecastPoint[][]
-    let lo = Math.min(start, ...past.map((p) => p.value_usd), ...all.flatMap((s) => s.map((p) => p.p5)))
-    let hi = Math.max(start, ...past.map((p) => p.value_usd), ...all.flatMap((s) => s.map((p) => p.p95)))
+    // the expected line can sit outside p5..p95 when a few big jumps pull the mean (price-level markets): keep it in view
+    let lo = Math.min(start, ...past.map((p) => p.value_usd), ...all.flatMap((s) => s.map((p) => Math.min(p.p5, expectedOf(p)))))
+    let hi = Math.max(start, ...past.map((p) => p.value_usd), ...all.flatMap((s) => s.map((p) => Math.max(p.p95, expectedOf(p)))))
     const pad = (hi - lo) * 0.08 || start * 0.05
     lo -= pad
     hi += pad * 0.6
@@ -195,6 +197,9 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
           <stop offset="0" stopColor="#C69A5B" stopOpacity="0.16" />
           <stop offset="1" stopColor="#C69A5B" stopOpacity="0" />
         </linearGradient>
+        <clipPath id={clipId}>
+          <rect x={0} y={compact ? 0 : top - 20} width={plotW} height={plotH + (compact ? top : 20)} />
+        </clipPath>
       </defs>
       {g.ticks.map((t) => (
         <g key={t}>
@@ -210,6 +215,7 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
       <line x1={xToday} x2={xToday} y1={compact ? 4 : top - 18} y2={top + plotH} stroke={C.today} strokeWidth={1} />
       {g.histArea && <path d={g.histArea} fill={`url(#${compact ? 'cone-hist-c' : 'cone-hist'})`} data-draw-fade />}
       {g.histLine && <path d={g.histLine} fill="none" stroke={C.hist} strokeWidth={1.5} strokeLinejoin="round" data-draw />}
+      <g clipPath={`url(#${clipId})`}>
       <g className="transition-opacity duration-[240ms]" style={{ opacity: g.what ? 0.55 : 1 }}>
         <path d={g.base.outer} fill={C.outer} data-draw-fade />
         <path d={g.base.inner} fill={C.inner} data-draw-fade />
@@ -225,6 +231,7 @@ function ForecastConeImpl({ base, what, start, history, events, onEvent, height 
           <path d={g.what.bad} fill="none" stroke={C.bad} strokeWidth={1} strokeDasharray="3 3" />
         </g>
       )}
+      </g>
       {hp && (
         <g className="m-fade-in" key={`h${hover}`}>
           <line x1={g.xDay(hp.horizon_days)} x2={g.xDay(hp.horizon_days)} y1={top} y2={top + plotH} stroke="#6B6862" strokeDasharray="2 3" />

@@ -84,6 +84,18 @@ def test_perp_hedge_offsets_the_event():
     assert price.perp_symbol == "SPY" and price.perp_notional_usd > 0
 
 
+def test_perp_hedge_pays_the_bad_case_gain_not_the_swing():
+    c = FakeContainer()
+    q = run(c.hedge.quote("s", HedgeQuoteRequest(instrument="perp", market_id="polymarket:101", coverage=1.0)))
+    bad = "yes_usd" if q.side == "yes" else "no_usd"
+    gain = getattr(q.hedged, bad) - getattr(q.unhedged, bad)  # net of fees (and funding when known)
+    assert gain > 0
+    assert q.protected_loss_usd == pytest.approx(gain, abs=0.05)
+    assert q.payout_usd == pytest.approx(gain + q.cost_usd, abs=0.05)
+    swing = abs((q.hedged.yes_usd - q.unhedged.yes_usd) - (q.hedged.no_usd - q.unhedged.no_usd))
+    assert q.payout_usd < swing
+
+
 def test_kelly_caps_and_signs():
     stake, p_star = kelly_stake(0.9, 0.3, 100_000)
     assert stake == pytest.approx(2000.0)  # capped at 2%
