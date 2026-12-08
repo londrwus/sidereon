@@ -14,7 +14,7 @@ export function mirrorLivePortfolio(p: Portfolio) {
 /** True when this browser has seen a non-empty portfolio before (live mirror or offline demo). */
 export function hasKnownHoldings(): boolean {
   try {
-    if (localStorage.getItem('sidereon.demo') === '1') return true
+    if (localStorage.getItem('sidereon.demo')) return true
     for (const key of [MIRROR_KEY, 'sidereon.offline']) {
       const raw = localStorage.getItem(key)
       if (raw && (JSON.parse(raw) as { holdings?: unknown[] }).holdings?.length) return true

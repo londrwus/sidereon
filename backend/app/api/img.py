@@ -29,6 +29,7 @@ ALLOWED_HOSTS = frozenset({
     "polymarket-upload.s3.amazonaws.com",
     "kalshi-public-docs.s3.amazonaws.com",
     "kalshi-fallback-images.s3.amazonaws.com",
+    "m.world.xyz",
 })
 WIDTHS = (64, 128, 256, 480, 800)
 MAX_SOURCE_BYTES = 15 * 1024 * 1024

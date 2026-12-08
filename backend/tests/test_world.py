@@ -418,3 +418,32 @@ def test_wallet_scan_never_raises():
 
     scan = asyncio.run(run())
     assert scan.drafts == [] and scan.mints == set() and scan.note is None
+
+
+def test_history_plan_stays_within_api_limits():
+    from app.providers.markets.world import INTERVALS, MAX_POINTS_PER_CALL, RESOLUTIONS, history_plan
+
+    end = 1_800_000_000
+    for lookback in [*(v for v in INTERVALS.values() if v), 300 * 86400, 2 * 365 * 86400, 30]:
+        res, windows = history_plan(end - lookback, end)
+        assert res in RESOLUTIONS
+        assert windows[0][0] == end - lookback and windows[-1][1] == end
+        assert all((hi - lo) / res < MAX_POINTS_PER_CALL for lo, hi in windows)
+    assert history_plan(end - 86400, end)[0] == 900
+    assert len(history_plan(end - 300 * 86400, end)[1]) == 2
+
+
+def test_history_of_a_young_market_starts_at_its_open():
+    rec = Recorder()
+    routes = {"/percentage-history": _fixture("percentage_history.json")}
+
+    async def run():
+        async with httpx.AsyncClient(transport=rec.transport(routes)) as http:
+            p = WorldProvider(http, KEY)
+            p._open_ts["YOUNG"] = int(time.time()) - 12 * 3600
+            assert len(await p.history("YOUNG", "1m")) == 2
+        q = parse_qs(urlparse(str(rec.calls[-1].url)).query)
+        span = int(q["endTs"][0]) - int(q["startTs"][0])
+        assert abs(span - 12 * 3600) < 60 and q["resolution"] == ["300"]
+
+    asyncio.run(run())

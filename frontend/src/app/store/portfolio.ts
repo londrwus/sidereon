@@ -59,6 +59,8 @@ interface PortfolioState {
   adoptPortfolio: (p: Portfolio) => void
   load: (opts?: { silent?: boolean }) => Promise<Portfolio | null>
   loadDemo: (persona?: DemoPersona) => Promise<boolean>
+  /** Leave the demo for the user's own portfolio (its own backend session); resolves with that portfolio. */
+  exitDemo: () => Promise<Portfolio | null>
   connect: (req: ConnectRequest) => Promise<Account | null>
   importCsv: (file: File, label?: string) => Promise<Account | null>
   manual: (req: ManualAccountRequest) => Promise<Account | null>
@@ -82,13 +84,26 @@ export const usePortfolio = create<PortfolioState>((set, get) => {
     return account ?? null
   }
 
+  /** Switch requests to the user's own session (no reload): the next load() shows their portfolio. */
+  function leaveDemo() {
+    writeDemo(null)
+    set({ isDemo: false, demoPersona: null, history: {} })
+  }
+
+  /** Adding a real account leaves the demo: the account goes to the user's own portfolio, which then shows. */
   async function mutate<T extends Account>(key: string, fn: () => Promise<T>, success: (a: T) => string) {
     set((s) => ({ busy: { ...s.busy, [key]: true } }))
+    const demo = get().isDemo ? get().demoPersona ?? 'maya' : null
+    if (demo) leaveDemo()
     try {
       const acc = await fn()
       toast.success(success(acc))
       return await afterChange(acc)
     } catch (e) {
+      if (demo) {
+        writeDemo(demo)
+        set({ isDemo: true, demoPersona: demo })
+      }
       toast.error(message(e))
       return null
     } finally {
@@ -171,7 +186,10 @@ export const usePortfolio = create<PortfolioState>((set, get) => {
     load: async (opts) => {
       if (!opts?.silent) set({ status: get().portfolio ? 'ready' : 'loading', error: null })
       try {
-        const p = await api.portfolio()
+        let p = await api.portfolio()
+        // The demo session came back empty (server data reset): load the persona again instead of an empty demo.
+        const persona = readDemo()
+        if (!p.accounts.length && persona) p = await api.loadDemo(persona).catch(() => p)
         const empty = !p.accounts.length
         if (empty) writeDemo(null)
         set((s) => ({
@@ -194,19 +212,42 @@ export const usePortfolio = create<PortfolioState>((set, get) => {
 
     loadDemo: async (persona = 'maya') => {
       set({ demoLoading: true })
+      const before = readDemo()
+      // The demo request goes to the demo session (lib/api getSessionId), never to the user's own accounts.
+      writeDemo(persona)
       try {
         const p = await api.loadDemo(persona)
-        writeDemo(persona)
         set({ portfolio: p, status: 'ready', error: null, history: {}, isDemo: true, demoPersona: persona })
         void useRisk.getState().refresh()
         void get().loadHistory('1M')
         toast.success(`${personaName(persona)}’s demo portfolio loaded`, { description: `${p.holdings.length} holdings across ${p.accounts.length} accounts.` })
         return true
       } catch (e) {
+        writeDemo(before)
         toast.error(message(e))
         return false
       } finally {
         set({ demoLoading: false })
+      }
+    },
+
+    exitDemo: async () => {
+      leaveDemo()
+      try {
+        // Older builds loaded demos into the user's own session: drop those accounts, keep everything real.
+        const p = await api.clearDemo()
+        set({ portfolio: p, status: 'ready', error: null })
+        if (p.holdings.length) {
+          void useRisk.getState().refresh()
+          void get().loadHistory('1M')
+        } else useRisk.getState().reset()
+        return p
+      } catch {
+        set({ portfolio: null })
+        const p = await get().load()
+        if (p?.holdings.length) void useRisk.getState().refresh()
+        else useRisk.getState().reset()
+        return p
       }
     },
 

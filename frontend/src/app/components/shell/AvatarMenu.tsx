@@ -1,7 +1,7 @@
 // Platform v4 Avatar Menu (Pen Nrxlj): everything that is not a tab. Who (name + "N accounts · $net worth"),
-// Accounts, Proof of risk, Developers & MCP, Alerts to chat, then Load demo / Reset and Sign out.
+// Accounts, Proof of risk, Developers & MCP, Alerts to chat, then the demo / own-portfolio switches and Sign out.
 import { useNavigate } from 'react-router-dom'
-import { ArrowCounterClockwiseIcon, BankIcon, ChatCircleDotsIcon, CodeIcon, CompassIcon, SignOutIcon, StampIcon, UploadSimpleIcon } from '@phosphor-icons/react'
+import { ArrowCounterClockwiseIcon, ArrowsLeftRightIcon, BankIcon, ChatCircleDotsIcon, CodeIcon, CompassIcon, PlusCircleIcon, SignOutIcon, SparkleIcon, StampIcon, UserCircleIcon } from '@phosphor-icons/react'
 import { usd } from '@/lib/format'
 import { useWallet } from '@/lib/wallet'
 import { cn } from '@/lib/utils'
@@ -21,6 +21,7 @@ export function AvatarMenu() {
   const isDemo = usePortfolio((s) => s.isDemo)
   const demoPersona = usePortfolio((s) => s.demoPersona)
   const loadDemo = usePortfolio((s) => s.loadDemo)
+  const exitDemo = usePortfolio((s) => s.exitDemo)
   const accounts = usePortfolio((s) => s.portfolio?.accounts.length ?? 0)
   const worth = usePortfolio((s) => s.portfolio?.total_value_usd ?? 0)
   const chat = useChatAlerts((s) => s.status)
@@ -71,14 +72,33 @@ export function AvatarMenu() {
         </div>
         <div className="h-px bg-[#2A2724]" />
         <div className="pt-2">
-          <DropdownMenuItem className={item} onSelect={() => void loadDemo(isDemo ? (demoPersona ?? 'maya') : 'maya').then((ok) => ok && navigate('/app'))}>
-            {isDemo ? <ArrowCounterClockwiseIcon /> : <UploadSimpleIcon />}
-            {isDemo ? `Reset ${name}’s demo` : 'Load Maya’s demo'}
-          </DropdownMenuItem>
+          {isDemo ? (
+            <>
+              <DropdownMenuItem className={item} onSelect={() => void exitDemo().then((p) => navigate(p?.accounts.length ? '/app' : '/app/connect'))}>
+                <UserCircleIcon /> Use my own portfolio
+              </DropdownMenuItem>
+              <DropdownMenuItem className={item} onSelect={() => navigate('/app/connect')}>
+                <ArrowsLeftRightIcon /> Switch demo
+              </DropdownMenuItem>
+              <DropdownMenuItem className={item} onSelect={() => void loadDemo(demoPersona ?? 'maya').then((ok) => ok && navigate('/app'))}>
+                <ArrowCounterClockwiseIcon /> Reset {name}’s demo
+              </DropdownMenuItem>
+            </>
+          ) : (
+            <>
+              <DropdownMenuItem className={item} onSelect={() => navigate('/app/connect')}>
+                <PlusCircleIcon /> Add an account
+              </DropdownMenuItem>
+              <DropdownMenuItem className={item} onSelect={() => navigate('/app/connect')}>
+                <SparkleIcon /> Try a demo portfolio
+              </DropdownMenuItem>
+            </>
+          )}
           <DropdownMenuItem
-            className={cn(item, 'text-[#8C8880] [&_svg]:text-[#8C8880]')}
+            className={item}
             onSelect={() => {
               if (connected) void disconnect().catch(() => undefined)
+              if (isDemo) void exitDemo()
               navigate('/')
             }}
           >

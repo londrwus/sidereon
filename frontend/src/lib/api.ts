@@ -50,7 +50,9 @@ export function getSessionId(): string {
           })
     localStorage.setItem(SESSION_KEY, id)
   }
-  return id
+  // A demo portfolio lives in its own backend session, so it never mixes with the user's own accounts and leaving it
+  // brings those back untouched (store/portfolio writes 'sidereon.demo').
+  return localStorage.getItem('sidereon.demo') ? `${id}-demo` : id
 }
 
 // ------------------------------------------------------------------------------------------- backend status
@@ -273,6 +275,18 @@ export const api = {
         return p
       },
       (m) => m.loadDemo(persona),
+    ),
+
+  /** DELETE /portfolio/demo: drops this session's demo accounts (older builds kept demos in the user's session). */
+  clearDemo: () =>
+    run(
+      'portfolio',
+      async () => {
+        const p = await http<Portfolio>('DELETE', '/portfolio/demo')
+        mirrorLivePortfolio(p)
+        return p
+      },
+      (m) => m.clearDemo(),
     ),
 
   connect: (req: ConnectRequest) =>

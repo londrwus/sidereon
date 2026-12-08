@@ -79,6 +79,9 @@
     background: rgba(0, 0, 0, 0.5);
     z-index: 1040;
     overflow-y: auto;
+    /* Opened from inside a Radix dialog (e.g. "Connect wallet to stamp"), the body has pointer-events:none;
+       without this the picker shows but every click falls through to the dialog underneath. */
+    pointer-events: auto;
 }
 
 .wallet-adapter-modal.wallet-adapter-modal-fade-in {

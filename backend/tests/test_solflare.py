@@ -171,8 +171,8 @@ def test_rate_limit_gap_and_daily_cap(c, api):
     n = solflare_notifier(c)
     w = Wallet()
     opt_in(n, w)
-    assert run(n.deliver(SESSION, [act_row("polymarket:1"), act_row("polymarket:2")])) == 1  # 15 min gap
-    for i in range(3, 10):
+    assert run(n.deliver(SESSION, [act_row("polymarket:1"), act_row("polymarket:2")])) == 1  # MIN_GAP
+    for i in range(3, nf.MAX_PER_DAY + 6):
         sent = n._sent(w.pk)
         sent["times"] = [(datetime.fromisoformat(t) - timedelta(minutes=20)).isoformat() for t in sent["times"]]
         n._put(f"solflare:sent:{w.pk}", sent)

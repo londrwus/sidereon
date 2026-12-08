@@ -221,3 +221,24 @@ def test_browser_cone_matches_server_with_bets_and_exits(tmp_path):
         assert sim[key] == pytest.approx(getattr(server, key), rel=1e-6, abs=0.011), key
     for k, v in server.percentiles.items():
         assert sim["percentiles"][k] == pytest.approx(v, rel=1e-6, abs=0.011), k
+
+
+@pytest.mark.parametrize("side", ["YES", "NO"])
+def test_held_bet_is_an_event_with_its_own_payout(side):
+    """A bets-only portfolio lists each held market as an event: the position wins `shares - value` on its side and
+    loses its value otherwise (Future's belief chips and "In that world" read these numbers)."""
+    bet = _portfolio(side=side).holdings[-1]
+    p = Portfolio(accounts=[], holdings=[
+        _h(id="c", symbol="USDC", asset_class="stablecoin", quantity=1.0, price_usd=1.0, value_usd=1.0, source="manual"),
+        bet], total_value_usd=1.0 + bet.value_usd)
+    c = _container(p)
+    risks = run(c.risk.event_risks("s"))
+    r = next(x for x in risks if x.market.id == BET_MARKET)
+    win, lose = SHARES - bet.value_usd, -bet.value_usd
+    yes, no = (win, lose) if side == "YES" else (lose, win)
+    assert r.portfolio_impact_yes_usd == pytest.approx(yes, abs=0.02)
+    assert r.portfolio_impact_no_usd == pytest.approx(no, abs=0.02)
+    assert [x.holding_id for x in r.exposures] == [bet.id]
+    assert r.materiality is not None and r.materiality.tier != "act"  # never "cover" a position with its opposite
+    one = run(c.risk.event_risk("s", BET_MARKET))
+    assert one is not None and one.portfolio_impact_yes_usd == pytest.approx(yes, abs=0.02)

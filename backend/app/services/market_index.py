@@ -54,6 +54,7 @@ SEARCH_DECIDED_WEIGHT = 0.4  # [0.3%, 1%] / [99%, 99.7%]: still listed (a belief
 TWIN_SCAN = 60
 EXPLORE_SORTS = ("trending", "movers", "ending", "new")
 EXPLORE_POOL_TTL_S = 60.0
+EXPLORE_VENUE_ORDER = ("polymarket", "kalshi", "world")  # the explore grid rotates through venues in this order
 EXPLORE_PER_EVENT = 2  # trending/movers/new: at most this many outcomes of one event, so one ladder can't fill a page
 MOVER_MIN_VOLUME_24H = 1000.0
 MOVER_MIN_HOURS_LEFT = 24
@@ -728,10 +729,26 @@ class MarketIndexImpl:
             out.append(m)
         return out
 
+    @staticmethod
+    def _mix_venues(ranked: list[Market]) -> list[Market]:
+        """Round-robin over venues (Polymarket, Kalshi, World), each keeping its own order, so every page shows
+        every venue instead of the highest-volume one filling the first pages. A venue that runs out drops out."""
+        lanes: dict[str, list[Market]] = {}
+        for m in ranked:
+            lane = "kalshi" if m.venue in ("kalshi", "dflow") else "polymarket" if m.venue == "jupiter" else m.venue
+            lanes.setdefault(lane, []).append(m)
+        order = [v for v in EXPLORE_VENUE_ORDER if v in lanes] + [v for v in lanes if v not in EXPLORE_VENUE_ORDER]
+        queues = [lanes[v] for v in order]
+        out: list[Market] = []
+        for i in range(max((len(q) for q in queues), default=0)):
+            out.extend(q[i] for q in queues if i < len(q))
+        return out
+
     @classmethod
     def rank_explore(cls, pool: list[Market], sort: str, now: datetime | None = None) -> list[Market]:
         """trending: 24h volume; movers: |24h change| (needs a change and some volume today); ending: soonest end
-        first; new: most recently opened first. All but "ending" keep at most two outcomes per event."""
+        first; new: most recently opened first. All but "ending" keep at most two outcomes per event. Every sort
+        is then interleaved across venues (see _mix_venues)."""
         now = now or datetime.now(UTC)
         if sort == "movers":  # markets resolving within a day converge to 0/1: that is settlement, not news
             soon = now + timedelta(hours=MOVER_MIN_HOURS_LEFT)
@@ -739,13 +756,13 @@ class MarketIndexImpl:
                              and (m.end_date is None or _aware(m.end_date) > soon)),
                             key=lambda m: (abs(m.change_24h or 0.0), m.volume_24h_usd), reverse=True)
         elif sort == "ending":
-            return sorted((m for m in pool if m.end_date is not None), key=lambda m: _aware(m.end_date))
+            return cls._mix_venues(sorted((m for m in pool if m.end_date is not None), key=lambda m: _aware(m.end_date)))
         elif sort == "new":
             ranked = sorted((m for m in pool if m.start_date is not None and _aware(m.start_date) <= now),
                             key=lambda m: _aware(m.start_date), reverse=True)
         else:
             ranked = sorted(pool, key=lambda m: (m.volume_24h_usd, m.liquidity_usd), reverse=True)
-        return cls._cap_per_event(ranked)
+        return cls._mix_venues(cls._cap_per_event(ranked))
 
     async def explore(self, category: str | None = None, sort: str = "trending", limit: int = 24,
                       offset: int = 0) -> tuple[list[Market], int]:

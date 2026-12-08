@@ -35,7 +35,7 @@ Solflare, on Solana.
 | **Problem** | $12 trillion of stocks sits in self-directed accounts, and Solana now holds $1.2 billion of tokenized stocks. Their owners face event risk (export bans, rate moves, wars, hacks) with no way to see it in dollars or protect against it. Prediction markets already price those events, but they are organised by event, not by holding, and built for bettors, not for owners. |
 | **Solution** | One loop, automatic and proportionate: connect, foresee (each holding's dollar result if YES or NO), simulate (bad case and what drives it), protect (sized, one signature), prove (on-chain coverage and receipts). No settings: one risk-aversion number set by portfolio size drives every decision. |
 | **Why Solana** | Your tokenized stock, the outcome token that protects it and the equity perp that hedges it sit in one wallet under one signature, and a $5–$50 protection only makes sense when fees are a fraction of a cent. Blinks and Solana Pay turn an alert into a one-tap protection anywhere. Remove Solana and only a read-only dashboard is left. |
-| **Technical depth** | Rust Monte Carlo engine (PyO3 + rayon, and the same code in the browser as 235 KB of WebAssembly; native and browser agree to 3e-11 USD). Holding-to-market matching by a factor graph, BM25 and embeddings fused with RRF and reranked. Risk model fitted on 27 years of data and 73,635 resolved Polymarket rows, VaR backtest passing on 8,510 portfolio-weeks. 677 automated tests. |
+| **Technical depth** | Rust Monte Carlo engine (PyO3 + rayon, and the same code in the browser as 235 KB of WebAssembly; native and browser agree to 3e-11 USD). Holding-to-market matching by a factor graph, BM25 and embeddings fused with RRF and reranked. Risk model fitted on 27 years of data and 73,635 resolved Polymarket rows, VaR backtest passing on 8,510 portfolio-weeks. 684 automated tests. |
 | **Business model** | Free, open-source app as the distribution engine. Revenue from venue-sanctioned routing fees on protections (Phoenix Flight builder codes and World platform fees, both implemented) and a paid event-exposure API for wallets, wealth apps and funds. |
 | **What's next** | World execution live, a drop-in "Risk" component and API for wallets and xStock issuers, protection bundles for a holding's top risks, and demand-driven requests for markets that do not exist yet. |
 
@@ -46,7 +46,7 @@ Solflare, on Solana.
 | **Real user, real problem** | Long-term holders learn about export bans, rate moves and hacks after the price moves, even though prediction markets priced the event days earlier. Sidereon turns the odds into "what it costs *you*" and "what protects you", in under a minute, for free. |
 | **Working end to end** | Holdings → live odds → dollar impact → 20,000-path simulation → a sized protection → a real mainnet transaction signed in the user's wallet → on-chain coverage check → receipt verified on chain. Proof links below. Live at sidereon.xyz. |
 | **Why Solana** | Tokenized stocks, outcome tokens, equity perps and swaps live in one wallet. A protection is one signature for a fraction of a cent. Remove Solana and only a read-only dashboard is left. |
-| **Execution** | A Rust engine that also runs in the browser via WebAssembly (20k futures in 3.8 ms on the server, 8.6 ms in the browser), a risk model backtested over 8,510 portfolio-weeks, 677 automated tests, 6 partner integrations, non-custodial by design. |
+| **Execution** | A Rust engine that also runs in the browser via WebAssembly (20k futures in 3.8 ms on the server, 8.6 ms in the browser), a risk model backtested over 8,510 portfolio-weeks, 684 automated tests, 6 partner integrations, non-custodial by design. |
 | **Ambition** | Not a dashboard: the missing demand side of prediction markets. Every protection is a non-speculative order from someone who owns the risk, the order flow that turns betting markets into risk-transfer markets (Section 0). |
 
 ### Proof on Solana mainnet
@@ -91,7 +91,7 @@ people who were never prediction-market or perp traders.
 | **6** partner integrations | Phantom, Solflare, Phoenix, World, Jupiter, Helius (Section 4) |
 | **76** REST endpoints, **19** MCP tools | The same engine for the app, for AI assistants and for risk teams |
 | **8,510** portfolio-weeks | VaR backtest with no look-ahead: 4.76% weekly breaches against a 5% target (Kupiec p = 0.30) |
-| **677** automated tests | 620 backend, 35 engine parity (native vs NumPy vs WASM), 22 Rust unit tests |
+| **684** automated tests | 627 backend, 35 engine parity (native vs NumPy vs WASM), 22 Rust unit tests |
 | **On Solana** | Blinks, Solana Pay QR, on-chain coverage meter, SPL Memo risk receipts with a public verifier, Solflare notifications |
 
 ## The product in screens

@@ -11,7 +11,7 @@ talk back to the analyst. Code: `app/services/notify_chat.py`, `app/api/notify.p
   - Alerts: protection that is priced and ready, a level being crossed (auto or the user's own rules) and the weekly
     check-up. "Now watching" items stay in the app.
   - Several alerts from one autopilot run arrive as one message. The same event is sent at most once per 20 h, with
-    at most 8 messages per chat a day.
+    at most 40 messages per chat a day.
   - Telegram alerts come with the market image and a Review / Open button (button only on a public https origin).
 - Commands: `/status` (value, bad case now and with the plan, first steps), `/alerts`, `/help`, `/stop` (or `STOP`).
   Anything else goes to the same analyst as the in-app chat.

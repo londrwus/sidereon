@@ -65,6 +65,11 @@ function DialogContent({
           className
         )}
         {...props}
+        onInteractOutside={(e) => {
+          // the wallet picker opens on top of dialogs (stamp, protect); picking a wallet must not close them
+          if ((e.target as Element | null)?.closest?.('.wallet-adapter-modal')) e.preventDefault()
+          props.onInteractOutside?.(e)
+        }}
       >
         {children}
         {showCloseButton && (

@@ -1,7 +1,7 @@
 // Route change (Pen "App motion v1", row 01). The new screen replaces the old one at once (no double DOM, no
 // AnimatePresence mode="wait", no remount) and rises 8px while fading in over 220 ms. First paint is never animated.
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigationType } from 'react-router-dom'
 import { useReducedMotion } from 'motion/react'
 import { cn } from '@/lib/utils'
 import { EASE_CSS } from './tokens'
@@ -9,6 +9,7 @@ import { EASE_CSS } from './tokens'
 /** `routeKey` (default: the pathname) decides what counts as a new screen: sheets with their own path pass the base. */
 export function RouteTransition({ children, className, routeKey }: { children: ReactNode; className?: string; routeKey?: string }) {
   const location = useLocation()
+  const navType = useNavigationType()
   const pathname = routeKey ?? location.pathname
   const ref = useRef<HTMLDivElement>(null)
   const prev = useRef(pathname)
@@ -16,11 +17,13 @@ export function RouteTransition({ children, className, routeKey }: { children: R
   useLayoutEffect(() => {
     if (prev.current === pathname) return
     prev.current = pathname
+    // a new screen opens at its top (Back/Forward keep the browser's restored position; #anchors scroll themselves)
+    if (navType !== 'POP' && !location.hash) window.scrollTo(0, 0)
     const el = ref.current
     if (reduce || !el || typeof el.animate !== 'function') return
     const a = el.animate([{ opacity: 0, transform: 'translate3d(0, 8px, 0)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: EASE_CSS })
     return () => a.cancel()
-  }, [pathname, reduce])
+  }, [pathname, reduce, navType, location.hash])
   return (
     <div ref={ref} className={cn(className)}>
       {children}

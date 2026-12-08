@@ -20,3 +20,11 @@ backend/.img_cache/
 # one-off data probes (raw downloads, never committed)
 data_probe/raw/
 .backups/
+
+# Technical video: renders and the raw voice recording / takes (personal voice data)
+video/technical/out/
+video/technical/voice/sample*.mp3
+video/technical/voice/lines/takes/
+video/technical/voice/try/
+video/demo/out/
+video/demo/voice/lines/takes/

@@ -714,11 +714,68 @@ class RiskServiceImpl:
         return await self._with_bets(PortfolioAnalysis(key, portfolio, holdings, profiles, final, matches, risks=risks),
                                      portfolio)
 
+    # ------------------------------------------------------------ held bets in the event list
+    @staticmethod
+    def _bet_exposure(b: Holding, market: Market) -> Exposure:
+        """A held position as an exposure to its own market: `shares` pay out if its side wins, its value is lost
+        otherwise (impacts relative to today's value)."""
+        from app.services.profile import held_index
+
+        v, s = float(b.value_usd), float(b.quantity)
+        yes = held_index(b, market) == 0
+        iy, ino = (s - v, -v) if yes else (-v, s - v)
+        side = "YES" if yes else "NO"
+        return Exposure(
+            symbol=b.symbol, holding_id=b.id, relevance=1.0, delta=round((iy - ino) / v, 5) if v else 0.0,
+            impact_yes_pct=round(iy / v, 5) if v else 0.0, impact_no_pct=round(ino / v, 5) if v else 0.0,
+            impact_yes_usd=round(iy, 2), impact_no_usd=round(ino, 2), confidence=1.0, factor=None,
+            rationale=f"Your {s:,.0f} {side} shares pay ${s:,.0f} if {side} wins and nothing otherwise.",
+            logo_url=b.logo_url,
+        )
+
+    def _event_api(self, a: PortfolioAnalysis, ev: EventModel) -> EventRisk:
+        """EventRisk for the API: the holdings an event moves plus any held position on that very market (the
+        simulation already pays those as their own columns; the analysis' events leave them out of the exposures)."""
+        bets = self._bets_on(a, ev)
+        if not bets:
+            return self.builder.to_api(ev, a.total)
+        yes, no = self._impacts_with_bets(ev, bets)
+        own = replace(ev, exposures=[*bets, *ev.exposures], impact_yes_usd=yes, impact_no_usd=no)
+        out = self.builder.to_api(own, a.total)
+        # Materiality stays the rest of the portfolio's view: a position the user chose is not a risk to cover with
+        # its own opposite side. A market that only the position rides on is one to watch.
+        base = materiality.assess_event(ev, a.total)
+        if base.tier == "quiet":
+            won = sum(max(x.impact_yes_usd, x.impact_no_usd) for x in bets)
+            base = base.model_copy(update={"tier": "watch", "note": f"Your position: +{_fmt_usd(won)} if it wins"})
+        out.materiality = base
+        return out
+
+    def _bets_on(self, a: PortfolioAnalysis, ev: EventModel) -> list[Exposure]:
+        return [self._bet_exposure(b, ev.market) for b in a.bets if b.market_id == ev.market.id]
+
+    @staticmethod
+    def _impacts_with_bets(ev: EventModel, bets: list[Exposure]) -> tuple[float, float]:
+        return (ev.impact_yes_usd + sum(x.impact_yes_usd for x in bets),
+                ev.impact_no_usd + sum(x.impact_no_usd for x in bets))
+
+    def _with_bet_events(self, a: PortfolioAnalysis, events: list[EventModel], limit: int) -> list[EventModel]:
+        """The shortlist plus the markets of held positions it misses (a held bet is always one of the portfolio's
+        events), biggest swing first."""
+        seen = {ev.market.id for ev in events}
+        held = [ev for mid, ev in a.bet_events.items() if mid not in seen]
+
+        def swing(ev: EventModel) -> float:
+            yes, no = self._impacts_with_bets(ev, self._bets_on(a, ev))
+            return abs(yes - no)
+
+        return sorted([*events, *held], key=swing, reverse=True)[:max(limit, len(events))]
+
     # ------------------------------------------------------------ RiskService
     async def event_risks(self, session: str, limit: int = 12, fast: bool = False) -> list[EventRisk]:
         a = await self.analysis(session, fast=fast)
-        events = sorted(self.builder.select(a.events, max(limit, 1)), key=lambda e: e.swing, reverse=True)
-        return await self._settle([self.builder.to_api(ev, a.total) for ev in events], session, a)
+        events = self._with_bet_events(a, self.builder.select(a.events, max(limit, 1)), max(limit, 1))
+        return await self._settle([self._event_api(a, ev) for ev in events], session, a)
 
     async def _settle(self, risks: list[EventRisk], session: str, a: PortfolioAnalysis) -> list[EventRisk]:
         """'act' only with a plan step (materiality.settle), from the cached default plan when there is one."""
@@ -762,10 +819,13 @@ class RiskServiceImpl:
 
     async def event_risk(self, session: str, market_id: str) -> EventRisk | None:
         """EventRisk for any market (None: it moves none of the holdings), materiality settled like the shortlist."""
-        a, ev = await self.event_for_market(session, market_id)
+        a = await self.analysis(session)
+        ev = a.event(market_id) or a.bet_events.get(market_id)
+        if ev is None:
+            a, ev = await self.event_for_market(session, market_id)
         if ev is None:
             return None
-        return (await self._settle([self.builder.to_api(ev, a.total)], session, a))[0]
+        return (await self._settle([self._event_api(a, ev)], session, a))[0]
 
     async def event_for_market(self, session: str, market_id: str) -> tuple[PortfolioAnalysis, EventModel | None]:
         """The EventModel for any market (shortlisted or not), for hedging and beliefs."""

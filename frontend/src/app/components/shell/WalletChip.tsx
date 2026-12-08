@@ -1,7 +1,7 @@
 // Platform v4 header wallet chip (Pen lxcHa "Wallet"): wallet logo + short address when connected, icon only when not.
 // Same behaviour as WalletButton (lazy runtime, no-wallet prompt, copy / explorer / alerts / change / disconnect).
 import { useState } from 'react'
-import { ArrowSquareOutIcon, BellRingingIcon, CopyIcon, SignOutIcon, WalletIcon } from '@phosphor-icons/react'
+import { ArrowSquareOutIcon, BellRingingIcon, ChartPieSliceIcon, CopyIcon, SignOutIcon, WalletIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -11,7 +11,7 @@ import { requestWalletRuntime, useWallet, useWalletModal } from '@/lib/wallet'
 import { cn } from '@/lib/utils'
 import { Orbit } from '../../motion/Loader'
 import { useSolflareAlerts } from '../SolflareAlerts'
-import { useConnectWallet, useDisconnectWallet } from '../WalletButton'
+import { armWalletAccount, useAddWalletOnConnect, useAddWalletToPortfolio, useConnectWallet, useDisconnectWallet, useWalletNotInPortfolio } from '../WalletButton'
 import { headerIconBtn } from './BellPopover'
 
 export function WalletChip({ className }: { className?: string }) {
@@ -21,6 +21,9 @@ export function WalletChip({ className }: { className?: string }) {
   const connectWallet = useConnectWallet()
   const openAlerts = useSolflareAlerts((s) => s.setOpen)
   const [opening, setOpening] = useState(false)
+  useAddWalletOnConnect()
+  const addToPortfolio = useAddWalletToPortfolio()
+  const notInPortfolio = useWalletNotInPortfolio(connected && publicKey ? publicKey.toBase58() : null)
 
   if (!connected || !publicKey) {
     const busy = connecting || opening
@@ -32,6 +35,7 @@ export function WalletChip({ className }: { className?: string }) {
             className={cn(headerIconBtn, 'disabled:opacity-60', className)}
             onClick={() => {
               setOpening(true)
+              armWalletAccount()
               void connectWallet().finally(() => setOpening(false))
             }}
             onPointerOver={requestWalletRuntime}
@@ -68,6 +72,11 @@ export function WalletChip({ className }: { className?: string }) {
           {wallet?.adapter.name ?? 'Wallet'}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        {notInPortfolio && (
+          <DropdownMenuItem onSelect={() => addToPortfolio(addr)}>
+            <ChartPieSliceIcon /> Analyse this wallet
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           onSelect={() => {
             void navigator.clipboard.writeText(addr)
@@ -82,7 +91,12 @@ export function WalletChip({ className }: { className?: string }) {
         <DropdownMenuItem onSelect={() => openAlerts(true)}>
           <BellRingingIcon /> Alerts in Solflare
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => setVisible(true)}>
+        <DropdownMenuItem
+          onSelect={() => {
+            armWalletAccount()
+            setVisible(true)
+          }}
+        >
           <WalletIcon /> Change wallet
         </DropdownMenuItem>
         <DropdownMenuSeparator />

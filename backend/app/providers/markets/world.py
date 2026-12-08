@@ -40,16 +40,45 @@ PAGE = 100
 MAX_PER_EVENT = 12
 MIN_HOURS_LEFT = 2
 TRADABLE_STATUS = "active"
-# our interval -> (lookback seconds or None for since-open, bucket seconds)
+# our interval -> lookback seconds (None = since the market opened)
 INTERVALS = {
-    "1h": (3600, 60),
-    "6h": (6 * 3600, 300),
-    "1d": (86400, 900),
-    "1w": (7 * 86400, 3600),
-    "1m": (30 * 86400, 4 * 3600),
-    "max": (None, 86400),
-    "all": (None, 86400),
+    "1h": 3600,
+    "6h": 6 * 3600,
+    "1d": 86400,
+    "1w": 7 * 86400,
+    "1m": 30 * 86400,
+    "max": None,
+    "all": None,
 }
+# percentage-history accepts only these buckets (1 h at most) and at most 5000 points per call
+RESOLUTIONS = (60, 300, 900, 3600)
+MAX_POINTS_PER_CALL = 5000
+TARGET_POINTS = 200
+MAX_CHART_POINTS = 1500
+UNKNOWN_OPEN_LOOKBACK = 365 * 86400
+
+
+def history_plan(start: int, end: int) -> tuple[int, list[tuple[int, int]]]:
+    """Finest bucket giving about TARGET_POINTS over [start, end], and the windows that keep each call legal."""
+    span = max(end - start, 60)
+    res = next((r for r in RESOLUTIONS if span / r <= TARGET_POINTS), RESOLUTIONS[-1])
+    step = res * (MAX_POINTS_PER_CALL - 1)
+    windows, lo = [], start
+    while lo < end:
+        hi = min(lo + step, end)
+        windows.append((lo, hi))
+        lo = hi
+    return res, windows or [(start, end)]
+
+
+def thin(points: list[PricePoint], limit: int = MAX_CHART_POINTS) -> list[PricePoint]:
+    if len(points) <= limit:
+        return points
+    stride = -(-len(points) // limit)
+    out = points[::stride]
+    if out[-1] is not points[-1]:
+        out.append(points[-1])
+    return out
 
 
 def event_url(event_ticker: str) -> str:
@@ -257,13 +286,23 @@ class WorldProvider:
     async def history(self, native_id: str, interval: str = "1w") -> list[PricePoint]:
         if not self.enabled:
             return []
-        lookback, resolution = INTERVALS.get(interval, INTERVALS["1w"])
+        lookback = INTERVALS.get(interval, INTERVALS["1w"])
         end = int(time.time())
-        start = end - lookback if lookback else self._open_ts.get(native_id, end - 365 * 86400)
-        d = await self.api.get(f"/api/v1/market/{native_id}/percentage-history",
-                               {"startTs": start, "endTs": end, "resolution": resolution})
-        return [PricePoint(t=int(pt["ts"]), p=round(float(pt["percentage"]), 4))
-                for pt in (d or {}).get("points") or [] if pt.get("ts") is not None and pt.get("percentage") is not None]
+        opened = self._open_ts.get(native_id)
+        start = end - (lookback or UNKNOWN_OPEN_LOOKBACK)
+        if opened and opened > start:
+            start = opened  # a young market: chart its whole life at a finer bucket instead of a few hourly dots
+        res, windows = history_plan(start, end)
+        pages = await asyncio.gather(*(
+            self.api.get(f"/api/v1/market/{native_id}/percentage-history",
+                         {"startTs": lo, "endTs": hi, "resolution": res})
+            for lo, hi in windows))
+        by_ts: dict[int, float] = {}
+        for d in pages:
+            for pt in (d or {}).get("points") or []:
+                if pt.get("ts") is not None and pt.get("percentage") is not None:
+                    by_ts[int(pt["ts"])] = round(float(pt["percentage"]), 4)
+        return thin([PricePoint(t=t, p=p) for t, p in sorted(by_ts.items())])
 
     async def quote(self, market: Market) -> Market | None:
         if not self.enabled:

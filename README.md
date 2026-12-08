@@ -8,7 +8,7 @@
 
 [**Live demo**](https://sidereon.xyz) · [**3-min video**](<VIDEO_URL>) · [Screenshots](#screenshots) · [The Rust engine](#the-rust-engine) · [The model](#the-model) · [Hackathon write-up](docs/SUBMISSION.md) · [MCP](docs/MCP.md)
 
-![Engine](https://img.shields.io/badge/engine-Rust%20%2B%20WebAssembly-black) ![Speed](https://img.shields.io/badge/20k%20futures-3.5%20ms-orange) ![Solana](https://img.shields.io/badge/Solana-mainnet-9945FF) ![Backtest](https://img.shields.io/badge/VaR%20backtest-8%2C510%20portfolio--weeks-2ea44f) ![Tests](https://img.shields.io/badge/tests-677%20passing-2ea44f) ![MCP](https://img.shields.io/badge/MCP-19%20tools-blue) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
+![Engine](https://img.shields.io/badge/engine-Rust%20%2B%20WebAssembly-black) ![Speed](https://img.shields.io/badge/20k%20futures-3.5%20ms-orange) ![Solana](https://img.shields.io/badge/Solana-mainnet-9945FF) ![Backtest](https://img.shields.io/badge/VaR%20backtest-8%2C510%20portfolio--weeks-2ea44f) ![Tests](https://img.shields.io/badge/tests-684%20passing-2ea44f) ![MCP](https://img.shields.io/badge/MCP-19%20tools-blue) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 </div>
 
@@ -49,7 +49,7 @@ protection that pays you if the bad thing happens, and you sign it in one tap on
 | **8,510** | portfolio-weeks in the risk backtest: the shipped model breaches its 95% bad case 4.76% of the time (target 5%) |
 | **3** | one-signature protections on Solana: outcome tokens, perp shorts, trims |
 | **19 + 76** | MCP tools and REST endpoints: one engine for apps, AI assistants and risk teams |
-| **677** | automated tests across Python, Rust and WebAssembly; ~81,000 lines of code |
+| **684** | automated tests across Python, Rust and WebAssembly; ~81,000 lines of code |
 
 <sub>Speed measured on a 12-thread Windows laptop, 90-day horizon, Student-t tails. Reproduce with the commands in [Benchmarks](#benchmarks).</sub>
 
@@ -503,10 +503,10 @@ cd engine && ./build_wasm.sh
 Open http://localhost:5173 and pick a demo portfolio, or connect a wallet. Production deployment:
 [docs/DEPLOY.md](docs/DEPLOY.md).
 
-**Tests (677):**
+**Tests (684):**
 
 ```bash
-cd backend && uv run --no-sync pytest                  # 620 backend tests
+cd backend && uv run --no-sync pytest                  # 627 backend tests
 cd backend && uv run --no-sync pytest ../engine/tests  # 35 engine tests: native vs NumPy, native vs WASM
 cd engine && cargo test                                # 22 Rust unit tests
 ```
