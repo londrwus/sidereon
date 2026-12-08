@@ -9,7 +9,7 @@ import { EASE, scrollToId } from '../components/utils'
 /** Each link scrolls to the first of its candidate section ids that exists on the page. */
 const LINKS = [
   { label: 'Product', ids: ['product', 'how'] },
-  { label: 'How it works', ids: ['how', 'future'] },
+  { label: 'How it works', ids: ['how', 'model', 'future'] },
   { label: 'Hedge', ids: ['hedge'] },
   { label: 'Portfolio', ids: ['autopilot'] },
   { label: 'Docs', ids: ['developers'] },

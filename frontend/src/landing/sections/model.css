@@ -1,0 +1,88 @@
+/*
+ * Ambient loops for the Model section (transform / opacity only, so they stay on the compositor).
+ * They stop under an .lp-paused ancestor (usePlaying, while offscreen) and are off under reduced motion.
+ * Cell loops start after their entrance via animation-delay; frame 0 of each matches the resting state.
+ */
+@layer components {
+  /* 100-week grid: a slow wave of light across the cells; the five misses breathe on their own beat. */
+  .md-sweep {
+    pointer-events: none;
+    position: absolute;
+    inset: -2px;
+    overflow: hidden;
+    border-radius: 2px;
+  }
+  .md-sweep > span {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 34%;
+    background: linear-gradient(90deg, rgba(23, 21, 19, 0), rgba(23, 21, 19, 0.55) 50%, rgba(23, 21, 19, 0));
+    transform: translate3d(-100%, 0, 0);
+    animation: md-sweep 7s ease-in-out infinite;
+    animation-delay: inherit;
+  }
+  .md-miss {
+    animation: md-miss 3.2s ease-in-out infinite;
+  }
+  /* hovered / focused week: lifted above the wave */
+  .md-cell-on {
+    animation: none;
+    transform: scaleY(1.45);
+    box-shadow: 0 0 0 1px rgba(244, 242, 238, 0.85);
+  }
+
+  /* Timeline rail: a short gold light travelling down. */
+  .md-rail-light {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(227, 199, 154, 0) 30%, rgba(227, 199, 154, 0.95) 50%, rgba(227, 199, 154, 0) 70%);
+    transform: translate3d(0, -100%, 0);
+    animation: md-rail 7.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+
+  /* The painting: a very slow Ken Burns drift. */
+  .md-drift {
+    transform-origin: 40% 35%;
+    animation: md-drift 42s ease-in-out infinite alternate;
+  }
+
+  .lp-paused .md-sweep > span,
+  .lp-paused .md-miss,
+  .lp-paused .md-rail-light,
+  .lp-paused .md-drift {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes md-sweep {
+  0% { transform: translate3d(-100%, 0, 0); }
+  45%, 100% { transform: translate3d(300%, 0, 0); }
+}
+
+
+@keyframes md-miss {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+@keyframes md-rail {
+  0% { transform: translate3d(0, -100%, 0); }
+  22%, 100% { transform: translate3d(0, 100%, 0); }
+}
+
+@keyframes md-drift {
+  from { transform: none; }
+  to { transform: scale(1.07) translate3d(-1.2%, -0.8%, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md-sweep > span,
+  .md-miss,
+  .md-rail-light,
+  .md-drift {
+    animation: none !important;
+  }
+  .md-rail-light {
+    opacity: 0;
+  }
+}

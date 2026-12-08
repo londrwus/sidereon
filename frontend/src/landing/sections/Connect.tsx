@@ -1,6 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { animate, motion, useInView, useReducedMotion } from "motion/react";
+import {
+  animate,
+  motion,
+  useInView,
+  useMotionValue,
+  useReducedMotion,
+} from "motion/react";
 import {
   ArrowRightIcon,
   EyeIcon,
@@ -8,7 +14,9 @@ import {
   ProhibitIcon,
 } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
+import { usePlaying } from "../components/inview";
 import { EASE } from "../components/utils";
+import "./connect.css";
 
 const ONCE = { once: true, amount: 0.25 } as const;
 const V = "/assets/venues/";
@@ -29,15 +37,16 @@ const ROWS: { label: string; items: Connector[] }[] = [
     items: [
       { name: "Trading 212", img: `${V}trading212.webp` },
       { name: "IBKR", img: `${V}interactivebrokers.webp` },
-      { name: "Alpaca", mono: "A", tint: "#E6CF7A" },
-      { name: "Tradier", mono: "T", tint: "#7FC0CF" },
-      { name: "eToro", mono: "e", tint: "#8FBF8A" },
+      { name: "Alpaca", img: `${V}alpaca.webp` },
+      { name: "Tradier", img: `${V}tradier.webp` },
+      { name: "eToro", img: `${V}etoro.webp` },
     ],
   },
   {
-    label: "Wallets · 4",
+    label: "Wallets · 5",
     items: [
       { name: "Phantom", img: `${V}phantom.webp` },
+      { name: "Solflare", img: `${V}solflare.webp` },
       { name: "EVM wallet", img: `${C}eth.webp` },
       { name: "Bitcoin", img: `${M}btc.webp` },
       { name: "Polymarket", img: `${V}polymarket.webp` },
@@ -46,16 +55,11 @@ const ROWS: { label: string; items: Connector[] }[] = [
   {
     label: "Exchanges · 5",
     items: [
-      { name: "Binance", mono: "B", tint: "#E3BE55" },
+      { name: "Binance", img: `${V}binance.webp` },
       { name: "Coinbase", img: `${V}coinbase.webp` },
-      { name: "Kraken", mono: "K", tint: "#A99BEA" },
-      {
-        name: "OKX",
-        mono: "OKX",
-        tint: "#E8E6E1",
-        monoCls: "font-mono text-[7.56px]",
-      },
-      { name: "Bybit", mono: "By", tint: "#E5A04C", monoCls: "text-[10.64px]" },
+      { name: "Kraken", img: `${V}kraken.webp` },
+      { name: "OKX", img: `${V}okx.webp` },
+      { name: "Bybit", img: `${V}bybit.webp` },
     ],
   },
 ];
@@ -73,32 +77,43 @@ const HOLDINGS = [
   ],
 ];
 
+/** `chip` = the connector on the left this account came in through (hovering one lights the other). */
 const ACCOUNTS = [
   {
     name: "Interactive Brokers",
+    chip: "IBKR",
     sub: "Broker · CSV import",
     val: "$65,416",
     img: `${V}interactivebrokers.webp`,
   },
   {
     name: "Phantom",
+    chip: "Phantom",
     sub: "Solana wallet · live",
     val: "$21,730",
     img: `${V}phantom.webp`,
   },
   {
     name: "Trading 212",
+    chip: "Trading 212",
     sub: "Broker · API key",
     val: "$20,061",
     img: `${V}trading212.webp`,
   },
   {
     name: "Solflare",
+    chip: "Solflare",
     sub: "Solana wallet · live",
     val: "$17,770",
     img: `${V}solflare.webp`,
   },
 ];
+
+const rowOf = (name: string) =>
+  ROWS.findIndex((row) => row.items.some((c) => c.name === name));
+
+/** Ambient pulses: each wire sends one every PULSE.every s, rows offset by PULSE.gap so one lands at the hub every gap. */
+const PULSE = { start: 2.2, travel: 2, every: 6, gap: 2 } as const;
 
 const STEPS = ["Pick", "Paste a key or tap Phantom", "See it all, live"];
 const TRUST = [
@@ -244,9 +259,38 @@ function Headline() {
   );
 }
 
-function Chip({ c }: { c: Connector }) {
+/** A connector you can pick (step 1): picking it lights its row's wire and sends a pulse into the hub. */
+function Chip({
+  c,
+  hot,
+  picked,
+  onPick,
+  onHot,
+}: {
+  c: Connector;
+  hot: boolean;
+  picked: boolean;
+  onPick: () => void;
+  onHot: (on: boolean) => void;
+}) {
   return (
-    <span className="flex h-10 shrink-0 items-center gap-2 rounded-full border border-[#2A2724] bg-[#1A1816] py-1.5 pr-3.5 pl-1.5">
+    <button
+      type="button"
+      aria-pressed={picked}
+      onClick={onPick}
+      onPointerEnter={(e) => e.pointerType === "mouse" && onHot(true)}
+      onPointerLeave={(e) => e.pointerType === "mouse" && onHot(false)}
+      onFocus={(e) => e.currentTarget.matches(":focus-visible") && onHot(true)}
+      onBlur={() => onHot(false)}
+      className={cn(
+        "lp-focus flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-full border py-1.5 pr-3.5 pl-1.5 transition-colors duration-200",
+        picked
+          ? "border-[#C69A5B] bg-[#221C16]"
+          : hot
+            ? "border-[#C69A5B80] bg-[#1E1A17]"
+            : "border-[#2A2724] bg-[#1A1816]",
+      )}
+    >
       {c.img ? (
         <Img src={c.img} size={28} className="rounded-full bg-[#1F1D1B]" />
       ) : (
@@ -268,21 +312,24 @@ function Chip({ c }: { c: Connector }) {
       <span className="text-[13px] leading-none font-medium whitespace-nowrap text-[#E8E4DD]">
         {c.name}
       </span>
-    </span>
+    </button>
   );
 }
 
-function NetWorth({ seen }: { seen: boolean }) {
+/** Counts up once, then ticks by a few cents every few seconds like a live balance (only while on screen). */
+function NetWorth({ seen, play }: { seen: boolean; play: boolean }) {
   const intRef = useRef<HTMLSpanElement>(null);
   const decRef = useRef<HTMLSpanElement>(null);
+  const value = useRef(0);
   const reduce = useReducedMotion();
+  const write = (v: number) => {
+    value.current = v;
+    const [a, b] = v.toFixed(2).split(".");
+    if (intRef.current)
+      intRef.current.textContent = `$${Number(a).toLocaleString("en-US")}`;
+    if (decRef.current) decRef.current.textContent = `.${b}`;
+  };
   useEffect(() => {
-    const write = (v: number) => {
-      const [a, b] = v.toFixed(2).split(".");
-      if (intRef.current)
-        intRef.current.textContent = `$${Number(a).toLocaleString("en-US")}`;
-      if (decRef.current) decRef.current.textContent = `.${b}`;
-    };
     if (reduce) return write(NET_WORTH);
     if (!seen) return;
     const c = animate(0, NET_WORTH, {
@@ -293,6 +340,26 @@ function NetWorth({ seen }: { seen: boolean }) {
     });
     return () => c.stop();
   }, [seen, reduce]);
+  useEffect(() => {
+    if (!seen || !play) return;
+    let t = 0;
+    let c: ReturnType<typeof animate> | undefined;
+    const next = (wait: number) => {
+      t = window.setTimeout(() => {
+        const from = value.current;
+        // a small random step that leans back toward the real total, so it never wanders off
+        const to =
+          from + (NET_WORTH - from) * 0.3 + (Math.random() - 0.5) * 1.8;
+        c = animate(from, to, { duration: 0.8, ease: EASE, onUpdate: write });
+        next(2400 + Math.random() * 2600);
+      }, wait);
+    };
+    next(2600);
+    return () => {
+      clearTimeout(t);
+      c?.stop();
+    };
+  }, [seen, play]);
   return (
     <p
       className="flex items-end font-display text-[44px] leading-none font-normal tabular-nums sm:text-[52px]"
@@ -308,7 +375,15 @@ function NetWorth({ seen }: { seen: boolean }) {
   );
 }
 
-function RightColumn() {
+function RightColumn({
+  play,
+  hot,
+  onHot,
+}: {
+  play: boolean;
+  hot: string | null;
+  onHot: (chip: string | null) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const seen = useInView(ref, ONCE);
   const rise = (delay: number, y = 20) => ({
@@ -334,11 +409,11 @@ function RightColumn() {
             Net worth · all accounts
           </span>
           <span className="flex items-center gap-1.5 tracking-[0.1em] text-[#8FBF8A]">
-            <span className="size-1.5 rounded-full bg-[#8FBF8A]" />
+            <span className="lp-ping size-1.5 rounded-full bg-[#8FBF8A] text-[#8FBF8A]" />
             Live
           </span>
         </div>
-        <NetWorth seen={seen} />
+        <NetWorth seen={seen} play={play} />
         <div className="flex flex-col gap-2">
           <p className="font-mono text-[10px] leading-[1.3] tracking-[0.1em] text-[#8C8880] uppercase">
             What you hold · top 6 of 9
@@ -388,10 +463,25 @@ function RightColumn() {
           <motion.div
             key={a.name}
             {...rise(0.5 + i * 0.06, 10)}
-            className="flex items-center gap-3 py-2"
+            onPointerEnter={(e) => e.pointerType === "mouse" && onHot(a.chip)}
+            onPointerLeave={(e) =>
+              e.pointerType === "mouse" && hot === a.chip && onHot(null)
+            }
+            className="relative flex items-center gap-3 py-2"
           >
-            <Img src={a.img} size={28} className="rounded-[7px] bg-white" />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span
+              aria-hidden
+              className={cn(
+                "pointer-events-none absolute -inset-x-2.5 inset-y-0 rounded-lg bg-white/[0.04] transition-opacity duration-200",
+                hot === a.chip ? "opacity-100" : "opacity-0",
+              )}
+            />
+            <Img
+              src={a.img}
+              size={28}
+              className="relative rounded-[7px] bg-white"
+            />
+            <div className="relative flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="truncate text-[13px] leading-4 font-medium text-[#F4F2EE]">
                 {a.name}
               </span>
@@ -399,7 +489,7 @@ function RightColumn() {
                 {a.sub}
               </span>
             </div>
-            <span className="font-mono text-[13px] text-[#F4F2EE] tabular-nums">
+            <span className="relative font-mono text-[13px] text-[#F4F2EE] tabular-nums">
               {a.val}
             </span>
           </motion.div>
@@ -475,6 +565,141 @@ function Bottom() {
   );
 }
 
+/** easeInOutCubic: the spark speeds up off the chip and settles into the hub. */
+const easeInOut = (t: number) =>
+  t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+
+/**
+ * Ambient pulses: a small HTML spark per wire, moved by a transform animation through points sampled along the wire.
+ * Transform + opacity keyframes run on the compositor, so neither the SVG wires nor the page repaint while they loop
+ * (stroke-dashoffset or offset-distance would run on the main thread every frame). Mounted only while in view.
+ */
+function Sparks({ wires }: { wires: string[] }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const reduce = useReducedMotion();
+  useEffect(() => {
+    const box = ref.current;
+    if (!box || reduce) return;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("style", "position:absolute;width:0;height:0;overflow:hidden");
+    document.body.appendChild(svg);
+    const travel = PULSE.travel / PULSE.every;
+    const N = 28;
+    const anims = wires.map((d, r) => {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", d);
+      svg.appendChild(path);
+      const len = path.getTotalLength();
+      const frames: Keyframe[] = [];
+      for (let i = 0; i <= N; i++) {
+        const u = i / N;
+        const at = easeInOut(u) * len;
+        const p = path.getPointAtLength(at);
+        const q = path.getPointAtLength(Math.min(len, at + 1));
+        const o = path.getPointAtLength(Math.max(0, at - 1));
+        const angle = (Math.atan2(q.y - o.y, q.x - o.x) * 180) / Math.PI;
+        const t = u * travel;
+        frames.push({
+          offset: t,
+          transform: `translate(${p.x}px, ${p.y}px) rotate(${angle}deg)`,
+          opacity: t < 0.04 ? t / 0.04 : t > 0.29 ? Math.max(0, (travel - t) / (travel - 0.29)) : 1,
+        });
+      }
+      frames.push({ offset: 1, transform: frames[frames.length - 1].transform, opacity: 0 });
+      return box.children[r]?.animate(frames, {
+        duration: PULSE.every * 1000,
+        delay: (PULSE.start + r * PULSE.gap) * 1000,
+        iterations: Infinity,
+        fill: "backwards",
+      });
+    });
+    svg.remove();
+    return () => anims.forEach((x) => x?.cancel());
+  }, [wires, reduce]);
+  return (
+    <div
+      ref={ref}
+      aria-hidden
+      className="pointer-events-none absolute inset-0 hidden xl:block"
+    >
+      {wires.map((_, r) => (
+        <span key={r} className="cn-pulse" />
+      ))}
+    </div>
+  );
+}
+
+/** A short bright dash riding the wire; motion draws it from pathLength/pathOffset (stroke-dash only). */
+const DASH = { pathLength: 0.06, pathSpacing: 2 } as const;
+const SPARK = {
+  stroke: "#F6E6C6",
+  strokeWidth: 2,
+  strokeLinecap: "round",
+} as const;
+
+/**
+ * One row's wire: the drawn line, a brighter copy that fades in while the row is lit and a one-off pulse each time
+ * `fire` ticks up (the ambient loop pulse lives outside the SVG, see Connect).
+ */
+function Wire({
+  d,
+  r,
+  seen,
+  lit,
+  fire,
+}: {
+  d: string;
+  r: number;
+  seen: boolean;
+  lit: boolean;
+  fire: number;
+}) {
+  const reduce = useReducedMotion();
+  const offset = useMotionValue(-0.1);
+  const opacity = useMotionValue(0);
+  useEffect(() => {
+    if (!fire || reduce) return;
+    const a = animate(offset, [-DASH.pathLength, 1], {
+      duration: 0.85,
+      ease: [0.4, 0, 0.2, 1],
+    });
+    const b = animate(opacity, [0, 1, 1, 0], {
+      duration: 0.85,
+      times: [0, 0.1, 0.85, 1],
+    });
+    return () => {
+      a.stop();
+      b.stop();
+    };
+  }, [fire, reduce, offset, opacity]);
+  return (
+    <>
+      <motion.path
+        d={d}
+        stroke="#C69A5B99"
+        strokeWidth={1.25}
+        initial={{ pathLength: 0 }}
+        animate={seen ? { pathLength: 1 } : undefined}
+        transition={{ duration: 1, ease: "easeInOut", delay: 0.8 + r * 0.06 }}
+      />
+      <motion.path
+        d={d}
+        stroke="#E3C79A"
+        strokeWidth={1.5}
+        initial={false}
+        animate={{ opacity: lit ? 0.9 : 0 }}
+        transition={{ duration: reduce ? 0 : 0.3 }}
+      />
+      <motion.path
+        d={d}
+        {...SPARK}
+        initial={DASH}
+        style={{ pathOffset: offset, opacity }}
+      />
+    </>
+  );
+}
+
 /** Step 1 · Connect (Pen pYDf1): every connector wires into one net worth. */
 export function Connect() {
   const rowsRef = useRef<HTMLDivElement>(null);
@@ -482,12 +707,43 @@ export function Connect() {
   const hubRef = useRef<HTMLSpanElement>(null);
   const seen = useInView(rowsRef, ONCE);
   const wires = useWires(gridRef, hubRef);
+  const { ref: playRef, play } = usePlaying<HTMLElement>();
+
+  /** hot = connector under the pointer / keyboard focus (or the account row it feeds); picked = tapped on. */
+  const [hot, setHot] = useState<string | null>(null);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const [fire, setFire] = useState(() => ROWS.map(() => 0));
+  const pulse = (name: string) => {
+    const r = rowOf(name);
+    setFire((f) => f.map((n, k) => (k === r ? n + 1 : n)));
+  };
+  const heat = (name: string | null) => {
+    if (name && name !== hot) pulse(name);
+    setHot(name);
+  };
+  const pick = (name: string) => {
+    const next = new Set(picked);
+    if (next.has(name)) next.delete(name);
+    else {
+      next.add(name);
+      pulse(name);
+    }
+    setPicked(next);
+  };
+  const hotRow = hot ? rowOf(hot) : -1;
+  const litRows = ROWS.map(
+    (row, r) => r === hotRow || row.items.some((c) => picked.has(c.name)),
+  );
 
   return (
     <section
+      ref={playRef}
       id="how"
       aria-label="Connect every account"
-      className="relative scroll-mt-20 overflow-hidden bg-[#121110]"
+      className={cn(
+        "relative scroll-mt-20 overflow-hidden bg-[#121110]",
+        !play && "lp-paused",
+      )}
       style={{
         backgroundImage:
           "radial-gradient(45% 45% at 80% 45%, rgba(122,82,48,0.25), rgba(122,82,48,0))",
@@ -505,22 +761,18 @@ export function Connect() {
               fill="none"
             >
               {wires.map((d, r) => (
-                <motion.path
+                <Wire
                   key={r}
                   d={d}
-                  stroke="#C69A5B99"
-                  strokeWidth={1.25}
-                  initial={{ pathLength: 0 }}
-                  animate={seen ? { pathLength: 1 } : undefined}
-                  transition={{
-                    duration: 1,
-                    ease: "easeInOut",
-                    delay: 0.8 + r * 0.06,
-                  }}
+                  r={r}
+                  seen={seen}
+                  lit={litRows[r]}
+                  fire={fire[r]}
                 />
               ))}
             </svg>
           )}
+          {wires.length > 0 && play && seen && <Sparks wires={wires} />}
           <div className="relative flex flex-col gap-12 xl:block">
             <motion.div
               className="flex max-w-[640px] flex-col gap-5"
@@ -564,7 +816,15 @@ export function Connect() {
                             delay: 0.1 + r * 0.08 + k * 0.04,
                           }}
                         >
-                          <Chip c={c} />
+                          <Chip
+                            c={c}
+                            hot={hot === c.name}
+                            picked={picked.has(c.name)}
+                            onPick={() => pick(c.name)}
+                            onHot={(on) =>
+                              on ? heat(c.name) : hot === c.name && heat(null)
+                            }
+                          />
                         </motion.div>
                       );
                     })}
@@ -575,6 +835,19 @@ export function Connect() {
           </div>
 
           <div aria-hidden className="relative hidden xl:block">
+            {/* soft glow that breathes under the hub, and a ring each time an ambient pulse lands */}
+            <span
+              className={cn(
+                "absolute top-[428.5px] left-[150px] size-6 rounded-full bg-[radial-gradient(closest-side,rgba(227,199,154,0.55),rgba(227,199,154,0))] opacity-0",
+                play && seen && "cn-breathe",
+              )}
+            />
+            <span
+              className={cn(
+                "absolute top-[435.5px] left-[157px] size-2.5 rounded-full border border-[#E3C79A] opacity-0",
+                play && seen && "cn-ring",
+              )}
+            />
             <motion.span
               ref={hubRef}
               className="absolute top-[435.5px] left-[157px] size-2.5 rounded-full bg-[#E3C79A]"
@@ -592,7 +865,7 @@ export function Connect() {
             />
           </div>
 
-          <RightColumn />
+          <RightColumn play={play} hot={hot} onHot={heat} />
         </div>
 
         <Bottom />

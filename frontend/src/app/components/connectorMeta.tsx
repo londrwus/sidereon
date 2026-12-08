@@ -55,6 +55,13 @@ const LOCAL_LOGO: Partial<Record<string, string>> = {
   solflare: '/assets/venues/solflare.webp',
   backpack: '/assets/venues/backpack.webp',
   csv: '/assets/venues/coinmarketcap.webp',
+  alpaca: '/assets/venues/alpaca.webp',
+  tradier: '/assets/venues/tradier.webp',
+  etoro: '/assets/venues/etoro.webp',
+  binance: '/assets/venues/binance.webp',
+  kraken: '/assets/venues/kraken.webp',
+  okx: '/assets/venues/okx.webp',
+  bybit: '/assets/venues/bybit.webp',
 }
 
 const MONOGRAM: Partial<Record<string, [string, string]>> = {

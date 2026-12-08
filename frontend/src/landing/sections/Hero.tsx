@@ -112,6 +112,7 @@ export function Hero() {
         <p className="lp-sx-fade mt-[22px] font-mono text-[10px] tracking-[0.2em] text-[#bdb7ae] [animation-delay:1.05s] sm:text-[10.5px]">
           POLYMARKET<span className="mx-2.5 text-[#6b6862]">·</span>KALSHI<span className="mx-2.5 text-[#6b6862]">·</span>JUPITER
           <span className="mx-2.5 text-[#6b6862]">·</span>PHOENIX
+          <span className="mx-2.5 text-[#6b6862]">·</span>PHANTOM
           <span className="mx-2.5 text-[#6b6862]">·</span>SOLFLARE
         </p>
       </div>

@@ -1,0 +1,26 @@
+/* Today-dot ring on the cone: an HTML span animating transform / opacity only (compositor); paused offscreen. */
+@layer components {
+  .fu-ring {
+    pointer-events: none;
+    position: absolute;
+    aspect-ratio: 1;
+    border: 1px solid #e3c79a;
+    border-radius: 50%;
+    opacity: 0;
+  }
+  .fu-ring-on {
+    animation: fu-ring 3s ease-out infinite backwards;
+  }
+  .lp-paused .fu-ring-on {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes fu-ring {
+  0% { opacity: 0.7; transform: scale(1); }
+  53%, 100% { opacity: 0; transform: scale(2.6); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fu-ring-on { animation: none !important; }
+}

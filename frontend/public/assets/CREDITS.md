@@ -31,3 +31,10 @@ Files were downloaded as Commons thumbnails, cropped to 16:9 around the subject 
 `objects/astrolabe.webp`, `objects/coins.webp`, `objects/telescope.webp` and `objects/compass.webp` are
 transparent-background cutouts of the project's own renders (`astrolabe.webp`, `coins.webp`, `telescope.webp`,
 `compass.webp` in this folder), made with rembg (isnet-general-use model) plus edge defringing. No third-party imagery.
+
+## Connector logos (`venues/alpaca|tradier|etoro|binance|kraken|okx|bybit.webp`)
+128px tiles rendered locally from each brand's own icon, used only to name the connector:
+- Alpaca: icon.svg from alpaca.markets (black mark on the brand yellow).
+- Tradier, eToro, Kraken, OKX: apple-touch-icon / favicon PNG from tradier.com, etoro.com, kraken.com, okx.com.
+- Binance: Simple Icons `binance.svg` (CC0), brand yellow on dark.
+- Bybit: Wikimedia Commons `File:Bybit Logo.svg`, white wordmark with the orange bar on black.

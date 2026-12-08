@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
   animate,
@@ -74,8 +74,8 @@ export function StaggerItem({ children, className, y = 40 }: { children: ReactNo
 }
 
 /**
- * Headline that reveals word by word (rise, soft 3px de-blur, 55ms stagger). Use "\n" for line breaks.
- * The filter is dropped once a word lands, so no word keeps its own filter layer afterwards.
+ * Headline that reveals word by word (rise + fade, 55ms stagger). Use "\n" for line breaks.
+ * CSS keyframes on transform / opacity (lp-tr-word), so the words animate on the compositor, not per frame in JS.
  */
 export function TextReveal({
   text,
@@ -95,23 +95,21 @@ export function TextReveal({
   const lines = text.split('\n')
   let i = 0
   return (
-    <Tag ref={ref as never} className={className} aria-label={text.replace(/\n/g, ' ')}>
+    <Tag ref={ref as never} className={cn(className, inView && 'lp-tr-on')} aria-label={text.replace(/\n/g, ' ')}>
       {lines.map((line, li) => (
         <span key={li} className="block" aria-hidden>
           {line.split(' ').map((word, wi) => {
             const idx = i++
+            /* the space sits between the word boxes: a trailing space inside an inline-block is dropped */
             return (
-              <span key={wi} className="inline-block overflow-hidden pb-[0.12em] align-bottom">
-                <motion.span
-                  className="inline-block"
-                  initial={{ y: '0.6em', opacity: 0, filter: 'blur(3px)' }}
-                  animate={inView ? { y: 0, opacity: 1, filter: 'blur(0px)', transitionEnd: { filter: 'none' } } : undefined}
-                  transition={{ duration: 0.8, ease: EASE, delay: delay + idx * stagger }}
-                >
-                  {word}
-                  {wi < line.split(' ').length - 1 ? ' ' : ''}
-                </motion.span>
-              </span>
+              <Fragment key={wi}>
+                {wi > 0 && ' '}
+                <span className="inline-block overflow-hidden pb-[0.12em] align-bottom">
+                  <span className="lp-tr-word inline-block" style={{ animationDelay: `${delay + idx * stagger}s` }}>
+                    {word}
+                  </span>
+                </span>
+              </Fragment>
             )
           })}
         </span>

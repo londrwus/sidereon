@@ -1,0 +1,65 @@
+/*
+ * Ambient loops for the Insurance section (transform / opacity only, so they stay on the compositor).
+ * They stop under an .lp-paused ancestor (usePlaying, while offscreen) and are off under reduced motion.
+ */
+@layer components {
+  /* Gauge: a warm halo that slowly breathes behind the ring; invisible when not animating. */
+  .ins-glow {
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(closest-side, rgba(227, 199, 154, 0.2), rgba(198, 154, 91, 0.08) 62%, rgba(198, 154, 91, 0) 100%);
+  }
+  .ins-glow-on {
+    animation: ins-breathe 6s ease-in-out 1.6s infinite;
+  }
+
+  /* Selected table row: a thin light that runs along the top and bottom borders now and then
+     (two 1px strips, no mask, so the light stays a cheap compositor layer). */
+  .ins-edge {
+    pointer-events: none;
+    position: absolute;
+    inset: -1px;
+    overflow: hidden;
+    border-radius: inherit;
+  }
+  .ins-edge::before,
+  .ins-edge::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    width: 35%;
+    height: 1px;
+    background: linear-gradient(90deg, rgba(227, 199, 154, 0), rgba(227, 199, 154, 0.75), rgba(227, 199, 154, 0));
+    transform: translate3d(-100%, 0, 0);
+  }
+  .ins-edge::before { top: 0; }
+  .ins-edge::after { bottom: 0; }
+  .ins-edge-on::before,
+  .ins-edge-on::after {
+    animation: ins-edge 6.5s ease-in-out 1.8s infinite;
+  }
+
+  .lp-paused .ins-glow-on,
+  .lp-paused .ins-edge-on::before,
+  .lp-paused .ins-edge-on::after {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes ins-breathe {
+  0%, 100% { opacity: 0; transform: scale(0.94); }
+  50% { opacity: 1; transform: scale(1.04); }
+}
+
+@keyframes ins-edge {
+  0% { transform: translate3d(-100%, 0, 0); }
+  45%, 100% { transform: translate3d(290%, 0, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ins-glow-on,
+  .ins-edge-on::before,
+  .ins-edge-on::after {
+    animation: none !important;
+  }
+}

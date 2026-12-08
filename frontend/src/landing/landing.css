@@ -71,7 +71,6 @@
     background: linear-gradient(115deg, transparent 25%, rgba(255, 246, 226, 0.18) 42%, rgba(255, 252, 244, 0.3) 50%, rgba(255, 246, 226, 0.16) 58%, transparent 75%);
     transform: translate3d(-100%, 0, 0);
     animation: lp-sheen 9s ease-in-out infinite;
-    will-change: transform;
   }
 
   /* Soft edge fade so the product-shot backdrop melts into the paper card. */
@@ -132,7 +131,6 @@
     isolation: isolate;
     overflow: hidden;
     transition: box-shadow 0.35s ease, background-color 0.35s ease, border-color 0.35s ease, filter 0.35s ease;
-    will-change: transform;
   }
 
   .lp-btn-gold {
@@ -419,4 +417,22 @@
 /* Unlayered so it beats Tailwind's animate-spin utility (its animation shorthand resets the play state). */
 .lp-paused .animate-spin {
   animation-play-state: paused;
+}
+
+/* TextReveal words: hidden until the headline is in view, then rise + fade with a per-word delay. */
+@layer components {
+  .lp-tr-word {
+    opacity: 0;
+    transform: translate3d(0, 0.6em, 0);
+  }
+  .lp-tr-on .lp-tr-word {
+    animation: lp-tr-word 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+@keyframes lp-tr-word {
+  from { opacity: 0; transform: translate3d(0, 0.6em, 0); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-tr-word { opacity: 1; transform: none; animation: none !important; }
 }

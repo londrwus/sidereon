@@ -1,0 +1,42 @@
+/*
+ * Ambient loops for Connect, as CSS so they never run JavaScript per frame. The hub glow and ring animate only
+ * transform / opacity (compositor); the wire pulse spark is animated from Connect.tsx (Sparks) the same way.
+ */
+@layer components {
+  /* moved by Sparks (Connect.tsx); its bright head (right end, the transform origin) sits on the wire point */
+  .cn-pulse {
+    position: absolute;
+    top: -1px;
+    left: -22px;
+    width: 22px;
+    height: 2px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, rgba(246, 230, 198, 0), #f6e6c6);
+    transform-origin: 100% 50%;
+    opacity: 0;
+  }
+  .cn-breathe {
+    animation: cn-breathe 3.2s ease-in-out 2s infinite;
+  }
+  .cn-ring {
+    animation: cn-ring 2s ease-out 4.05s infinite;
+  }
+  .lp-paused .cn-breathe,
+  .lp-paused .cn-ring {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes cn-breathe {
+  0%, 100% { opacity: 0.35; transform: scale(0.8); }
+  50% { opacity: 0.9; transform: scale(1.15); }
+}
+
+@keyframes cn-ring {
+  0% { opacity: 0.7; transform: scale(1); }
+  60%, 100% { opacity: 0; transform: scale(3); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cn-breathe, .cn-ring { animation: none !important; }
+}

@@ -1,12 +1,15 @@
-import { useRef, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { motion, useInView, useReducedMotion } from 'motion/react'
 import { ArrowRightIcon, HandPalmIcon } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
+import { usePlaying } from '../components/inview'
 import { TextReveal } from '../components/primitives'
 import { EASE } from '../components/utils'
 import { HedgeTicket } from './insurance/HedgeTicket'
+import { DEFAULT_PICK } from './insurance/options'
 import { ProtectOptions } from './insurance/ProtectOptions'
 import { Num, VIEWPORT, loss, pct, usd } from './insurance/shared'
+import './insurance/insurance.css'
 
 /*
  * Pen DRzRb "Insurance for your portfolio / E · app shots". The plan card is the app's Protect plan card
@@ -32,7 +35,9 @@ function Gauge({ run }: { run: boolean }) {
   const end = CIRC * (1 - COVER)
   return (
     <div className="relative size-[108px] shrink-0 sm:size-[133px]" role="img" aria-label="20% covered with the plan">
-      <svg viewBox={`0 0 ${RING} ${RING}`} className="size-full -rotate-90" aria-hidden>
+      {/* soft breathing glow once the ring has drawn (.ins-glow is invisible without motion) */}
+      <span aria-hidden className={cn('ins-glow absolute -inset-[14%] rounded-full', run && 'ins-glow-on')} />
+      <svg viewBox={`0 0 ${RING} ${RING}`} className="relative size-full -rotate-90" aria-hidden>
         <defs>
           <linearGradient id="ins-ring" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#E3C79A" />
@@ -150,10 +155,7 @@ function Cap({ children }: { children: ReactNode }) {
   return <p className="font-mono text-[11px] leading-[1.35] tracking-[1px] text-[#8A6A3E] uppercase">{children}</p>
 }
 
-const SHOTS = [
-  { cap: '1 · We find what hurts your holdings, biggest first', Shot: ProtectOptions },
-  { cap: '2 · One ticket, signed in your wallet', Shot: HedgeTicket },
-] as const
+const CAPS = ['1 · We find what hurts your holdings, biggest first', '2 · One ticket, signed in your wallet'] as const
 
 const PROOF = [
   { t: 'You sign every move', src: '/assets/venues/phantom.webp' },
@@ -161,11 +163,22 @@ const PROOF = [
 ] as const
 
 export function Insurance() {
+  const { ref, play } = usePlaying<HTMLElement>()
+  /** null until a table row is clicked: the ticket then shows the default option with its entrance timing. */
+  const [pick, setPick] = useState<number | null>(null)
+  const shots = [
+    <ProtectOptions key="options" pick={pick ?? DEFAULT_PICK} picked={pick !== null} onPick={setPick} />,
+    <HedgeTicket key="ticket" pick={pick ?? DEFAULT_PICK} picked={pick !== null} />,
+  ]
   return (
     <section
+      ref={ref}
       id="hedge"
       aria-label="Insurance for your whole portfolio"
-      className="scroll-mt-20 bg-[#F2F1EE] px-4 pt-[clamp(56px,5vw,72px)] pb-12 sm:px-10 lg:px-[max(64px,calc((100%-1312px)/2))]"
+      className={cn(
+        'scroll-mt-20 bg-[#F2F1EE] px-4 pt-[clamp(56px,5vw,72px)] pb-12 sm:px-10 lg:px-[max(64px,calc((100%-1312px)/2))]',
+        !play && 'lp-paused',
+      )}
     >
       <div className="flex flex-col gap-5">
         <motion.p
@@ -201,7 +214,7 @@ export function Insurance() {
         </div>
 
         <div className="grid grid-cols-1 items-stretch gap-7 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:gap-6">
-          {SHOTS.map(({ cap, Shot }, i) => (
+          {CAPS.map((cap, i) => (
             <motion.figure
               key={cap}
               initial={{ opacity: 0, y: 20 }}
@@ -213,7 +226,7 @@ export function Insurance() {
               <figcaption>
                 <Cap>{cap}</Cap>
               </figcaption>
-              <Shot />
+              {shots[i]}
             </motion.figure>
           ))}
         </div>

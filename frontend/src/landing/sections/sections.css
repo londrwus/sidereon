@@ -1,6 +1,6 @@
 /*
  * Compositor-only loops and first-paint entrances for the landing sections.
- * Everything animates transform / opacity (plus a short de-blur on the hero words), so it runs off the main thread.
+ * Everything animates transform / opacity , so it runs off the main thread.
  * Loops carry .lp-sx-loop and stop under an .lp-paused ancestor (toggled by usePlaying / useInView while offscreen).
  */
 
@@ -80,8 +80,8 @@
 }
 
 @keyframes lp-sx-word {
-  from { opacity: 0; transform: translate3d(0, 0.6em, 0); filter: blur(3px); }
-  to { opacity: 1; transform: none; filter: none; }
+  from { opacity: 0; transform: translate3d(0, 0.6em, 0); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes lp-sx-rise {

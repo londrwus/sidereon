@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import { Connect } from './sections/Connect'
 import { Future } from './sections/Future'
 import { Insurance } from './sections/Insurance'
+import { Model } from './sections/Model'
 import { Autopilot } from './sections/Autopilot'
 import { Mcp } from './sections/Mcp'
 import { FinalCta } from './sections/FinalCta'
@@ -25,14 +26,17 @@ export function BelowFoldMain() {
   return (
     <>
       {/* How it works: connect -> what could pull it down */}
-      <Lazy m={1610} d={915}>
+      <Lazy m={1658} d={915}>
         <Connect />
+      </Lazy>
+      <Lazy m={1860} d={915}>
+        <Model />
       </Lazy>
       <Lazy m={1550} d={1006}>
         <Future />
       </Lazy>
       <div>
-        <Lazy m={2010} d={1092}>
+        <Lazy m={2034} d={1092}>
           <Insurance />
         </Lazy>
         <Lazy m={2050} d={1005}>
