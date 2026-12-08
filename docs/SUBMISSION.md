@@ -17,7 +17,7 @@ Solflare, on Solana.
 | | |
 |---|---|
 | **Live demo** | https://sidereon.xyz: pick a demo portfolio or connect Phantom or Solflare. No sign-up. |
-| **Video (3 min)** | `<VIDEO_URL>` |
+| **Video (3 min)** | https://drive.google.com/file/d/15wxtpi-LREv_Q6kEugquc02M-8de4rqV/view |
 | **Code (MIT)** | https://github.com/londrwus/sidereon (full history in the [commit log](https://github.com/londrwus/sidereon/commits/main)) |
 | **Use it from any AI** | `claude mcp add --transport http sidereon https://sidereon.xyz/mcp` (19 tools, 4 prompts) |
 | **Category** | Infrastructure: prediction markets as a risk-data layer, with a consumer app as its first client |

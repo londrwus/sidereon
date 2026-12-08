@@ -6,7 +6,7 @@
 
 **Prediction markets as a real-time risk layer for every portfolio, settled on Solana.**
 
-[**Live demo**](https://sidereon.xyz) · [**3-min video**](<VIDEO_URL>) · [Screenshots](#screenshots) · [The Rust engine](#the-rust-engine) · [The model](#the-model) · [Hackathon write-up](docs/SUBMISSION.md) · [MCP](docs/MCP.md)
+[**Live demo**](https://sidereon.xyz) · [**3-min video**](https://drive.google.com/file/d/15wxtpi-LREv_Q6kEugquc02M-8de4rqV/view) · [Screenshots](#screenshots) · [The Rust engine](#the-rust-engine) · [The model](#the-model) · [Hackathon write-up](docs/SUBMISSION.md) · [MCP](docs/MCP.md)
 
 ![Engine](https://img.shields.io/badge/engine-Rust%20%2B%20WebAssembly-black) ![Speed](https://img.shields.io/badge/20k%20futures-3.5%20ms-orange) ![Solana](https://img.shields.io/badge/Solana-mainnet-9945FF) ![Backtest](https://img.shields.io/badge/VaR%20backtest-8%2C510%20portfolio--weeks-2ea44f) ![Tests](https://img.shields.io/badge/tests-684%20passing-2ea44f) ![MCP](https://img.shields.io/badge/MCP-19%20tools-blue) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 

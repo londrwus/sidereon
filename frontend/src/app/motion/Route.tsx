@@ -13,12 +13,17 @@ export function RouteTransition({ children, className, routeKey }: { children: R
   const pathname = routeKey ?? location.pathname
   const ref = useRef<HTMLDivElement>(null)
   const prev = useRef(pathname)
+  const mounted = useRef(false)
   const reduce = useReducedMotion()
   useLayoutEffect(() => {
-    if (prev.current === pathname) return
+    const first = !mounted.current
+    mounted.current = true
+    if (!first && prev.current === pathname) return
     prev.current = pathname
-    // a new screen opens at its top (Back/Forward keep the browser's restored position; #anchors scroll themselves)
+    // A new screen opens at its top (Back/Forward keep the browser's restored position; #anchors scroll themselves).
+    // Also on mount: arriving from a page outside this shell (e.g. Connect, scrolled down) must not keep its offset.
     if (navType !== 'POP' && !location.hash) window.scrollTo(0, 0)
+    if (first) return
     const el = ref.current
     if (reduce || !el || typeof el.animate !== 'function') return
     const a = el.animate([{ opacity: 0, transform: 'translate3d(0, 8px, 0)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: EASE_CSS })

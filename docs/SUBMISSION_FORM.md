@@ -1,10 +1,10 @@
 # Sidereon: hedge what you hold with Solana prediction markets and perps
 
-Sidereon maps what you hold (stocks, xStocks, SOL, perps, bets) to the live prediction markets that price the events able to hurt it, shows what each outcome costs you in dollars, and sizes a protection you sign in Phantom or Solflare. New use of prediction markets: crowd-priced insurance for what you already own. Non-custodial, MIT, on mainnet; REST, 19 MCP tools and Blinks open the engine to any wallet or agent.
+Sidereon maps what you hold (stocks, xStocks, SOL, perps, bets) to the live prediction markets that price the events able to hurt it, shows what each outcome costs you in dollars, and sizes a protection you sign in Phantom or Solflare. New use of prediction markets: crowd-priced insurance for what you already own. Non-custodial, MIT, on mainnet; REST, 19 MCP tools and Blinks open it to any wallet or agent.
 
 > "9% chance China moves on Taiwan by 2027. That would cost you $13,752. $1,175 of YES pays $13,050. [Sign in Phantom]" (demo user Maya: NVDA at her broker, NVDAx and SOL in Phantom; live odds, modelled impact). If it happens, YES covers 86% net of its cost.
 
-**Demo:** https://sidereon.xyz (no sign-up) · **Mainnet proof:** https://solscan.io/account/4SFZGRCtJZFYQrJKmsFR1RryB8zHM2ZvvzgQSVm4gfYY · **Video:** <VIDEO_URL> · **Code:** https://github.com/londrwus/sidereon · **MCP:** `claude mcp add --transport http sidereon https://sidereon.xyz/mcp`
+**Demo:** https://sidereon.xyz (no sign-up) · **Mainnet proof:** https://solscan.io/account/4SFZGRCtJZFYQrJKmsFR1RryB8zHM2ZvvzgQSVm4gfYY · **Video:** https://drive.google.com/file/d/15wxtpi-LREv_Q6kEugquc02M-8de4rqV/view · **Code:** https://github.com/londrwus/sidereon · **MCP:** `claude mcp add --transport http sidereon https://sidereon.xyz/mcp`
 
 ## Problem
 Prediction markets traded $147.7B in Nov 2026 (Artemis), but they serve bettors, not hedgers: risk is listed by event, not by holding. Holders of Nvidia, SOL or tokenized stocks (held by 2.2M Solana addresses: Crowdfund Insider) learn about export bans, rate moves or hacks after the fall. Odds apps show events; portfolio apps show holdings; none connects the two to a hedge you can sign. Sidereon does: one connect, no settings, plain words, one signature per protection.
@@ -16,7 +16,7 @@ Prediction markets traded $147.7B in Nov 2026 (Artemis), but they serve bettors,
 1. **Connect** (read-only) Phantom/Solflare (NVDAx counts as Nvidia, staked SOL as SOL), any Solana/EVM/BTC address, brokers, exchanges, bets and perps.
 2. **Foresee:** each holding matched across 5,000+ live World, Polymarket and Kalshi markets, with your $ if YES and if NO.
 3. **Simulate** 20k futures with market-priced event jumps. Drag any odds: it redraws instantly, in-browser.
-4. **Protect:** World or Jupiter Prediction outcome token, Phoenix perp short with stop-loss, or Jupiter Swap trim. Auto-sized net of fees, landed on mainnet, skipped if overpriced.
+4. **Protect:** World or Jupiter Prediction outcome token, Phoenix short with stop-loss, or Jupiter Swap trim. Auto-sized net of fees, landed on mainnet, skipped if overpriced.
 5. **Prove:** a tamper-proof risk receipt on Solana anyone can check; share as Blink or QR.
 
 Daily risk brief; agents prep, only you sign.
@@ -30,9 +30,9 @@ Daily risk brief; agents prep, only you sign.
 ## Partners
 - **Phoenix:** built for stock holders new to perps: each NVDA, SPY or gold exposure becomes a 2x isolated short with stop-loss/take-profit and funding shown; open perps offset the stock.
 - **Phantom:** each protection is simulated and sent via signAndSendTransaction; deeplinks and QR for mobile.
-- **Solflare:** signs any protection too; risk alerts as wallet notifications; extension, web, Snap, deeplinks.
+- **Solflare:** signs any protection too; risk alerts as wallet notifications; extension, web, Snap.
 - **World:** up to 400 live Solana markets matched to holdings; Order API orders you sign, landed via Lander.
-- **Jupiter:** Prediction buys Polymarket outcomes on Solana; Swap trims (both on-chain).
+- **Jupiter:** Prediction buys Polymarket outcomes on Solana; Swap trims (on-chain).
 
 ## Execution
 - One Rust engine, server and browser (235 KB WASM): 20k paths in 3.5 ms (server), 8.6 ms (browser).
