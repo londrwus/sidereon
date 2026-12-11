@@ -71,9 +71,10 @@ def _mock_transport():
         if "gamma-api.polymarket.com/events" in url:
             offset = int(req.url.params.get("offset", 0))
             return httpx.Response(200, json=[_pm_event()] if offset == 0 else [])
-        if "clob.polymarket.com/prices-history" in url:
-            assert req.url.params["market"] == "tokYES"
-            return httpx.Response(200, json={"history": [{"t": 1, "p": 0.5}, {"t": 2, "p": 0.55}]})
+        if "data-api.polymarket.com/v2/prices-history" in url:
+            assert req.url.params["token_id"] == "tokYES"
+            return httpx.Response(200, json={"data": [{"timestamp": 1, "price": 0.5, "resolution_seconds": 3600},
+                                                      {"timestamp": 2, "price": 0.55, "resolution_seconds": 0}]})
         if "clob.polymarket.com/midpoint" in url:
             return httpx.Response(200, json={"mid": "0.64"})
         if "clob.polymarket.com/spread" in url:

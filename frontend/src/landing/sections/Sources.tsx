@@ -4,21 +4,39 @@ import { cn } from '@/lib/utils'
 import { EASE } from '../components/utils'
 import { usePlaying } from '../components/inview'
 
-/** w/h = viewBox aspect of each file in public/assets/logos (cropped tight to the artwork). */
-type Logo = { name: string; file?: string; ratio: number; k?: number }
+/**
+ * file: a wordmark SVG in public/assets/logos, w/h = its viewBox aspect (cropped tight to the artwork).
+ * otherwise: the name set in type (MarkWord), after its square icon (mark) when there is one; invert flips
+ * light-background icons so the screen blend drops their tile on the dark band.
+ */
+type Logo = { name: string; file?: string; ratio?: number; k?: number; mark?: string; invert?: boolean }
 
 const LOGOS: Logo[] = [
+  // prediction venues and perps
   { name: 'Polymarket', file: 'polymarket', ratio: 911.11 / 164.28 },
   { name: 'Kalshi', file: 'kalshi', ratio: 772 / 226, k: 0.8 },
-  { name: 'Solana', file: 'solana', ratio: 644.25 / 96.01 },
   { name: 'Jupiter', file: 'jupiter', ratio: 102.74 / 32 },
-  // no wordmark file for Phoenix: its square mark (/assets/marks) + the name set in type
-  { name: 'Phoenix', ratio: 4.1 },
+  { name: 'Phoenix', mark: '/assets/marks/phoenix.webp' },
+  { name: 'World', mark: '/assets/venues/world.webp' },
+  // chains and wallets
+  { name: 'Solana', file: 'solana', ratio: 644.25 / 96.01 },
+  { name: 'Ethereum', mark: '/assets/tokens/eth.webp' },
+  { name: 'Bitcoin', mark: '/assets/tokens/btc.webp' },
   { name: 'Phantom', file: 'phantom', ratio: 151.16 / 30 },
   { name: 'Solflare', file: 'solflare', ratio: 890 / 213.01, k: 0.85 },
+  { name: 'Backpack', mark: '/assets/venues/backpack.webp' },
+  // brokers
   { name: 'Trading 212', file: 'trading212', ratio: 531.34 / 67.86, k: 0.9 },
   { name: 'Interactive Brokers', file: 'interactive-brokers', ratio: 118.91 / 17.23, k: 1.3 },
+  { name: 'Alpaca', mark: '/assets/venues/alpaca.webp', invert: true },
+  { name: 'Tradier', mark: '/assets/venues/tradier.webp', invert: true },
+  { name: 'eToro', mark: '/assets/venues/etoro.webp' },
+  // exchanges
   { name: 'Coinbase', file: 'coinbase', ratio: 1101.65 / 196.79, k: 0.85 },
+  { name: 'Binance', mark: '/assets/venues/binance.webp' },
+  { name: 'Kraken', mark: '/assets/venues/kraken.webp' },
+  { name: 'OKX', mark: '/assets/venues/okx.webp' },
+  { name: 'Bybit' }, // its icon is the wordmark itself: the name alone
 ]
 
 /**
@@ -36,21 +54,23 @@ function logoStyle(file: string, ratio: number, k = 1): CSSProperties {
   } as CSSProperties
 }
 
-function Phoenix() {
+function MarkWord({ name, mark, invert }: { name: string; mark?: string; invert?: boolean }) {
   return (
-    <span className="flex items-center gap-[calc(8px*var(--lp-logo-s))]">
-      <img
-        src="/assets/marks/phoenix.webp"
-        alt=""
-        aria-hidden
-        width={64}
-        height={64}
-        loading="lazy"
-        decoding="async"
-        className="rounded-[4px] mix-blend-screen grayscale brightness-125"
-        style={{ width: 'calc(24px * var(--lp-logo-s))', height: 'calc(24px * var(--lp-logo-s))' }}
-      />
-      <span className="text-[calc(21px*var(--lp-logo-s))] leading-none font-semibold tracking-[-0.02em]">Phoenix</span>
+    <span className="flex items-center gap-[calc(8px*var(--lp-logo-s))] whitespace-nowrap">
+      {mark && (
+        <img
+          src={mark}
+          alt=""
+          aria-hidden
+          width={64}
+          height={64}
+          loading="lazy"
+          decoding="async"
+          className={cn('rounded-[4px] mix-blend-screen grayscale brightness-125', invert && 'invert')}
+          style={{ width: 'calc(24px * var(--lp-logo-s))', height: 'calc(24px * var(--lp-logo-s))' }}
+        />
+      )}
+      <span className="text-[calc(21px*var(--lp-logo-s))] leading-none font-semibold tracking-[-0.02em]">{name}</span>
     </span>
   )
 }
@@ -66,14 +86,18 @@ function Row({ hidden = false }: { hidden?: boolean }) {
           title={hidden ? undefined : l.name}
           className="flex h-14 items-center text-[#d6d1c9] opacity-55 transition-[opacity,color] duration-300 hover:text-text-light hover:opacity-100"
         >
-          {l.file ? <span className="lp-logo" style={logoStyle(l.file, l.ratio, l.k)} /> : <Phoenix />}
+          {l.file && l.ratio ? (
+            <span className="lp-logo" style={logoStyle(l.file, l.ratio, l.k)} />
+          ) : (
+            <MarkWord name={l.name} mark={l.mark} invert={l.invert} />
+          )}
         </li>
       ))}
     </ul>
   )
 }
 
-/** Dark "Works with" band (Pen mdRWF): monochrome partner wordmarks on a 40s marquee that pauses on hover. */
+/** Dark "Works with" band (Pen mdRWF): monochrome partner wordmarks on a slow marquee that pauses on hover. */
 export function Sources() {
   const { ref, play } = usePlaying<HTMLElement>()
   return (

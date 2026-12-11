@@ -123,6 +123,7 @@ export default function Onboarding() {
   const connected = usePortfolio((s) => s.portfolio?.accounts.length ?? 0)
   const isDemo = usePortfolio((s) => s.isDemo)
   const demoPersona = usePortfolio((s) => s.demoPersona)
+  const exitDemo = usePortfolio((s) => s.exitDemo)
   const reloading = isDemo && connected > 0
   const demoName = personaName(reloading ? demoPersona : 'maya')
   const persona = useUi((s) => s.persona)
@@ -174,6 +175,20 @@ export default function Onboarding() {
           <motion.div variants={item} className="flex flex-col gap-2.5">
             <h1 className="font-display text-[38px] leading-[1.05] tracking-[-0.01em] text-text-light sm:text-[44px]">Connect your accounts</h1>
             <p className="text-[14.5px] text-text-dim">Read-only. We never hold your keys, and nothing moves without your signature.</p>
+            {reloading && (
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[10px] border border-[#3A3126] bg-[#1C1915] px-3.5 py-2.5 text-[13px] text-[#D6D1C9]">
+                <span className="min-w-0 flex-1">
+                  You’re looking at {personaName(demoPersona)}’s demo. Connect a wallet or account below and Sidereon switches to your own portfolio, or pick another demo.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void exitDemo().then((p) => p?.accounts.length && navigate('/app'))}
+                  className="shrink-0 text-[13px] font-medium text-gold-light underline-offset-4 hover:underline"
+                >
+                  Leave the demo
+                </button>
+              </div>
+            )}
           </motion.div>
 
           <motion.div variants={item} className="flex flex-col gap-2.5">

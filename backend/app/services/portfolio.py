@@ -430,6 +430,11 @@ class PortfolioServiceImpl:
             await self._store(acc, [PositionDraft(**p.__dict__) for p in demo.positions])
         return await self.get_portfolio(session)
 
+    async def clear_demo(self, session: str) -> Portfolio:
+        """Drops the session's demo accounts (leaving a demo for the user's own portfolio)."""
+        self.db.accounts.delete_demo(session)
+        return await self.get_portfolio(session)
+
     def providers_catalog(self) -> list[dict]:
         """Connectors gallery: kind, label, logo, form fields and instructions per provider (no secrets)."""
         return connector_catalog(self.connectors)
@@ -445,6 +450,7 @@ class PortfolioServiceImpl:
             raise SourceError(f"Live connection for '{provider}' is not supported yet; export a CSV and import it")
         values = request_values(connector.spec, req.credentials, req.address, req.api_key, req.api_secret)
         prepared = connector.prepare(values, req.label)
+        self.db.accounts.delete_demo(session)
         if prepared.address:
             same = next((a for a in self.db.accounts.list(session)
                          if a.provider == provider and a.address == prepared.address), None)
@@ -491,6 +497,7 @@ class PortfolioServiceImpl:
         if len(content) > 5 * 1024 * 1024:
             raise SourceError("File too large (max 5 MB)")
         drafts = parse_csv(content)
+        self.db.accounts.delete_demo(session)
         acc = self.db.accounts.add(
             AccountRow(id=new_id("acc"), session=session, provider="csv", label=label or "CSV import")
         )
@@ -499,6 +506,7 @@ class PortfolioServiceImpl:
 
     async def add_manual(self, session: str, req: ManualAccountRequest) -> Account:
         drafts = drafts_from_manual(req.holdings)
+        self.db.accounts.delete_demo(session)
         acc = self.db.accounts.add(
             AccountRow(id=new_id("acc"), session=session, provider="manual", label=req.label or "Manual")
         )

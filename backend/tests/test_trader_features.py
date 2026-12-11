@@ -176,12 +176,14 @@ def test_explore_sorts_and_paging(tmp_path):
 
     async def run():
         movers, _ = await idx.explore(sort="movers", limit=3)
-        assert [m.id for m in movers][:2] == ["polymarket:sport", "polymarket:mover"]
+        assert [m.id for m in movers] == ["polymarket:sport", "kalshi:KXGDP-26Q4", "polymarket:mover"]  # venues mixed
         assert all(m.change_24h for m in movers)
         assert "polymarket:today" not in [m.id for m in (await idx.explore(sort="movers", limit=50))[0]]  # <24h
         ending, _ = await idx.explore(sort="ending", limit=2)
-        assert [m.id for m in ending] == ["polymarket:today", "polymarket:soon"]
-        assert all(a.end_date <= b.end_date for a, b in pairwise(ending))
+        assert [m.id for m in ending] == ["polymarket:today", "kalshi:KXGDP-26Q4"]  # soonest of each venue
+        all_ending, _ = await idx.explore(sort="ending", limit=100)
+        poly_ending = [m for m in all_ending if m.venue == "polymarket"]
+        assert all(a.end_date <= b.end_date for a, b in pairwise(poly_ending))
         new, _ = await idx.explore(sort="new", limit=1)
         assert new[0].id == "polymarket:new"
         p1, total = await idx.explore(sort="trending", limit=3, offset=0)
@@ -195,6 +197,18 @@ def test_explore_sorts_and_paging(tmp_path):
         assert sum(by.values()) == (await idx.explore(limit=1))[1]  # counts add up to the unfiltered total
 
     asyncio.run(run())
+
+
+def test_explore_mixes_venues_in_a_fixed_rotation():
+    pool = [mk(f"p{i}", f"Poly question {i}?", v24=1e6 - i) for i in range(4)]
+    pool += [mk(f"k{i}", f"Kalshi question {i}?", venue="kalshi", v24=1e3 - i) for i in range(2)]
+    pool += [mk("w0", "World question?", venue="world", v24=10)]
+    for sort in ("trending", "ending", "new"):
+        ids = [m.id for m in MarketIndexImpl.rank_explore(pool, sort)]
+        assert [i.split(":")[0] for i in ids] == ["polymarket", "kalshi", "world", "polymarket", "kalshi",
+                                                 "polymarket", "polymarket"], sort
+    trending = [m.id for m in MarketIndexImpl.rank_explore(pool, "trending")]
+    assert [i for i in trending if i.startswith("polymarket")] == [f"polymarket:p{i}" for i in range(4)]
 
 
 def test_explore_and_categories_routes():

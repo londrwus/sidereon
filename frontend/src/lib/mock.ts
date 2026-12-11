@@ -131,6 +131,11 @@ export async function loadDemo(persona: DemoPersona = 'maya'): Promise<Portfolio
   return buildPortfolio(s.accounts, s.holdings)
 }
 
+export async function clearDemo(): Promise<Portfolio> {
+  resetOffline()
+  return getPortfolio()
+}
+
 function newAccount(provider: Account['provider'], label: string, address?: string): Account {
   return {
     id: `acc_${uid()}`,

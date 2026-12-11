@@ -250,7 +250,7 @@
     mask-image: linear-gradient(90deg, transparent, #000 var(--lp-fade, 200px), #000 calc(100% - var(--lp-fade, 200px)), transparent);
   }
   .lp-marquee-track {
-    animation: lp-marquee 40s linear infinite;
+    animation: lp-marquee 84s linear infinite; /* ~21 logos per row: keeps the old ~4 s per logo */
   }
   .lp-marquee:hover .lp-marquee-track,
   .lp-marquee:focus-within .lp-marquee-track {

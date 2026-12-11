@@ -1,4 +1,4 @@
-"""Polymarket: Gamma events (sorted by 24h volume) -> Market; CLOB midpoint/spread and prices-history.
+"""Polymarket: Gamma events (sorted by 24h volume) -> Market; CLOB midpoint/spread; Data API prices-history.
 
 Also marks markets that Jupiter Prediction can trade on Solana (Jupiter's marketId is "POLY-<gamma market id>").
 """
@@ -39,10 +39,12 @@ def _demojibake(text: str | None) -> str:
 
 GAMMA = "https://gamma-api.polymarket.com"
 CLOB = "https://clob.polymarket.com"
+# CLOB /prices-history was retired (it now answers {"error": "CLOB price history has been retired"}); this replaces it.
+PRICES_HISTORY = "https://data-api.polymarket.com/v2/prices-history"
 JUP_PREDICTION = "https://api.jup.ag/prediction/v1"
 PAGE = 100
 MAX_PER_EVENT = 12
-# our interval -> (CLOB interval, fidelity minutes)
+# our interval -> (Data API interval, bucket minutes)
 INTERVALS = {
     "1h": ("1h", 1),
     "6h": ("6h", 5),
@@ -239,13 +241,13 @@ class PolymarketProvider:
         if not tok:
             return []
         iv, fid = INTERVALS.get(interval, INTERVALS["1w"])
-        data = await self._get(f"{CLOB}/prices-history", {"market": tok, "interval": iv, "fidelity": fid})
-        pts = [
-            PricePoint(t=int(h["t"]), p=float(h["p"]))
-            for h in (data or {}).get("history") or []
-            if h.get("t") is not None and h.get("p") is not None
-        ]
-        return pts
+        data = await self._get(PRICES_HISTORY, {"token_id": tok, "interval": iv, "bucket_seconds": fid * 60})
+        by_t: dict[int, float] = {}
+        for h in (data or {}).get("data") or []:
+            t, p = h.get("timestamp"), h.get("price")
+            if t is not None and p is not None:
+                by_t[int(t)] = float(p)
+        return [PricePoint(t=t, p=p) for t, p in sorted(by_t.items())]
 
     async def quote(self, market: Market) -> Market | None:
         native = market.id.split(":", 1)[1]

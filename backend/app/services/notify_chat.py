@@ -54,7 +54,7 @@ CODE_TTL = timedelta(minutes=15)
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_LEN = 8
 ITEM_TTL = timedelta(hours=20)
-MAX_PER_DAY = 8
+MAX_PER_DAY = 40
 FORWARD_KINDS = {"trigger", "prepared", "checkup"}
 WA_WINDOW = timedelta(hours=23, minutes=30)  # WhatsApp's 24 h customer-service window, with a margin
 TIMEOUT = 10.0

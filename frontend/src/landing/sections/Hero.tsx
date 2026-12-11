@@ -114,6 +114,7 @@ export function Hero() {
           <span className="mx-2.5 text-[#6b6862]">·</span>PHOENIX
           <span className="mx-2.5 text-[#6b6862]">·</span>PHANTOM
           <span className="mx-2.5 text-[#6b6862]">·</span>SOLFLARE
+          <span className="mx-2.5 text-[#6b6862]">·</span>WORLD
         </p>
       </div>
 

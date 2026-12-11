@@ -181,7 +181,7 @@ def test_portfolio_and_account_routes(service):
         client.post("/api/accounts/connect", headers=h, json={"provider": "solana", "address": "x"}).status_code == 400
     )
     port = client.get("/api/portfolio", headers=h).json()
-    assert len(port["accounts"]) == 5 and all("weight" in x for x in port["holdings"])
+    assert len(port["accounts"]) == 1 and all("weight" in x for x in port["holdings"])
 
 
 @pytest.mark.skipif(not os.environ.get("SIDEREON_LIVE_TESTS"), reason="set SIDEREON_LIVE_TESTS=1 to hit live APIs")
@@ -207,3 +207,13 @@ def test_live_smoke(tmp_path):
         assert len(prices) == 3
 
     asyncio.run(run())
+
+
+def test_real_account_replaces_demo_and_clear_demo(service):
+    asyncio.run(service.load_demo("s1"))
+    asyncio.run(service.add_manual("s1", ManualAccountRequest(holdings=[ManualHolding(symbol="NVDA", quantity=10)])))
+    p = asyncio.run(service.get_portfolio("s1"))
+    assert [a.provider for a in p.accounts] == ["manual"]
+    asyncio.run(service.load_demo("s1"))
+    p = asyncio.run(service.clear_demo("s1"))
+    assert [a.provider for a in p.accounts] == ["manual"]

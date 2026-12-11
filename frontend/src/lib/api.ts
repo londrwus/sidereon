@@ -50,7 +50,9 @@ export function getSessionId(): string {
           })
     localStorage.setItem(SESSION_KEY, id)
   }
-  return id
+  // A demo portfolio lives in its own backend session, so it never mixes with the user's own accounts and leaving it
+  // brings those back untouched (store/portfolio writes 'sidereon.demo').
+  return localStorage.getItem('sidereon.demo') ? `${id}-demo` : id
 }
 
 // ------------------------------------------------------------------------------------------- backend status
@@ -275,6 +277,18 @@ export const api = {
       (m) => m.loadDemo(persona),
     ),
 
+  /** DELETE /portfolio/demo: drops this session's demo accounts (older builds kept demos in the user's session). */
+  clearDemo: () =>
+    run(
+      'portfolio',
+      async () => {
+        const p = await http<Portfolio>('DELETE', '/portfolio/demo')
+        mirrorLivePortfolio(p)
+        return p
+      },
+      (m) => m.clearDemo(),
+    ),
+
   connect: (req: ConnectRequest) =>
     run('accounts', () => http<Account>('POST', '/accounts/connect', { body: req, timeout: 30000 }), (m) => m.connect(req)),
 
@@ -353,7 +367,19 @@ export const api = {
   hedgeQuote: async (req: HedgeQuoteRequest) => {
     if (useBackend.getState().mode === 'checking') await checkHealth()
     if (useBackend.getState().mode === 'offline') return (await loadMock()).hedgeQuote(req)
-    return http<HedgeQuote>('POST', '/hedge/quote', { body: req, timeout: 30000 })
+    // A quote is read-only, so a gateway error or dropped connection (the API restarting on a deploy) is retried
+    // for ~25 s before the ticket shows an error; a rejection (4xx) or a 30 s timeout is not.
+    const waits = [1500, 3000, 6000, 8000, 8000]
+    for (let i = 0; ; i++) {
+      try {
+        return await http<HedgeQuote>('POST', '/hedge/quote', { body: req, timeout: 30000 })
+      } catch (e) {
+        const transient = e instanceof ApiError && ([502, 503, 504].includes(e.status) || (e.status === 0 && e.message === 'Backend unreachable.'))
+        if (!transient) throw e
+        if (i >= waits.length) throw new ApiError('Sidereon is restarting. Try again in a few seconds.', e.status, true)
+        await new Promise((r) => setTimeout(r, waits[i]))
+      }
+    }
   },
 
   hedgeTransaction: (req: HedgeTxRequest) =>

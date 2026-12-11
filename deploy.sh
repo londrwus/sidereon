@@ -242,7 +242,7 @@ location /mcp         { include snippets/sidereon-proxy.conf; }
 location = /actions.json { include snippets/sidereon-proxy.conf; }
 
 # Vite content-hashed bundles never change
-location ~* ^/assets/.+-[A-Za-z0-9_-]{8,}\.(?:js|mjs|css|wasm|woff2?)$ {
+location ~* "^/assets/.+-[A-Za-z0-9_-]{8,}\.(?:js|mjs|css|wasm|woff2?)$" {
     expires 1y;
     add_header Cache-Control "public, max-age=31536000, immutable" always;
     add_header X-Content-Type-Options "nosniff" always;

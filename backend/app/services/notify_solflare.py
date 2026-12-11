@@ -41,8 +41,8 @@ CHECK_PATH = "/v1/connector/public-key/check"
 TOPIC = "transactional"  # Solflare's topic for messages about one user's own events
 TIMEOUT = 8.0
 CHECK_TTL = 120
-MAX_PER_DAY = 4
-MIN_GAP = timedelta(minutes=15)
+MAX_PER_DAY = 20
+MIN_GAP = timedelta(minutes=3)
 ITEM_TTL = timedelta(days=7)
 OPTIN_MAX_AGE = timedelta(minutes=10)
 MAX_KEYS = 3  # opted-in wallets per session

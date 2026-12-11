@@ -31,3 +31,9 @@ async def load_demo(session: SessionDep, c: ContainerDep,
                     persona: Annotated[str, Query(pattern="^(maya|starter|stocks|predictions)$")] = "maya") -> Portfolio:
     """Demo personas: maya (~$128k mixed), starter (~$1.2k), stocks (~$100k, no crypto), predictions (Polymarket book)."""
     return await c.portfolio.load_demo(session, persona)
+
+
+@router.delete("/portfolio/demo", response_model=Portfolio)
+async def clear_demo(session: SessionDep, c: ContainerDep) -> Portfolio:
+    """Leaves the demo: removes this session's demo accounts and returns what is left (the user's own accounts)."""
+    return await c.portfolio.clear_demo(session)

@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { ArrowSquareOutIcon, BellRingingIcon, CopyIcon, SignOutIcon, WalletIcon } from '@phosphor-icons/react'
 import { useUi } from '../store/ui'
+import { usePortfolio } from '../store/portfolio'
 import { toast } from 'sonner'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { shortAddress } from '@/lib/format'
@@ -30,6 +32,45 @@ export function useConnectWallet() {
     })
 }
 
+/**
+ * Connecting from the header (or "Change wallet") also adds the wallet to the user's portfolio, so the app analyses
+ * it; a demo is left for the user's own portfolio. Arm before opening the picker; useAddWalletOnConnect does the rest.
+ * Wallets reconnecting by themselves on page load are not added (the flag is only armed by a click).
+ */
+let addNextWallet = false
+export const armWalletAccount = () => {
+  addNextWallet = true
+}
+
+/** True when the connected wallet is not yet one of the user's own accounts (or a demo is showing). */
+export function useWalletNotInPortfolio(address: string | null) {
+  return usePortfolio((s) => !!address && (s.isDemo || !s.portfolio?.accounts.some((a) => a.provider === 'solana' && a.address === address)))
+}
+
+export function useAddWalletToPortfolio() {
+  const navigate = useNavigate()
+  const { wallet } = useWallet()
+  return (address: string) =>
+    void usePortfolio
+      .getState()
+      .connect({ provider: 'solana', address, label: wallet?.adapter.name ?? 'Solana wallet' })
+      .then((a) => a && navigate('/app'))
+}
+
+/** Mount once in the header: adds a wallet the user just connected there to their portfolio. */
+export function useAddWalletOnConnect() {
+  const { connected, publicKey } = useWallet()
+  const add = useAddWalletToPortfolio()
+  const address = connected && publicKey ? publicKey.toBase58() : null
+  const missing = useWalletNotInPortfolio(address)
+  useEffect(() => {
+    if (!address || !addNextWallet) return
+    addNextWallet = false
+    if (missing) add(address)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address])
+}
+
 /** Disconnects; a phone linked through deeplinks also ends the session inside the wallet app (a round trip). */
 export function useDisconnectWallet() {
   const { disconnect, wallet } = useWallet()
@@ -47,10 +88,12 @@ export function WalletButton({ className, compact }: { className?: string; compa
   const disconnect = useDisconnectWallet()
   const openAlerts = useSolflareAlerts((s) => s.setOpen)
   useDeeplinkReturn()
+  useAddWalletOnConnect()
   // While the lazy wallet runtime loads after the first click, the icon becomes the orbit loader.
   const [opening, setOpening] = useState(false)
   const open = () => {
     setOpening(true)
+    armWalletAccount()
     void connectWallet().finally(() => setOpening(false))
   }
   const base = 'm-press inline-flex h-9 items-center gap-2 rounded-lg border border-[#34312E] bg-[#2A2826] px-2.5 text-[#D6D1C9] transition-colors hover:bg-[#33302D] hover:text-text-light disabled:opacity-60'
