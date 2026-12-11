@@ -37,6 +37,7 @@ from app.providers.portfolio.connectors import (
     split_addresses,
 )
 from app.providers.prices.catalog import STABLE_SYMBOLS, known
+from app.providers.prices.coingecko import token_key
 
 log = logging.getLogger(__name__)
 
@@ -330,7 +331,7 @@ class EvmWalletSource(BaseConnector):
         for _ in range(MAX_TOKEN_PAGES):
             page = await self._bs_get(f"{base}/tokens", params)
             for item in page.get("items") or []:
-                d = self._token_draft(item, tally)
+                d = self._token_draft(item, tally, chain.key)
                 if d:
                     drafts.append(d)
             nxt = page.get("next_page_params")
@@ -342,7 +343,7 @@ class EvmWalletSource(BaseConnector):
             params = {"type": "ERC-20", **nxt}
         return drafts
 
-    def _token_draft(self, item: dict, tally: _Tally) -> PositionDraft | None:
+    def _token_draft(self, item: dict, tally: _Tally, chain: str | None = None) -> PositionDraft | None:
         tok = item.get("token") or {}
         if tok.get("type") not in (None, "ERC-20"):
             return None
@@ -369,14 +370,17 @@ class EvmWalletSource(BaseConnector):
         if not sym or len(sym) > 20:
             tally.spam += 1
             return None
-        return self._draft(sym, qty, rate, tok.get("name"), tok.get("icon_url"))
+        address = tok.get("address_hash") or tok.get("address")
+        live_key = token_key(chain, str(address)) if chain and address else None
+        return self._draft(sym, qty, rate, tok.get("name"), tok.get("icon_url"), live_key)
 
     @staticmethod
-    def _draft(symbol: str, qty: float, rate: float | None, name: str | None, icon: str | None) -> PositionDraft:
+    def _draft(symbol: str, qty: float, rate: float | None, name: str | None, icon: str | None,
+               live_key: str | None = None) -> PositionDraft:
         sym = SYMBOL_ALIASES.get(symbol.upper(), symbol.upper())
         kname, key, logo, cls = _price_key(sym)
-        if key is None and rate:
-            key = f"usd:{rate:.10g}"
+        if key is None:  # outside the catalog: CoinGecko by contract (live price + history), else the sync's rate
+            key = live_key or (f"usd:{rate:.10g}" if rate else None)
         return PositionDraft(
             symbol=sym,
             quantity=qty,

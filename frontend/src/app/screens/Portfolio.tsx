@@ -1,6 +1,7 @@
 // Portfolio (/app/portfolio): everything the user holds in one place, built from Today's own blocks
 // (components/portfolio, shared with Today, nothing duplicated). Title + total; holdings (wide) | allocation and
-// accounts; your bets + idle money; best mix for gain. All reads are the cached stores: a revisit makes no request.
+// accounts; exit liquidity of the Solana positions (CoinGecko pools + Jupiter quotes); your bets + idle money; best mix
+// for gain. All reads are the cached stores: a revisit makes no request.
 import { useEffect } from 'react'
 import { pct, relativeTime, usd } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -10,6 +11,7 @@ import { BestMixCard } from '../components/v3/BestMix'
 import { AccountsCard } from '../components/portfolio/Accounts'
 import { Allocation } from '../components/portfolio/Allocation'
 import { BetsAndIdle } from '../components/portfolio/BetsAndIdle'
+import { ExitLiquidity } from '../components/portfolio/ExitLiquidity'
 import { Holdings } from '../components/portfolio/Holdings'
 import { Eyebrow, Signed, useMd } from '../components/portfolio/parts'
 import { usePortfolioKey } from '../hooks/useWhatIf'
@@ -79,10 +81,14 @@ export default function Portfolio() {
       </div>
 
       <StaggerItem i={4}>
-        <BetsAndIdle />
+        <ExitLiquidity p={p} holdingsKey={key} />
       </StaggerItem>
 
       <StaggerItem i={5}>
+        <BetsAndIdle />
+      </StaggerItem>
+
+      <StaggerItem i={6}>
         <BestMixCard portfolioKey={key} />
       </StaggerItem>
     </Stagger>

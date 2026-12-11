@@ -66,7 +66,9 @@ CRYPTO_MAJORS = {"BTC", "ETH", "SOL"}
 FX_SYMBOLS = {"UUP", "UDN", "FXE", "FXY", "FXB", "FXF", "FXC", "FXA"}
 DEFAULT_PROXIES = {"SPY": "yahoo:SPY", "QQQ": "yahoo:QQQ", "IWM": "yahoo:IWM", "EFA": "yahoo:EFA", "TLT": "yahoo:TLT",
                    "HYG": "yahoo:HYG", "GLD": "yahoo:GLD", "UUP": "yahoo:UUP", "USO": "yahoo:USO",
-                   "BTC": "yahoo:BTC-USD", "ETH": "yahoo:ETH-USD", "SOL": "yahoo:SOL-USD"}
+                   "BTC": "cg:bitcoin", "ETH": "cg:ethereum", "SOL": "cg:solana"}
+# Crypto factors read CoinGecko's daily history (portfolio_history falls back to Yahoo's pair when it is unavailable)
+CG_FACTORS = {"BTC": "cg:bitcoin", "ETH": "cg:ethereum", "SOL": "cg:solana"}
 VIX_KEY = "yahoo:^VIX"
 CBOE_VIX_CSV = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv"
 
@@ -123,6 +125,8 @@ class Pack:
         return corr
 
     def proxy_key(self, factor: str) -> str:
+        if factor in CG_FACTORS:
+            return CG_FACTORS[factor]
         raw = self._dict("factor_proxy").get(factor)
         if isinstance(raw, str) and raw:
             if ":" in raw:

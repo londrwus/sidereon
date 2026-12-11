@@ -1,0 +1,123 @@
+{
+ "data": {
+  "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+  "type": "token",
+  "attributes": {
+   "address": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+   "name": "NVIDIA xStock",
+   "symbol": "NVDAx",
+   "decimals": 8,
+   "coingecko_coin_id": "nvidia-xstock",
+   "price_usd": "126.6456439573",
+   "total_reserve_in_usd": "3792364.89350942651788677921",
+   "volume_usd": {
+    "h24": "9073813.19858495"
+   },
+   "market_cap_usd": "125920342.886267"
+  }
+ },
+ "included": [
+  {
+   "id": "solana_49iMatQtoyabsYAQc8GafVq6aeBFVDxSRH44oiatyyw6",
+   "type": "pool",
+   "attributes": {
+    "address": "49iMatQtoyabsYAQc8GafVq6aeBFVDxSRH44oiatyyw6",
+    "name": "NVDAx / USDC",
+    "base_token_price_usd": "126.6456439572815947363403636031333857152512",
+    "quote_token_price_usd": "1.0033665630650585480995399191150237936893952",
+    "reserve_in_usd": "2329555.9494",
+    "volume_usd": {
+     "h24": "3152045.02012187"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "raydium-clmm",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_38rXq2BuwdNcfnwydw6S2srpNK9N4gVzf39f69suPMsF",
+   "type": "pool",
+   "attributes": {
+    "address": "38rXq2BuwdNcfnwydw6S2srpNK9N4gVzf39f69suPMsF",
+    "name": "NVDAx / SOL",
+    "base_token_price_usd": "126.667711274932817317622312249084715325366253",
+    "quote_token_price_usd": "57.006361304983175841307324279",
+    "reserve_in_usd": "328048.7049",
+    "volume_usd": {
+     "h24": "659354.769275836"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_So11111111111111111111111111111111111111112",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "raydium-clmm",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_8Xx3VeN92DsZksHs2nXMiJUcR5JBofqmbXqacoeUTj2g",
+   "type": "pool",
+   "attributes": {
+    "address": "8Xx3VeN92DsZksHs2nXMiJUcR5JBofqmbXqacoeUTj2g",
+    "name": "NVDAx / USDC",
+    "base_token_price_usd": "126.79255646093362554953951451490429517413321007159838200641206",
+    "quote_token_price_usd": "1.00370595252891538502154124088730293129082744910655947676875716",
+    "reserve_in_usd": "67930.9976",
+    "volume_usd": {
+     "h24": "2399367.84059425"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "meteora",
+      "type": "dex"
+     }
+    }
+   }
+  }
+ ]
+}

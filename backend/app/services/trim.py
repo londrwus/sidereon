@@ -7,7 +7,9 @@ Size: f = coverage * |D| / |e_yes - e_no| on the wallet position that loses most
 that part of the upside). Automatic (coverage None): TRIM_COVERAGE like perps, at most TRIM_AUTO_SHARE of the position,
 a small step; a chosen coverage may sell up to TRIM_MAX_SHARE.
 cost = the swap's real cost (Jupiter quote: value sold minus USDC received, at least the quoted price impact)
-+ network fee.
++ network fee; without a Jupiter quote, the price impact estimated from CoinGecko's pool reserves.
+Liquidity-aware: an automatic trim never sells more than CoinGecko's on-chain depth absorbs under 1% estimated impact
+(services/liquidity.py: max_sale_for_impact).
 Only positions in a Solana wallet account qualify, and the transaction is only built for the wallet that holds them.
 Nothing is signed server-side.
 """
@@ -23,7 +25,9 @@ from app.core.http import get_client
 from app.domain.models import Exposure, HedgeQuote, HedgeTx, HedgeTxRequest, Holding, ScenarioPnl
 from app.providers.portfolio.solana_wallet import WSOL_MINT, rpc_url, validate_addresses
 from app.providers.prices.catalog import KNOWN_MINTS
+from app.providers.prices.coingecko import get_coingecko
 from app.providers.prices.xstocks import XSTOCK_DECIMALS, XSTOCKS
+from app.services.liquidity import MAX_AUTO_IMPACT, exit_cost_pct, max_sale_for_impact
 
 log = logging.getLogger(__name__)
 
@@ -171,6 +175,16 @@ class TrimService:
         h, e = t.holding, t.exposure
         if coverage is None and f * abs(e.impact_yes_usd - e.impact_no_usd) < MIN_TRIM_USD:
             f, cap = trim_fraction(d, e, 1.0)  # a small wallet: the automatic size would sell dust, so offer the most allowed
+        depth = None
+        try:
+            depth = await get_coingecko().token_depth(t.mint)
+        except Exception:  # noqa: BLE001 - depth only refines the size
+            log.info("coingecko depth unavailable for %s", t.mint, exc_info=True)
+        liq_capped = False
+        if depth is not None and coverage is None and h.value_usd > 0:
+            clean = max_sale_for_impact(depth.liquidity_usd)
+            if f * h.value_usd > clean:  # keep an automatic trim from moving a thin market
+                f, liq_capped = clean / h.value_usd, True
         qty = f * h.quantity
         sell_usd = f * h.value_usd
         q = await self.swap_quote(t.mint, qty)
@@ -178,6 +192,8 @@ class TrimService:
         impact_pct = float(q.get("priceImpactPct") or 0.0) if q else None
         if out_usd is not None:  # the worse of: value received vs today's price, Jupiter's price impact
             swap_cost = max(sell_usd - out_usd, sell_usd * max(impact_pct or 0.0, 0.0), 0.0)
+        elif depth is not None:  # no Jupiter quote: the impact CoinGecko's pool reserves imply
+            swap_cost = sell_usd * exit_cost_pct(sell_usd, depth.liquidity_usd)
         else:
             swap_cost = sell_usd * FALLBACK_COST_RATE
         cost = swap_cost + NETWORK_FEE_USD
@@ -198,7 +214,10 @@ class TrimService:
             note += " This is the demo wallet: connect a wallet that holds it to sign."
         if is_xstock(t.mint):
             note += " xStocks are not available to US persons."
-        if f >= cap - 1e-9:
+        if liq_capped and depth is not None:
+            note += (f" Kept to {_usd(sell_usd)} so the sale moves the price under {MAX_AUTO_IMPACT:.0%}: "
+                     f"{h.symbol} has {_usd(depth.liquidity_usd)} of pool liquidity (data by CoinGecko API).")
+        elif f >= cap - 1e-9:
             note += f" Kept to {cap:.0%} of the position."
         return HedgeQuote(
             instrument="trim", market_id=market.id, question=market.question, side=side,  # type: ignore[arg-type]

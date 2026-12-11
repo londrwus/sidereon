@@ -3,7 +3,9 @@
 Series per price key (shared across sessions, cached with stale-while-revalidate):
     yahoo:<sym>   Yahoo chart API (period1/period2 + interval)
     cg:<id>       CoinGecko market_chart, falling back to Yahoo's <SYM>-USD pair when CoinGecko throttles
-    jup:<mint>    known mints via their CoinGecko id
+    jup:<mint>    known mints via their CoinGecko id; any other Solana token (xStocks, long-tail tokens) via CoinGecko
+                  by contract address, else its deepest pool's OHLCV on CoinGecko's on-chain API
+    cgt:<chain>:<contract>  EVM wallet tokens: CoinGecko's coin chart by contract on that chain
     mkt:<id>:<i>  the market's own price history (outcome share = p or 1 - p)
     usd:*, stablecoins, unpriced   flat
 Each holding's path is scaled so its last point is today's value (handles FX, pence quotes and the live reprice),
@@ -26,13 +28,11 @@ from app.core.http import get_client
 from app.domain.models import Holding, PortfolioPoint
 from app.providers.prices.base import BROWSER_UA, split_key
 from app.providers.prices.catalog import KNOWN, KNOWN_MINTS
+from app.providers.prices.coingecko import COIN_PLATFORMS, get_coingecko
 
 log = logging.getLogger(__name__)
 
 YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
-CG_CHART = "https://api.coingecko.com/api/v3/coins/{id}/market_chart"
-CG_GAP_S = 1.5
-CG_BACKOFF_S = 120.0
 PAD_S = 4 * 86400  # fetch a few days before the window so weekends/holidays still have a starting price
 FLAT_CLASSES = {"cash", "stablecoin"}
 WARM_EVERY_S = 300.0
@@ -91,9 +91,6 @@ class PortfolioHistoryImpl:
         self._timeout = container.settings.http_timeout_seconds
         self._locks: dict[str, asyncio.Lock] = {}
         self._refreshing: set[str] = set()
-        self._cg_lock = asyncio.Lock()
-        self._cg_last = 0.0
-        self._cg_down_until = 0.0
         self._bg: set[asyncio.Task] = set()
         self._warm: asyncio.Task | None = None
 
@@ -201,7 +198,7 @@ class PortfolioHistoryImpl:
             sym = KNOWN_MINTS.get(ident)
             row = KNOWN.get(sym or "")
             if not row or not row[2].startswith("cg:"):
-                return []
+                return await get_coingecko().token_history(ident, spec.cg_days)
             scheme, ident = split_key(row[2])
         if scheme == "cg":
             pts = await self._coingecko(ident, spec)
@@ -209,6 +206,10 @@ class PortfolioHistoryImpl:
                 return pts
             ticker = YAHOO_CRYPTO.get(ident) or self._yahoo_pair(ident)
             return await self._yahoo(ticker, spec) if ticker else []
+        if scheme == "cgt":  # a token by contract (EVM wallets): CoinGecko's coin chart on that chain
+            chain, _, addr = ident.partition(":")
+            platform = COIN_PLATFORMS.get(chain)
+            return await get_coingecko().contract_chart(addr, spec.cg_days, platform) if platform else []
         if scheme == "mkt":
             return await self._market(ident, spec)
         return []
@@ -235,23 +236,7 @@ class PortfolioHistoryImpl:
         return [(int(t), float(c)) for t, c in zip(ts, closes) if t is not None and c]
 
     async def _coingecko(self, cg_id: str, spec: RangeSpec) -> Series:
-        if time.monotonic() < self._cg_down_until:
-            return []
-        async with self._cg_lock:  # keyless CoinGecko throttles hard: one call at a time with a gap
-            wait = CG_GAP_S - (time.monotonic() - self._cg_last)
-            if wait > 0:
-                await asyncio.sleep(wait)
-            try:
-                r = await self._http.get(CG_CHART.format(id=cg_id), params={"vs_currency": "usd", "days": spec.cg_days})
-            finally:
-                self._cg_last = time.monotonic()
-        if r.status_code == 429:
-            self._cg_down_until = time.monotonic() + CG_BACKOFF_S
-            log.info("coingecko market_chart rate-limited; using Yahoo for %ss", CG_BACKOFF_S)
-            return []
-        if r.status_code != 200:
-            return []
-        return [(int(t // 1000), float(p)) for t, p in r.json().get("prices") or [] if p]
+        return await get_coingecko().market_chart(cg_id, spec.cg_days)
 
     async def _market(self, ident: str, spec: RangeSpec) -> Series:
         market_id, _, idx = ident.rpartition(":")

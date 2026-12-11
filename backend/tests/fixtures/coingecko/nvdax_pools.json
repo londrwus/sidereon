@@ -1,0 +1,684 @@
+{
+ "data": [
+  {
+   "id": "solana_49iMatQtoyabsYAQc8GafVq6aeBFVDxSRH44oiatyyw6",
+   "type": "pool",
+   "attributes": {
+    "address": "49iMatQtoyabsYAQc8GafVq6aeBFVDxSRH44oiatyyw6",
+    "name": "NVDAx / USDC",
+    "base_token_price_usd": "126.1206347402",
+    "quote_token_price_usd": "0.9969995053896131925813689596458143872367027",
+    "reserve_in_usd": "2324553.3393",
+    "volume_usd": {
+     "h24": "3134457.59951443"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "raydium-clmm",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_8Xx3VeN92DsZksHs2nXMiJUcR5JBofqmbXqacoeUTj2g",
+   "type": "pool",
+   "attributes": {
+    "address": "8Xx3VeN92DsZksHs2nXMiJUcR5JBofqmbXqacoeUTj2g",
+    "name": "NVDAx / USDC",
+    "base_token_price_usd": "126.5571859523",
+    "quote_token_price_usd": "1.00141935794822700896166203463083413304086228784768842205403332",
+    "reserve_in_usd": "67813.9925",
+    "volume_usd": {
+     "h24": "2386019.07113218"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "meteora",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_38rXq2BuwdNcfnwydw6S2srpNK9N4gVzf39f69suPMsF",
+   "type": "pool",
+   "attributes": {
+    "address": "38rXq2BuwdNcfnwydw6S2srpNK9N4gVzf39f69suPMsF",
+    "name": "NVDAx / SOL",
+    "base_token_price_usd": "126.0898692417",
+    "quote_token_price_usd": "56.954485931288223890840862655",
+    "reserve_in_usd": "328932.0187",
+    "volume_usd": {
+     "h24": "656648.548412257"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_So11111111111111111111111111111111111111112",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "raydium-clmm",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_7qqxVznunrtJKv4E9qvjJGnaLx4XbuNqKAY6WxwL9J8P",
+   "type": "pool",
+   "attributes": {
+    "address": "7qqxVznunrtJKv4E9qvjJGnaLx4XbuNqKAY6WxwL9J8P",
+    "name": "NVDAx / SOL",
+    "base_token_price_usd": "126.6491379905",
+    "quote_token_price_usd": "57.160719561804970386309871213910895941795778371",
+    "reserve_in_usd": "21165.7766",
+    "volume_usd": {
+     "h24": "369247.880857335"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_So11111111111111111111111111111111111111112",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "meteora",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_8Vy5Rjb9vg5nLb8L1r4Di8p9py5BTkp8UJSMHG8AD2zs",
+   "type": "pool",
+   "attributes": {
+    "address": "8Vy5Rjb9vg5nLb8L1r4Di8p9py5BTkp8UJSMHG8AD2zs",
+    "name": "NVDAx / SOL",
+    "base_token_price_usd": "126.0868548594",
+    "quote_token_price_usd": "56.954729070791263479992677708",
+    "reserve_in_usd": "116503.2361",
+    "volume_usd": {
+     "h24": "339775.210495192"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_So11111111111111111111111111111111111111112",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "orca",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_B4VFURUHHzyt8YzBGBV9jiarBvjh1EbMAbRNBnNqaxUD",
+   "type": "pool",
+   "attributes": {
+    "address": "B4VFURUHHzyt8YzBGBV9jiarBvjh1EbMAbRNBnNqaxUD",
+    "name": "SI / NVDAx",
+    "base_token_price_usd": "0.01477864851",
+    "quote_token_price_usd": "126.64668301479298914002961263944966382996232037647862222766939",
+    "reserve_in_usd": "455310.8555",
+    "volume_usd": {
+     "h24": "320382.083527412"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_DEW9dSN6QpWyNthphCpMmAbZP1Q4cEKR9xQXAri98WDP",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "raydium",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_FCn5zw4gAcfRpQgst5ThFuzBGXbbJ6RocVErgC4vJ9j1",
+   "type": "pool",
+   "attributes": {
+    "address": "FCn5zw4gAcfRpQgst5ThFuzBGXbbJ6RocVErgC4vJ9j1",
+    "name": "NVDAx / SOL",
+    "base_token_price_usd": "126.7054927659",
+    "quote_token_price_usd": "57.027194608703305089405219685261420789758238707",
+    "reserve_in_usd": "147796.0325",
+    "volume_usd": {
+     "h24": "305031.168200655"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_So11111111111111111111111111111111111111112",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "meteora",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_6R4r93V5fcMzc13CL2enEepDSYcr4Qx3ptZBDwudTXCo",
+   "type": "pool",
+   "attributes": {
+    "address": "6R4r93V5fcMzc13CL2enEepDSYcr4Qx3ptZBDwudTXCo",
+    "name": "NVDAx / USDC",
+    "base_token_price_usd": "126.0919976359",
+    "quote_token_price_usd": "0.9970347538898611195140797077129023751146696",
+    "reserve_in_usd": "121073.3162",
+    "volume_usd": {
+     "h24": "296139.877424159"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "orca",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_5wA2qjsigK29arVDutgC3JScvpoBGiE2Xy3z4K3Mf3RJ",
+   "type": "pool",
+   "attributes": {
+    "address": "5wA2qjsigK29arVDutgC3JScvpoBGiE2Xy3z4K3Mf3RJ",
+    "name": "NVDAx / SOL",
+    "base_token_price_usd": "126.5220028735",
+    "quote_token_price_usd": "57.200811175753059241016598208457423791718542177",
+    "reserve_in_usd": "26240.675",
+    "volume_usd": {
+     "h24": "171185.188845441"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_So11111111111111111111111111111111111111112",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "meteora",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_GjLusGo2z3mnXPmebhhNt9ocMDJgfdxrDFctVF8Ev3Kg",
+   "type": "pool",
+   "attributes": {
+    "address": "GjLusGo2z3mnXPmebhhNt9ocMDJgfdxrDFctVF8Ev3Kg",
+    "name": "NVDAx / USDC",
+    "base_token_price_usd": "126.6394537369",
+    "quote_token_price_usd": "1.00092398915107079879759230083112411120805876",
+    "reserve_in_usd": "193227.2957",
+    "volume_usd": {
+     "h24": "163621.501998634"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "byreal",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_2he2JzcsqMTWZgHRJPxquMvZw9yAY3QyPiaP7Rc681JT",
+   "type": "pool",
+   "attributes": {
+    "address": "2he2JzcsqMTWZgHRJPxquMvZw9yAY3QyPiaP7Rc681JT",
+    "name": "SPCXx / NVDAx",
+    "base_token_price_usd": "139.1512611701",
+    "quote_token_price_usd": "126.65048383182616024824253183948173374904129",
+    "reserve_in_usd": "237417.9943",
+    "volume_usd": {
+     "h24": "155840.14975603"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "raydium-clmm",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_Aq7nhS8pDPRvPA2uWotwyk79aG8Hfegf5CdA3iXABxAR",
+   "type": "pool",
+   "attributes": {
+    "address": "Aq7nhS8pDPRvPA2uWotwyk79aG8Hfegf5CdA3iXABxAR",
+    "name": "NVDA / NVDAx",
+    "base_token_price_usd": "126.4823373646",
+    "quote_token_price_usd": "126.65949797318150168417019330600990210887026735837974868880368",
+    "reserve_in_usd": "53548.1891",
+    "volume_usd": {
+     "h24": "130542.141458136"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_NVDAVuiB7hwd3m5Wa1JuHNovPaPG6BH1QNztbKFxNjv",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "meteora",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_69hyo4w3PqHL5jZEbazUip88vu9JiekNFwXtK9GdHdp9",
+   "type": "pool",
+   "attributes": {
+    "address": "69hyo4w3PqHL5jZEbazUip88vu9JiekNFwXtK9GdHdp9",
+    "name": "OS / NVDAx",
+    "base_token_price_usd": "0.00004334556066",
+    "quote_token_price_usd": "124.0321273445719005610262331585490673511851100182367173012955",
+    "reserve_in_usd": "9153.2224",
+    "volume_usd": {
+     "h24": "127898.818557516"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_ANzTabWmLe3CvrE92uWo3vv4RPneCvgg1CMhZQTKpump",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "pump-fun",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_J3fjDmdHhgtdNbbKnqxc6BA3yUikQH2wNGNEjKmcW7Dx",
+   "type": "pool",
+   "attributes": {
+    "address": "J3fjDmdHhgtdNbbKnqxc6BA3yUikQH2wNGNEjKmcW7Dx",
+    "name": "OS / NVDAx",
+    "base_token_price_usd": "0.00000333483069",
+    "quote_token_price_usd": "126.58252613578614385955260476660519638549620492085483707125936",
+    "reserve_in_usd": "3247.116",
+    "volume_usd": {
+     "h24": "86251.4010181237"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_ANzTabWmLe3CvrE92uWo3vv4RPneCvgg1CMhZQTKpump",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "pumpswap",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_4hrcdFDV6FgZnemAaztLHz7ZxpQi7qpBv4EJMD8a81jg",
+   "type": "pool",
+   "attributes": {
+    "address": "4hrcdFDV6FgZnemAaztLHz7ZxpQi7qpBv4EJMD8a81jg",
+    "name": "OS / NVDAx",
+    "base_token_price_usd": "0.000004424254599",
+    "quote_token_price_usd": "126.86717223847308712995205645285511160351305928726031105130094",
+    "reserve_in_usd": "3872.6968",
+    "volume_usd": {
+     "h24": "35086.9310703809"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_Cdw8xUu5djTc39VG3hkjbsU8C6LS6q6HupZGCW15pump",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "pumpswap",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_JC5SbnxuzqqG3LiYuBV2wN2T1vNb3bjVXuEBzw4ait4j",
+   "type": "pool",
+   "attributes": {
+    "address": "JC5SbnxuzqqG3LiYuBV2wN2T1vNb3bjVXuEBzw4ait4j",
+    "name": "OS / NVDAx",
+    "base_token_price_usd": "0.000003072148543",
+    "quote_token_price_usd": "125.23138848452023969347253103293445459591341448945127105263701",
+    "reserve_in_usd": "2397.0297",
+    "volume_usd": {
+     "h24": "26480.53389466"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_AndTj71rQZZu86PaJgxV8qFwCEmAJBphR7kAd6oKpump",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "pump-fun",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_8sNu4mjGsrouAADiYnAKeYHmX3eLAWoDW5nDpj66CYSf",
+   "type": "pool",
+   "attributes": {
+    "address": "8sNu4mjGsrouAADiYnAKeYHmX3eLAWoDW5nDpj66CYSf",
+    "name": "Bart / NVDAx",
+    "base_token_price_usd": "0.00000725743503",
+    "quote_token_price_usd": "126.91440238255525542128320126150250722295186423090135744547855",
+    "reserve_in_usd": "4613.6122",
+    "volume_usd": {
+     "h24": "21073.0749938222"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_AuSfR3AoMAP8u1aShfA6zALuSTfMEdjDwKEgtCRuHWVT",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "pump-fun",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_EAXrU2Zzce5AKejvkWX2p6sLNu1Dv1VLmgAnSJFw8Rgj",
+   "type": "pool",
+   "attributes": {
+    "address": "EAXrU2Zzce5AKejvkWX2p6sLNu1Dv1VLmgAnSJFw8Rgj",
+    "name": "EMMA / NVDAx",
+    "base_token_price_usd": "0.00001279168476",
+    "quote_token_price_usd": "126.54417217234607472072179501441796605235937394688958855336782",
+    "reserve_in_usd": "8790.0581",
+    "volume_usd": {
+     "h24": "19959.7754582746"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_5uuSiadvZCPZtCzy78ufJD8yw1hxH2JEDp1ychUHpump",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "pumpswap",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_5C37i4YzKCTzcEHGvu8ibkbqQgbB8LoyTUx5Rx3hH2Ts",
+   "type": "pool",
+   "attributes": {
+    "address": "5C37i4YzKCTzcEHGvu8ibkbqQgbB8LoyTUx5Rx3hH2Ts",
+    "name": "CI / NVDAx",
+    "base_token_price_usd": "0.000003071056914",
+    "quote_token_price_usd": "125.17074341282510457346246882585078148462658204619421052033811",
+    "reserve_in_usd": "2397.3436",
+    "volume_usd": {
+     "h24": "17535.9355955259"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_D8czHej92jCqX2bGpA7tYndJt2pBp1jb6pTzj3qiNPJo",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "pump-fun",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "solana_7jhSS115qCfn4vCKupWLwdKDeMxCNEcy4ZDmyFuKUtEY",
+   "type": "pool",
+   "attributes": {
+    "address": "7jhSS115qCfn4vCKupWLwdKDeMxCNEcy4ZDmyFuKUtEY",
+    "name": "JENSEN / NVDAx",
+    "base_token_price_usd": "0.000003038460674",
+    "quote_token_price_usd": "125.263825395939708641112295686257455972372641025598095087806",
+    "reserve_in_usd": "2359.5866",
+    "volume_usd": {
+     "h24": "13652.9960459556"
+    }
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "solana_9xxhLLkNXJkjywr4PHL5BChKFqQU1NJtV3rvBkEWMGNq",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "pump-fun",
+      "type": "dex"
+     }
+    }
+   }
+  }
+ ]
+}

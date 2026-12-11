@@ -32,6 +32,7 @@ Claude Code, Cursor or any MCP client about your portfolio's event risks, and ge
 | `create_autopilot_rule` | Write: alert on odds above / below a level, an odds move, a bad-case loss, or a schedule; optional prepared protection |
 | `delete_autopilot_rule` | Write (destructive): remove a rule by id |
 | `get_notifications` | Autopilot notifications, newest first (`unread_only` supported) |
+| `get_exit_liquidity` | Exit liquidity of every Solana-held position from CoinGecko on-chain pools: liquidity and volume of its exit pools, cost of selling it all now (Jupiter quote, else a pool estimate), days to exit at 10% of daily volume, the largest sale under 1% impact, xStock premium to its share. Data by CoinGecko API |
 | `verify_receipt` | Check an on-chain Sidereon receipt by signature: memo vs recorded snapshot, signer, block time, explorer link (tries devnet, then mainnet) |
 
 Tool annotations follow the spec: everything is `readOnlyHint` except the two Autopilot write tools

@@ -21,7 +21,6 @@ log = logging.getLogger(__name__)
 
 PARQET = "https://assets.parqet.com/logos/symbol/{symbol}?format=png"
 FMP = "https://financialmodelingprep.com/image-stock/{symbol}.png"
-CG_SEARCH = "https://api.coingecko.com/api/v3/search"
 _CG = "https://coin-images.coingecko.com/coins/images"
 HIT_TTL = 7 * 86400
 MISS_TTL = 86400
@@ -104,11 +103,12 @@ class LogoResolver:
         return await self._cached(f"logo:cg:{symbol.upper()}", lambda: self._cg_search(symbol))
 
     async def _cg_search(self, symbol: str) -> str | None:
-        r = await self._http.get(CG_SEARCH, params={"query": symbol}, timeout=self._timeout)
-        if r.status_code == 429:
-            raise httpx.HTTPError("coingecko rate-limited")  # not cached: retry on a later call
-        r.raise_for_status()
-        coins = [c for c in r.json().get("coins") or [] if str(c.get("symbol", "")).upper() == symbol.upper()]
+        from app.providers.prices.coingecko import get_coingecko
+
+        data = await get_coingecko().get("/search", {"query": symbol})
+        if not isinstance(data, dict):
+            raise httpx.HTTPError("coingecko search unavailable")  # not cached: retry on a later call
+        coins = [c for c in data.get("coins") or [] if str(c.get("symbol", "")).upper() == symbol.upper()]
         coins.sort(key=lambda c: c.get("market_cap_rank") or 10**9)
         return (coins[0].get("large") or coins[0].get("thumb")) if coins else None
 

@@ -35,7 +35,7 @@ from app.providers.portfolio.registry import catalog as connector_catalog
 from app.providers.portfolio.solana_wallet import SolanaWalletSource
 from app.providers.portfolio.trading212 import Trading212Source
 from app.providers.prices.catalog import PriceBook, SymbolResolver
-from app.providers.prices.coingecko import CoinGeckoPrices
+from app.providers.prices.coingecko import CoinGeckoPrices, CoinGeckoTokenPrices, SolanaTokenPrices, get_coingecko
 from app.providers.prices.jupiter import JupiterPrices
 from app.providers.prices.logos import LogoResolver
 from app.providers.prices.markets import MarketSharePrices
@@ -114,9 +114,12 @@ class PortfolioServiceImpl:
         self._db: Database | None = None
         http = self.http
         self.yahoo = YahooPrices(http)
-        self.coingecko = CoinGeckoPrices(http)
+        self.cg = get_coingecko(self.settings)
+        self.coingecko = CoinGeckoPrices(api=self.cg)
         self.jupiter = JupiterPrices(http)
-        self.prices = PriceBook([self.yahoo, self.coingecko, self.jupiter,
+        # Solana tokens (jup:<mint>): CoinGecko on-chain prices first, Jupiter Price for the rest
+        self.solana_prices = SolanaTokenPrices(self.jupiter, self.cg)
+        self.prices = PriceBook([self.yahoo, self.coingecko, self.solana_prices, CoinGeckoTokenPrices(self.cg),
                                  MarketSharePrices(self._indexed_market, self._live_market),
                                  PhoenixPrices(), JupiterBetPrices(http)])
         self.resolver = SymbolResolver(self.yahoo)
@@ -124,7 +127,7 @@ class PortfolioServiceImpl:
         self._logo_tasks: set[asyncio.Task] = set()
         self._auto_syncing: set[str] = set()  # account ids with a background resync in flight
         self.sources: dict[str, PortfolioSource] = {
-            "solana": SolanaWalletSource(self.settings, http, self.jupiter),
+            "solana": SolanaWalletSource(self.settings, http, self.solana_prices),  # CoinGecko first, then Jupiter
             "trading212": Trading212Source(http, self.yahoo),
             "polymarket": PolymarketPositionsSource(http),
         }

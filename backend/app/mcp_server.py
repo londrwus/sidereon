@@ -237,6 +237,13 @@ async def verify_receipt(container: Any, session: str, args: dict[str, Any]) -> 
 
 _NO_ARGS: dict[str, Any] = {"type": "object", "properties": {}, "additionalProperties": False}
 
+
+async def get_exit_liquidity(container: Any, session: str, args: dict[str, Any]) -> dict[str, Any]:
+    from app.services.liquidity import LiquidityService
+
+    res = await LiquidityService(container).for_session(session)
+    return res.model_dump(mode="json", exclude_none=True)
+
 V3_TOOLS = [
     Tool(
         name="get_plan",
@@ -348,6 +355,15 @@ V3_TOOLS = [
             "additionalProperties": False,
         },
         handler=get_notifications,
+    ),
+    Tool(
+        name="get_exit_liquidity",
+        description=("Exit liquidity of every position held in a Solana wallet, from CoinGecko on-chain pool data: "
+                     "pool liquidity, 24h volume, the estimated price impact of selling the whole position, days to "
+                     "exit at 10% of daily volume, the largest sale under 1% impact, and each xStock's premium or "
+                     "discount to its underlying share. Read-only. Data by CoinGecko API."),
+        input_schema=_NO_ARGS,
+        handler=get_exit_liquidity,
     ),
     Tool(
         name="verify_receipt",

@@ -17,6 +17,7 @@ import { isSolanaStock, OnSolanaChip } from '../v2/OnSolanaChip'
 import { useRisk } from '../../store/risk'
 import { explorePath, useUi } from '../../store/ui'
 import { DUR, EASE, iVar, useFirstVisit } from '../../motion'
+import { CoinGeckoCredit } from './ExitLiquidity'
 import { Card, FlashNum, Signed, useMd } from './parts'
 
 /** change_24h_pct is in percent (1.66 = +1.66%). */
@@ -280,6 +281,12 @@ export function Holdings({ p, showAll = false, className }: { p: P; showAll?: bo
             </li>
           ))}
         </ul>
+      )}
+
+      {p.holdings.some((h) => h.asset_class === 'crypto' || h.asset_class === 'stablecoin' || h.source === 'solana') && (
+        <div className="flex justify-end border-t border-[#211F1D] pt-2.5 pb-1.5" title="Crypto and Solana token prices">
+          <CoinGeckoCredit />
+        </div>
       )}
 
       {rows.length > 5 && (

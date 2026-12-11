@@ -19,7 +19,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 ROUTERS = ["health", "overview", "portfolio", "accounts", "markets", "risk", "hedge", "ask", "chat", "attest", "img",
            "plan", "autopilot", "monitor", "actions", "coverage", "solflare", "notify", "world", "phoenix", "rpc",
-           "foryou", "opportunities"]
+           "foryou", "opportunities", "liquidity"]
 KEEP_WARM_S = 60.0  # re-touch LLM/embedding hosts so their pooled TLS connections stay open (keep-alive 90 s)
 PRECOMPUTE_PATHS = ("/api/accounts", "/api/portfolio/demo")
 

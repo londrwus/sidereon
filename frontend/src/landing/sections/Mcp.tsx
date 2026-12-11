@@ -492,7 +492,7 @@ export function Mcp() {
                   </motion.span>
                 ))}
               </span>
-              <span className="text-[10.5px] text-[#8FBF8A]">✓ 19 tools · 4 ready prompts</span>
+              <span className="text-[10.5px] text-[#8FBF8A]">✓ 20 tools · 4 ready prompts</span>
             </pre>
           </motion.div>
         </div>

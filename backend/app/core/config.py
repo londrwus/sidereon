@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     voyage_embed_model: str = "voyage-3.5-lite"
 
     helius_api_key: str | None = None
+    # CoinGecko API (app/providers/prices/coingecko.py): prices, history and Solana on-chain pool data.
+    # Unset = the keyless public API (prices and history only, throttled; no on-chain liquidity).
+    coingecko_api_key: str | None = None
+    coingecko_tier: str = "pro"  # pro (Analyst/Lite/Pro plans: pro-api.coingecko.com) | demo (free Demo key)
     finnhub_api_key: str | None = None  # news for the monitor's "why" lines (else GDELT)
     sidereon_secret_key: str | None = None  # Fernet key or passphrase for credentials at rest (else a local key file)
     solana_rpc_url: str = "https://api.mainnet-beta.solana.com"

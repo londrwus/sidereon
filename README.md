@@ -8,7 +8,7 @@
 
 [**Live demo**](https://sidereon.xyz) · [**3-min video**](<VIDEO_URL>) · [Screenshots](#screenshots) · [The Rust engine](#the-rust-engine) · [The model](#the-model) · [Hackathon write-up](docs/SUBMISSION.md) · [MCP](docs/MCP.md)
 
-![Engine](https://img.shields.io/badge/engine-Rust%20%2B%20WebAssembly-black) ![Speed](https://img.shields.io/badge/20k%20futures-3.5%20ms-orange) ![Solana](https://img.shields.io/badge/Solana-mainnet-9945FF) ![Backtest](https://img.shields.io/badge/VaR%20backtest-8%2C510%20portfolio--weeks-2ea44f) ![Tests](https://img.shields.io/badge/tests-677%20passing-2ea44f) ![MCP](https://img.shields.io/badge/MCP-19%20tools-blue) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
+![Engine](https://img.shields.io/badge/engine-Rust%20%2B%20WebAssembly-black) ![Speed](https://img.shields.io/badge/20k%20futures-3.5%20ms-orange) ![Solana](https://img.shields.io/badge/Solana-mainnet-9945FF) ![Backtest](https://img.shields.io/badge/VaR%20backtest-8%2C510%20portfolio--weeks-2ea44f) ![Tests](https://img.shields.io/badge/tests-677%20passing-2ea44f) ![MCP](https://img.shields.io/badge/MCP-20%20tools-blue) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 </div>
 
@@ -178,7 +178,7 @@ notifications**, on Telegram or on WhatsApp. Autopilot never trades: it prepares
 
 ---
 
-## Why Solana
+## How Solana is used
 
 **The whole loop lives on Solana: your stocks, the odds, the protection, the proof and the sharing.**
 
@@ -202,6 +202,36 @@ Remove Solana and what is left is a read-only dashboard.
 
 ---
 
+## How CoinGecko API is used
+
+**CoinGecko is Sidereon's market-data layer for crypto and for everything that trades on Solana**, from SOL to
+tokenized stocks to long-tail SPL tokens. One tier-aware client ([`coingecko.py`](backend/app/providers/prices/coingecko.py))
+serves the whole app with a paid key (Analyst plan, `pro-api.coingecko.com`), a Demo key or no key at all.
+
+| What Sidereon does | CoinGecko endpoint | Where |
+|---|---|---|
+| **Prices every crypto holding.** Crypto by coin id; well-known Solana mints by their coin; any other mint (xStocks, long-tail tokens) from its on-chain pools, including at wallet sync. Jupiter is only the fallback | `/simple/price`, `/onchain/simple/networks/solana/token_price/{mints}` | `SolanaTokenPrices`, `CoinGeckoPrices` |
+| **Gives every Solana token its own risk model.** A year of history feeds the GJR-GARCH volatility and factor betas per holding, so NVDAx or a long-tail token is modelled on its own prices instead of a class average. Tokens CoinGecko does not list as coins use their deepest pool's candles | `/coins/{id}/market_chart`, `/coins/solana/contract/{mint}/market_chart`, `/onchain/networks/solana/pools/{pool}/ohlcv/{tf}` | `portfolio_history.py` → `quant.py` |
+| **Prices wallet tokens on other chains live.** EVM tokens outside the catalog are priced and charted by contract address, instead of freezing the explorer's price at sync | `/onchain/simple/networks/{eth,base,arbitrum,optimism,polygon_pos}/token_price`, `/coins/{platform}/contract/{address}/market_chart` | `CoinGeckoTokenPrices`, `evm_wallet.py` |
+| **Drives the crypto factors.** BTC, ETH and SOL factor returns (the betas every crypto holding loads on) come from CoinGecko daily history; coin logos from its search | `/coins/{id}/market_chart`, `/search` | `quant.py`, `logos.py` |
+| **Exit liquidity: "can you get out?"** For every position held in a Solana wallet: liquidity and 24h volume of the pools that pair it with USDC/USDT/SOL, the cost of selling all of it now, days to exit at 10% of daily volume, the largest sale under 1% impact, and each xStock's premium to its share | `/onchain/networks/solana/tokens/{mint}`, `/onchain/networks/solana/tokens/{mint}/pools` | [`liquidity.py`](backend/app/services/liquidity.py), `GET /api/liquidity`, MCP `get_exit_liquidity`, Portfolio tab |
+| **Liquidity-aware sizing.** An automatic trim never sells more than the token's CoinGecko depth absorbs under 1% estimated impact; without a Jupiter quote, its cost is estimated from the same pools | same | [`trim.py`](backend/app/services/trim.py) |
+
+**Getting the numbers right.** Pool data needs care, and the code checks it:
+- **Fake reserves.** A pool's reported reserve counts as depth only if it pairs the token with an exit asset and its
+  24h volume backs the reserve up. Without that check, SOL's largest pools by reserve would be memecoin pairs
+  reporting billions.
+- **Measured impact.** The cost of selling a whole position is measured as the gap between a live Jupiter quote for
+  all of it and a ~$100 sale's price, so a gap between price sources is never counted as impact. Jupiter's own
+  `priceImpactPct` often reads 0 on prop-AMM routes.
+- **Majors priced by coin.** Majors use CoinGecko's aggregated coin price, because one pool's on-chain price for
+  wrapped SOL can sit a few tenths of a percent off.
+
+Every screen that shows CoinGecko data carries **"Data by CoinGecko API"**. Without a key the app keeps working on
+prices and history; a rejected or expired key drops to the public API automatically.
+
+---
+
 ## Built with our partners
 
 | Partner | Status | What we built |
@@ -212,6 +242,7 @@ Remove Solana and what is left is a read-only dashboard.
 | **Jupiter** | live, keyless | Prediction API (markets, unsigned orders, positions), Swap (trims, SOL→JupSOL staking), Price v3 and Tokens v2 |
 | **World** | integrated, trading activates with partner key | Official Metadata, Order and Lander APIs. Markets with Solana outcome mints indexed next to Polymarket and Kalshi. Orders signed in the user's wallet and relayed to Lander through a guarded endpoint that accepts only messages our server built in the last 5 minutes. Positions as holdings, keyless on-chain detection of World tokens, platform-fee support |
 | **Helius** | live | Mainnet RPC behind a whitelisted (17 methods), rate-paced relay |
+| **CoinGecko** | live (Analyst plan) | Market-data layer: prices, history for every Solana token, on-chain pool liquidity for exit-liquidity risk and liquidity-aware trims ([details](#how-coingecko-api-is-used)) |
 
 ---
 
@@ -459,10 +490,10 @@ this month?" with numbers from the engine, not guesses. The same tools are expos
 claude mcp add --transport http sidereon https://sidereon.xyz/mcp
 ```
 
-**19 tools:** `get_portfolio`, `get_event_risks`, `get_holding_events`, `search_markets`, `get_market`,
+**20 tools:** `get_portfolio`, `get_event_risks`, `get_holding_events`, `search_markets`, `get_market`,
 `simulate_portfolio`, `get_for_you`, `get_allocation_suggestions`, `quote_hedge`, `analyze_belief`, `get_plan`,
 `whats_changed`, `get_brief`, `get_protection_link`, `list_autopilot_rules`, `create_autopilot_rule`,
-`delete_autopilot_rule`, `get_notifications`, `verify_receipt`.
+`delete_autopilot_rule`, `get_notifications`, `get_exit_liquidity`, `verify_receipt`.
 
 **4 prompts:** risk check-up, what-if, test my view, protect me. Details: [docs/MCP.md](docs/MCP.md).
 
@@ -488,6 +519,7 @@ fast engine).
 
 ```bash
 cp .env.example .env          # every key is optional; features without a key say so
+                              # COINGECKO_API_KEY unlocks on-chain pool data (exit liquidity)
 ./dev.sh                      # backend :8000 + frontend :5173
 
 # or separately
@@ -549,8 +581,9 @@ batch receipt verification for auditors.
 
 ## Built during the hackathon
 
-Sidereon was built for the Solana *Perps & Prediction Markets* hackathon (December 2026): the engine, the models and
-backtests, the connectors, the Solana integrations, the AI layer and the app.
+Everything was built from scratch during the Solana *Perps & Prediction Markets* and CoinGecko × Superteam *Long Tail*
+hackathons (December 2026, first commit 5 December): the engine, the models and backtests, the connectors, the Solana
+integrations, the CoinGecko market-data layer, the AI layer and the app.
 
 **Open-source components:** FastAPI, Pydantic, NumPy, SciPy (HiGHS), rank-bm25, CCXT, PyO3, rayon, rand_xoshiro,
 wasm-bindgen, React, Vite, Tailwind CSS, shadcn/ui, Radix, zustand, Recharts, Solana wallet-adapter, @solana/web3.js,

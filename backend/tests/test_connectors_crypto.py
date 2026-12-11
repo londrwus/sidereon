@@ -136,8 +136,9 @@ def test_evm_blockscout_rpc_fallback_spam_dust_and_merge():
     # native ETH: 5.806 on Ethereum (Blockscout) + 1.0 on Base (RPC)
     assert by["ETH"].quantity == pytest.approx(5.806026 + 1.0, rel=1e-6)
     assert by["ETH"].price_key == "cg:ethereum" and by["ETH"].asset_class == "crypto"
-    # unknown-but-liquid tokens keep Blockscout's price as a fixed key and its icon
-    assert by["LIT"].price_key.startswith("usd:") and by["LIT"].logo_url and by["LIT"].price_usd == 2.08
+    # unknown-but-liquid tokens: Blockscout's price at sync, then CoinGecko by contract (live price + history)
+    assert by["LIT"].price_key == "cgt:ethereum:0x232ce3bd40fcd6f80f3d55a522d03f25df784ee2"
+    assert by["LIT"].logo_url and by["LIT"].price_usd == 2.08
     assert {"ENS", "WETH", "USDT", "DAI", "FOLD", "GALA"} <= set(by)
     # the Blockscout page cursor stops at dust (next fiat_value < $1): one tokens call per address
     assert sum(1 for c in calls if c.endswith(f"{A}/tokens")) == 1

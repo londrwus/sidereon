@@ -310,7 +310,7 @@ def test_warm_fills_recent_vol_from_cached_series(monkeypatch):
             pass
 
         async def series(self, container, key, wait):
-            return series if key == "yahoo:BTC-USD" else None
+            return series if key == "cg:bitcoin" else None
 
     monkeypatch.setattr(quant, "store", lambda: Store())
 

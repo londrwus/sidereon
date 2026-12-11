@@ -629,6 +629,20 @@ export const coverageApi = {
     ),
 }
 
+// ------------------------------------------------------------------------------------------- exit liquidity
+
+type LiquidityResponse = import('./liquidity').LiquidityResponse
+
+export const liquidityApi = {
+  /** GET /api/liquidity: exit cost, depth and days to exit of each Solana-held position (CoinGecko + Jupiter). */
+  get: () =>
+    run(
+      'liquidity',
+      () => http<LiquidityResponse>('GET', '/liquidity', { timeout: 30000 }),
+      async () => (await import('./liquidity')).OFFLINE_LIQUIDITY,
+    ),
+}
+
 // ------------------------------------------------------------------------------------------- Phoenix perps
 
 type PhoenixAccount = import('./types').PhoenixAccount
